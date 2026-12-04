@@ -3,6 +3,8 @@ export interface Inventory {
   artifacts: string[];
   skills: string[];
   guidance: string[];
+  memories: string[];
+  memory_sizes?: Record<string, number>;
   session_projects: { project: string | null; sessions: string[] }[];
   session_locations?: Record<string, { git_root: string | null; within_codex_home: boolean }>;
 }
@@ -12,6 +14,7 @@ export interface Selection {
   artifacts: string[];
   skills: string[];
   guidance: boolean;
+  memories: string[];
   project?: string;
   projectFiles: string[];
 }
@@ -24,6 +27,7 @@ export interface ExportPreview {
   project_branch?: string | null;
   project_tracked_files: string[];
   project_tracked_changes: string[];
+  memory_files?: Record<string, number>;
   session_plan?: {
     id: string;
     path: string;
@@ -50,6 +54,22 @@ export interface RestoreReport {
   project_directory?: string | null;
   continue_command?: string;
   command_shell?: "posix" | "powershell";
+  memory_stores?: MemoryStore[];
+}
+
+export interface MemoryStore {
+  version: "v1" | "v2";
+  directory: string;
+  path: string;
+  files: number;
+  bytes: number;
+  status: "will_restore" | "restored_unverified" | "summary_missing" | "summary_unsupported";
+  launch_command?: string | null;
+}
+
+export interface MemoryVerification {
+  verified: { version: MemoryStore["version"]; status: "summary_readable"; launch_command?: string }[];
+  failed: { version: MemoryStore["version"]; reason: string }[];
 }
 
 export interface SessionVerification {
@@ -83,7 +103,7 @@ export interface Desktop {
   checkUpdate(): Promise<UpdateStatus>;
   downloadUpdate(offer: Extract<UpdateStatus, { status: "available" }>): Promise<boolean>;
   pick(kind: Pick): Promise<string | null>;
-  previewItem(category: keyof Omit<Inventory, "session_projects">, name: string): Promise<ItemPreview>;
+  previewItem(category: "skills" | "sessions" | "artifacts" | "guidance" | "memories", name: string): Promise<ItemPreview>;
   previewExport(selection: Selection, recipient?: string): Promise<ExportPreview>;
   saveExport(selection: Selection, approvedPlan: string, recipient?: string): Promise<{ bundle: string } | null>;
   generateKey(): Promise<{ identity: string; recipient: string } | null>;
@@ -91,5 +111,6 @@ export interface Desktop {
   restore(bundle: string, identity: string | undefined, dest: string, approvedPlan?: string): Promise<RestoreReport>;
   openRestoredProject(dest: string): Promise<void>;
   verifyRestoredSessions(dest: string, codexBin?: string): Promise<SessionVerification>;
+  verifyRestoredMemories(dest: string, codexBin?: string): Promise<MemoryVerification>;
   syncSessions(bundle: string, identity: string | undefined, dest: string, plan?: string, codexBin?: string): Promise<SyncReport>;
 }

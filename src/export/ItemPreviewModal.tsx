@@ -3,6 +3,7 @@ import { Modal, Stack, Text } from "@mantine/core";
 import { useState } from "react";
 import type { CategoryKey } from "./selection";
 import type { ItemPreview } from "../tauri/protocol";
+import { formatSize } from "../shared/format";
 
 export interface PreviewItem {
   category: CategoryKey;
@@ -26,12 +27,6 @@ function PreviewImage({ preview, name }: {
       onError={() => setFailed(true)}
     />
   );
-}
-
-function formatSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
 }
 
 function PreviewContent({ item, result }: { item: PreviewItem; result: ItemPreview }) {

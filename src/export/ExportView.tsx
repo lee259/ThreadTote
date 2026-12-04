@@ -10,7 +10,7 @@ import {
   isValidRecipient,
   parseExtraProjectFiles,
 } from "./selection";
-import { parentPath, parseSessionPath, pathName } from "../shared/format";
+import { formatSize, parentPath, parseSessionPath, pathName } from "../shared/format";
 import {
   IconAlertTriangle,
   IconArrowLeft,
@@ -67,6 +67,7 @@ const categoryIcons: Record<CategoryKey, typeof IconSparkles> = {
   sessions: IconMessageSquare,
   artifacts: IconImage,
   guidance: IconFileText,
+  memories: IconSparkles,
 };
 
 function PreviewFileGroup({
@@ -206,6 +207,7 @@ export function ExportView({
       sessions: sessionProjects.flatMap(group => group.sessions),
       artifacts: inventory.artifacts.filter(file => file.toLowerCase().includes(search)),
       guidance: inventory.guidance.filter(file => file.toLowerCase().includes(search)),
+      memories: inventory.memories.filter(file => file.toLowerCase().includes(search)),
     }),
     [inventory.skills, inventory.artifacts, inventory.guidance, sessionProjects, search],
   );
@@ -287,6 +289,12 @@ export function ExportView({
           </div>
 
           <div className="review-body">
+            {selected.memories.length > 0 && !encrypt && (
+              <div className="inline-note" data-tone="warning">
+                <IconAlertTriangle size={15} />
+                <span>{t("Memory files can contain private information. An encrypted bundle is recommended.")}</span>
+              </div>
+            )}
             {archiveOnly.length > 0 && (
               <section className="review-group">
                 <div className="inline-note" data-tone="warning">
@@ -642,6 +650,7 @@ export function ExportView({
                       const checked = activeSelectedSet.has(file);
                       const dir = parentPath(file);
                       const name = pathName(file);
+                      const memoryBytes = activeCategory === "memories" ? inventory.memory_sizes?.[file] : undefined;
                       return (
                         <div
                           key={file}
@@ -663,7 +672,7 @@ export function ExportView({
                                 <span className="item-label-stack">
                                   <span className="item-title">{name}</span>
                                   <span className="item-subpath mono" title={file}>
-                                    {file}
+                                    {file}{memoryBytes !== undefined && ` · ${formatSize(memoryBytes)}`}
                                   </span>
                                 </span>
                               ) : (
@@ -840,6 +849,12 @@ export function ExportView({
           </div>
 
           <div className="inspector-footer">
+            {selected.memories.length > 0 && !encrypt && (
+              <div className="inline-note" data-tone="warning">
+                <IconAlertTriangle size={15} />
+                <span>{t("Memory files can contain private information. An encrypted bundle is recommended.")}</span>
+              </div>
+            )}
             {projectSuggestions.length > 0 && (
               <div className="inline-note" data-tone="warning">
                 <div>

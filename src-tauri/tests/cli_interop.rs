@@ -94,6 +94,148 @@ fn assert_restored(root: &Path) -> migration::Result<()> {
 }
 
 #[test]
+fn migrates_selected_memory_without_touching_an_existing_store() -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    let v1 = fixture.codex.join("memories");
+    let v2 = fixture.codex.join("memories_v2");
+    fs::create_dir_all(v1.join(".git"))?;
+    fs::create_dir_all(v2.join("rollout_summaries"))?;
+    let old_summary = "v1\nThe review word is maple.\n";
+    let new_summary = "v1\nThe review word is spruce.\n";
+    fs::write(v1.join("memory_summary.md"), old_summary)?;
+    fs::write(v1.join(".git/internal.md"), "not selected")?;
+    fs::write(v2.join("memory_summary.md"), new_summary)?;
+    fs::write(v2.join("rollout_summaries/review.md"), "supporting note")?;
+    fs::write(v2.join("credentials.json"), "not selected")?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        v2.join("rollout_summaries/review.md"),
+        v2.join("rollout_summaries/link.md"),
+    )?;
+
+    let inventory = fixture.ok(&["inventory"]);
+    assert_eq!(
+        inventory["memories"],
+        json!([
+            "memories/memory_summary.md",
+            "memories_v2/memory_summary.md",
+            "memories_v2/rollout_summaries/review.md"
+        ])
+    );
+    assert_eq!(
+        fixture.ok(&["preview-memory", "memories/memory_summary.md"])["text"],
+        old_summary
+    );
+    assert!(!fixture
+        .cli(&["preview-memory", "memories_v2/credentials.json"])
+        .status
+        .success());
+
+    let selection = [
+        "--memory",
+        "memories/memory_summary.md",
+        "--memory",
+        "memories_v2",
+    ];
+    let preview = fixture.ok(&[
+        "export",
+        selection[0],
+        selection[1],
+        selection[2],
+        selection[3],
+    ]);
+    assert_eq!(
+        preview["memory_files"]["codex/memories_v2/memory_summary.md"],
+        new_summary.len()
+    );
+    assert!(!preview.to_string().contains("spruce"));
+    fs::write(
+        v2.join("memory_summary.md"),
+        new_summary.replace("spruce", "poplar"),
+    )?;
+    let stale = fixture.cli(&[
+        "export",
+        "--memory",
+        "memories/memory_summary.md",
+        "--memory",
+        "memories_v2",
+        "--apply",
+        plan_id(&preview),
+        "--output",
+        "stale.zip",
+    ]);
+    assert!(!stale.status.success());
+    assert!(!fixture.home.join("stale.zip").exists());
+    fs::write(v2.join("memory_summary.md"), new_summary)?;
+    fixture.export(&selection, "memory.zip");
+
+    let existing = fixture.home.join("existing/codex/memories");
+    fs::create_dir_all(&existing)?;
+    fs::write(existing.join("memory_summary.md"), "destination preference")?;
+    assert!(!fixture
+        .cli(&["restore", "memory.zip", "--dest", "existing"])
+        .status
+        .success());
+    assert_eq!(
+        fs::read_to_string(existing.join("memory_summary.md"))?,
+        "destination preference"
+    );
+    let report = fixture.restore("memory.zip", "restored");
+    assert_eq!(report["memory_stores"][0]["status"], "restored_unverified");
+    assert_eq!(report["memory_stores"][1]["version"], "v2");
+    let dest = fixture.home.join("restored/codex");
+    assert_eq!(
+        fs::read_to_string(dest.join("memories/memory_summary.md"))?,
+        old_summary
+    );
+    assert_eq!(
+        fs::read_to_string(dest.join("memories_v2/memory_summary.md"))?,
+        new_summary
+    );
+    assert!(dest
+        .join("memories_v2/rollout_summaries/review.md")
+        .is_file());
+    assert!(!dest.join("config.toml").exists());
+    if std::env::var_os("THREADTOTE_NATIVE_MEMORY_VERIFY").is_some() {
+        let verification = fixture.ok(&["verify-memories", "restored"]);
+        assert_eq!(verification["verified"][0]["version"], "v1");
+        assert_eq!(verification["verified"][1]["version"], "v2");
+        assert_eq!(verification["verified"][0]["status"], "summary_readable");
+        assert_eq!(verification["verified"][1]["status"], "summary_readable");
+        assert!(!verification.to_string().contains("spruce"));
+    }
+    Ok(())
+}
+
+#[test]
+fn archives_memory_with_an_unsupported_or_unselected_summary() -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    let v1 = fixture.codex.join("memories");
+    let v2 = fixture.codex.join("memories_v2");
+    fs::create_dir_all(&v1)?;
+    fs::create_dir_all(&v2)?;
+    fs::write(v1.join("MEMORY.md"), "detail selected without summary")?;
+    fs::write(v2.join("memory_summary.md"), "unknown-format\nsummary")?;
+    fixture.export(
+        &["--memory", "memories/MEMORY.md", "--memory", "memories_v2"],
+        "archive.zip",
+    );
+    let report = fixture.restore("archive.zip", "restored");
+    assert_eq!(report["memory_stores"][0]["status"], "summary_missing");
+    assert_eq!(report["memory_stores"][1]["status"], "summary_unsupported");
+    assert!(report["memory_stores"][0]["launch_command"].is_null());
+    assert!(!fixture.home.join("restored/codex/memories_v2").exists());
+    assert!(fixture
+        .home
+        .join("restored/original/memory/memories_v2/memory_summary.md")
+        .exists());
+    let check = fixture.ok(&["verify-memories", "restored"]);
+    assert_eq!(check["verified"], json!([]));
+    assert_eq!(check["archived"].as_array().unwrap().len(), 2);
+    Ok(())
+}
+
+#[test]
 fn confirmed_plans_reject_changed_content_and_restore_destinations() -> migration::Result<()> {
     let fixture = Fixture::new()?;
     fixture.export(&["--skill", "take"], "first.zip");

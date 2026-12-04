@@ -78,7 +78,7 @@ pub(super) fn verify_sessions(
         }
         if !candidates.is_empty() {
             let executable = codex_bin.map(fs::canonicalize).transpose()?;
-            let mut server = AppServer::start(&home, executable.as_deref())?;
+            let mut server = AppServer::start(&home, executable.as_deref(), false)?;
             codex_client = server.user_agent.clone();
             for (id, target, cwd) in candidates {
                 let response = server.request("thread/read", json!({ "threadId": id }))?;
@@ -131,7 +131,7 @@ pub(super) fn verify_sessions(
     }))
 }
 
-struct AppServer {
+pub(super) struct AppServer {
     child: Child,
     input: ChildStdin,
     output: Receiver<std::io::Result<String>>,
@@ -140,7 +140,7 @@ struct AppServer {
 }
 
 impl AppServer {
-    fn start(home: &Path, codex_bin: Option<&Path>) -> Result<Self> {
+    pub(super) fn start(home: &Path, codex_bin: Option<&Path>, experimental: bool) -> Result<Self> {
         let executable = codex_bin.unwrap_or_else(|| Path::new("codex"));
         let mut child = Command::new(executable)
             .arg("app-server")
@@ -172,6 +172,7 @@ impl AppServer {
             "initialize",
             json!({
                 "clientInfo": { "name": "threadtote", "version": env!("CARGO_PKG_VERSION") },
+                "capabilities": { "experimentalApi": experimental },
             }),
         )?;
         let reported_home = response["result"]["codexHome"]
@@ -215,7 +216,7 @@ impl AppServer {
         Ok(())
     }
 
-    fn request(&mut self, method: &str, params: Value) -> Result<Value> {
+    pub(super) fn request(&mut self, method: &str, params: Value) -> Result<Value> {
         self.next_id += 1;
         let id = self.next_id;
         self.send(json!({ "id": id, "method": method, "params": params }))?;

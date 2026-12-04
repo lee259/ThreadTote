@@ -62,6 +62,8 @@ Test three tasks with first-time users. Have them resume one project, restore an
 
 ## Development roadmap
 
+Phase 2 now covers local memory transfer in the desktop app and CLI. Both can inventory and preview v1 and v2 Markdown artifacts, bind selections to the export plan, and restore each compatible store into an isolated Codex home. Stores with a missing or unsupported summary are preserved as archives. Both surfaces can verify that a fresh Codex thread reads the selected store's summary. Knowledge references, configuration, and workspace mapping remain part of Phase 2.
+
 Phase 1 has been implemented locally. The CLI uses `--apply PLAN_ID` for export and restore. The desktop app passes the approved plan automatically. For current Codex sessions using paginated history, ThreadTote generates a compatible restore copy from the original JSONL and rebinds local working directories. The bundle retains the original records. If a previously restored folder reports a working-directory mismatch, restore the original bundle into a new directory.
 
 Phase 1 testing covered replacement of a bundle at the same path, changes to selected files or Git edits, and a changed restore destination. An isolated macOS app rejected a stale plan, refreshed the preview, and produced a resume command. With the real Codex CLI and a local test model provider, a session resumed from a different path kept its original ID and appended a new turn. The model request included previous conversation context. Sign-in on a separate device and production model providers still need testing on the receiving device.

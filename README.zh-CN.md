@@ -96,6 +96,24 @@ threadtote restore move.age --identity migration.key --dest restored --apply RES
 - 恢复结果的 `project_directory`、`codex_home` 和 `continue_command` 指向恢复出的环境。运行 `verify` 后，从 `verified[].resume_command` 取得对应会话的续用命令。Windows 上在 PowerShell 中运行这些命令。
 - 验证失败、同步部分写入失败或同步后的验证无法完成时，CLI 保留 JSON 报告并返回退出码 `3`。仅归档或同步有冲突时，查看报告中的逐项结果。
 
+### 迁移 Codex 本地记忆
+
+桌面端在「导出工作环境 → 记忆」里选择文件并按需预览。CLI 的 `inventory` 列出路径和大小，`preview-memory PATH` 显示指定文件的内容。用 `--memory` 可以选单个文件或整个记忆库。包含私密记忆时，建议在导出预览和写包两步都加上 `--recipient` 加密。
+
+```sh
+threadtote inventory
+threadtote preview-memory memories_v2/memory_summary.md
+threadtote export --memory memories_v2
+threadtote export --memory memories_v2 --apply EXPORT_PLAN_ID --output memory.zip
+threadtote restore memory.zip --dest restored
+threadtote restore memory.zip --dest restored --apply RESTORE_PLAN_ID
+threadtote verify-memories restored
+```
+
+v1 和 v2 分别放在隔离的 `codex/` 目录中。未选择摘要或摘要格式不兼容时，选中的文件保留在 `original/memory/` 下。验证会用新建的隔离 Codex 会话读取摘要，无需向模型发送请求。要开新会话用上指定版本的记忆，可从桌面端或 CLI 报告中复制启动命令。该命令启用对应记忆库的读取，并关闭新会话的记忆生成。记忆里如果引用了旧设备的路径，使用对应资料前请核对路径。[Codex 记忆设置](https://learn.chatgpt.com/docs/customization/memories)
+
+记忆包采用格式 2，两台设备都要使用支持记忆包的构建。新构建也能打开已有的格式 1 迁移包。
+
 ### 在 Codex 中使用 CLI
 
 [ThreadTote Skill](skills/threadtote/SKILL.md) 可以帮你找会话、预览导出或恢复，并找到对应的续用命令。先安装 CLI，再在要使用的项目目录里运行下面的命令，把路径替换为 ThreadTote 的本地仓库路径。

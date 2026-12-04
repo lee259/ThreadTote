@@ -22,6 +22,7 @@ vi.mock("./tauri/native", () => ({
     restore: vi.fn(),
     openRestoredProject: vi.fn(),
     verifyRestoredSessions: vi.fn(),
+    verifyRestoredMemories: vi.fn(),
     syncSessions: vi.fn(),
   },
 }));
@@ -51,6 +52,7 @@ beforeEach(() => {
     sessions: ["sessions/a.jsonl"],
     artifacts: ["generated_images/skip.png"],
     guidance: [],
+    memories: [],
     session_projects: [
       { project: "/work/example-project", sessions: ["sessions/a.jsonl"] },
     ],
@@ -91,6 +93,60 @@ const syncPlan: SyncReport = {
 };
 
 describe("桌面迁移", () => {
+  it("选取记忆时先预览内容，恢复后单独验证摘要", async () => {
+    const user = userEvent.setup();
+    const file = "memories/memory_summary.md";
+    const command = "CODEX_HOME=/tmp/restored/codex codex -c 'memories.version=\"v1\"'";
+    const store = { version: "v1" as const, directory: "memories", path: "/tmp/restored/codex/memories", files: 1, bytes: 17 };
+    api.inventory.mockResolvedValue({
+      sessions: [], artifacts: [], skills: [], guidance: [], session_projects: [],
+      memories: [file], memory_sizes: { [file]: 17 },
+    });
+    api.previewItem.mockResolvedValue({ kind: "text", text: "synthetic memory", truncated: false });
+    api.previewExport.mockResolvedValue({
+      plan_id: "export-memory-plan", files: [`codex/${file}`], project: null,
+      project_tracked_files: [], project_tracked_changes: [],
+    });
+    api.bundleEncrypted.mockResolvedValue(false);
+    api.pick.mockResolvedValueOnce("/tmp/memory.zip").mockResolvedValueOnce("/tmp/restored");
+    const report = { plan_id: "restore-memory-plan", destination: "/tmp/restored", selected_files: [`codex/${file}`] };
+    api.restore.mockResolvedValueOnce({
+      ...report, memory_stores: [{ ...store, status: "will_restore" }],
+    }).mockResolvedValueOnce({
+      ...report, memory_stores: [{ ...store, status: "restored_unverified", launch_command: command }],
+    });
+    api.verifyRestoredMemories.mockResolvedValue({
+      verified: [{ version: "v1", status: "summary_readable" }], failed: [],
+    });
+    render(<DesktopApp />);
+
+    await user.click(await screen.findByRole("tab", { name: /记忆/ }));
+    const selected = await screen.findByRole("checkbox", { name: file });
+    expect(selected).toHaveProperty("checked", false);
+    expect(screen.queryByText("synthetic memory")).toBeNull();
+    await user.click(screen.getByRole("button", { name: new RegExp(file, "i") }));
+    await screen.findByText("synthetic memory");
+    await user.click(screen.getByRole("button", { name: "关闭内容预览" }));
+    await user.click(selected);
+    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
+    await screen.findByText(`codex/${file}`);
+    expect(api.previewExport).toHaveBeenCalledWith(expect.objectContaining({ memories: [file] }), undefined);
+
+    await user.click(screen.getByRole("button", { name: "导入并恢复" }));
+    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await screen.findByText("memory.zip");
+    await user.click(screen.getByRole("button", { name: "设置位置" }));
+    await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
+    await screen.findByText("将恢复到隔离的 Codex 目录");
+    await user.click(screen.getByRole("button", { name: "确认恢复" }));
+    await screen.findByText("文件已恢复，摘要待验证。");
+    await user.click(screen.getByRole("button", { name: "验证记忆" }));
+    await screen.findByText("已验证 Codex 可读取摘要");
+    expect(api.verifyRestoredMemories).toHaveBeenCalledWith("/tmp/restored", undefined);
+    await user.click(screen.getByRole("button", { name: "复制 v1 记忆启动命令" }));
+    expect(await navigator.clipboard.readText()).toBe(command);
+  });
+
   it("同步到已有目录时先展示写入范围，确认时提交同一个方案", async () => {
     const user = await openSyncPreview(syncPlan);
     api.syncSessions.mockResolvedValueOnce({ ...syncPlan, applied: ["a"] });
@@ -314,6 +370,7 @@ describe("桌面迁移", () => {
       artifacts: [],
       skills: ["keep-skill"],
       guidance: false,
+      memories: [],
       project: undefined,
       projectFiles: [],
     }, undefined);

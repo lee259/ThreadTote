@@ -17,10 +17,12 @@ use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 mod continuation;
 mod item_preview;
+mod memory;
 mod session_sync;
 mod session_verification;
 pub use continuation::restored_project_directory;
 pub use item_preview::{preview_item, PreviewCategory};
+pub use memory::verify_restored_memories;
 pub use session_sync::sync_sessions;
 pub use session_verification::verify_restored_sessions;
 
@@ -35,6 +37,8 @@ pub struct Selection {
     pub artifacts: Vec<String>,
     pub skills: Vec<String>,
     pub guidance: bool,
+    #[serde(default)]
+    pub memories: Vec<String>,
     pub project: Option<PathBuf>,
     pub project_files: Vec<String>,
 }
@@ -264,11 +268,14 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         .into_iter()
         .map(|(project, sessions)| json!({ "project": project, "sessions": sessions }))
         .collect::<Vec<_>>();
+    let (memories, memory_sizes) = memory::inventory(&roots.codex)?;
     Ok(json!({
         "skills": skills,
         "sessions": sessions,
         "session_projects": session_projects,
         "session_locations": locations,
+        "memories": memories,
+        "memory_sizes": memory_sizes,
         "artifacts": discover(&roots.codex, &ARTIFACT_ROOTS, false)?,
         "guidance": if roots.codex.join("AGENTS.md").is_file() { vec!["AGENTS.md"] } else { vec![] },
     }))
@@ -351,6 +358,9 @@ fn select(roots: Roots, chosen: Selection) -> Result<Selected> {
         if !ARTIFACT_ROOTS.contains(&parts(&name)?[0]) {
             return Err(format!("Unsupported attachment path: {name}").into());
         }
+        files.insert(format!("codex/{name}"), disk_file(&codex, &name)?);
+    }
+    for name in memory::chosen_files(&codex, chosen.memories)? {
         files.insert(format!("codex/{name}"), disk_file(&codex, &name)?);
     }
     if chosen.guidance {
@@ -504,6 +514,7 @@ pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) 
         "project_tracked_changes": status.lines().collect::<Vec<_>>(),
         "session_plan": session_plan,
         "encrypted": recipient.is_some(),
+        "memory_files": memory_files(&entries),
     }))
 }
 
@@ -738,8 +749,13 @@ pub fn export(
             snapshot(repo, &cache, &mut selected.files, true).map(|(project, _, _)| project)
         })
         .transpose()?;
+    let format = if selected.files.keys().any(|name| is_memory_file(name)) {
+        2
+    } else {
+        1
+    };
     let mut manifest = Manifest {
-        format: 1,
+        format,
         codex_home: path_name(&selected.codex)?,
         project,
         files: BTreeMap::new(),
@@ -782,7 +798,23 @@ pub fn export(
     drop(plaintext);
     bundle.as_file().sync_all()?;
     bundle.persist_noclobber(&output)?;
-    Ok(json!({ "bundle": output, "files": manifest.files.keys().collect::<Vec<_>>() }))
+    Ok(json!({
+        "bundle": output, "files": manifest.files.keys().collect::<Vec<_>>(),
+        "memory_files": memory_files(&manifest.files),
+    }))
+}
+
+fn is_memory_file(name: &str) -> bool {
+    name.strip_prefix("codex/")
+        .is_some_and(|name| parts(name).is_ok_and(|path| memory::supported(&path)))
+}
+
+fn memory_files(entries: &BTreeMap<String, Entry>) -> BTreeMap<&str, u64> {
+    entries
+        .iter()
+        .filter(|(name, _)| is_memory_file(name))
+        .map(|(name, entry)| (name.as_str(), entry.bytes))
+        .collect()
 }
 
 fn verify(archive: &mut ZipArchive<fs::File>, stage: Option<&Path>) -> Result<Manifest> {
@@ -791,7 +823,7 @@ fn verify(archive: &mut ZipArchive<fs::File>, stage: Option<&Path>) -> Result<Ma
         return Err("The bundle manifest is too large".into());
     }
     let manifest: Manifest = serde_json::from_reader(header)?;
-    if manifest.format != 1 {
+    if !matches!(manifest.format, 1 | 2) {
         return Err("Unsupported bundle version".into());
     }
     validate_names(manifest.files.keys().map(String::as_str))?;
@@ -802,7 +834,10 @@ fn verify(archive: &mut ZipArchive<fs::File>, stage: Option<&Path>) -> Result<Ma
         let path = parts(name)?;
         let allowed = match path.as_slice() {
             ["codex", "AGENTS.md"] => true,
-            ["codex", group, _, ..] => ARTIFACT_ROOTS.contains(group),
+            ["codex", group, _, ..] => {
+                ARTIFACT_ROOTS.contains(group)
+                    || (manifest.format == 2 && memory::supported(&path[1..]))
+            }
             ["original", group, _, ..] => SESSION_ROOTS.contains(group) && is_rollout(name),
             ["shared", "skills", _, _, ..] | ["worktree", _, ..] => true,
             ["git", "project.bundle" | "staged.diff" | "unstaged.diff"] => true,
@@ -1201,6 +1236,13 @@ pub fn restore(
         continuation::bundle_sessions(&mut archive, &manifest, &dest)?;
     let codex_home = dest.join("codex");
     let project_directory = manifest.project.as_ref().map(|_| dest.join("project"));
+    let memory_stores = memory::bundle_report(
+        &mut archive,
+        &manifest.files,
+        &dest,
+        project_directory.as_deref().unwrap_or(&dest),
+        approved_plan.is_some(),
+    )?;
     let mut report = json!({
         "plan_id": plan_id,
         "destination": dest, "selected_files": manifest.files.keys().collect::<Vec<_>>(),
@@ -1214,8 +1256,10 @@ pub fn restore(
         "archive_only": archive_only,
         "codex_home": codex_home,
         "project_directory": project_directory,
+        "memory_stores": memory_stores,
         "next_step": if approved_plan.is_none() { "confirm_restore" }
             else if !native_candidates.is_empty() { "verify_restored_sessions" }
+            else if memory_stores.iter().any(memory::MemoryReport::can_launch) { "verify_restored_memories" }
             else if project_directory.is_some() { "open_restored_project" }
             else { "review_restored_files" },
         "command_shell": if cfg!(windows) { "powershell" } else { "posix" },
@@ -1232,6 +1276,7 @@ pub fn restore(
         fs::create_dir_all(stage.path().join("codex"))?;
         restore_sessions(stage.path(), &dest, &manifest)?;
         restore_skills(stage.path(), &mut report)?;
+        memory::archive_inactive(stage.path(), &memory_stores)?;
         fs::write(
             stage.path().join("restore-report.json"),
             serde_json::to_vec_pretty(&report)?,

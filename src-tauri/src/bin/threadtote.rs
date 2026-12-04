@@ -26,6 +26,8 @@ struct Cli {
 enum Action {
     /// List items available for export without writing files.
     Inventory,
+    /// Read a selected Codex memory file. Output contains private text.
+    PreviewMemory { path: String },
     /// Open a local migration bundle in ThreadTote Desktop on macOS.
     Open { bundle: PathBuf },
     /// Check for a newer release. Use --apply to replace a standalone installation.
@@ -80,6 +82,12 @@ enum Action {
         #[arg(long)]
         codex_bin: Option<PathBuf>,
     },
+    /// Check that a fresh isolated Codex thread can read the restored memory summary.
+    VerifyMemories {
+        dest: PathBuf,
+        #[arg(long)]
+        codex_bin: Option<PathBuf>,
+    },
 }
 
 #[derive(Args)]
@@ -96,6 +104,9 @@ struct Pick {
     /// Include the user-level Codex AGENTS.md.
     #[arg(long)]
     guidance: bool,
+    /// Select a memory file or an entire store (memories or memories_v2). Repeat to select more.
+    #[arg(long = "memory")]
+    memories: Vec<String>,
     /// Include the Git workspace and history reachable from its current commit.
     #[arg(long)]
     project: Option<PathBuf>,
@@ -111,6 +122,7 @@ impl From<Pick> for Selection {
             artifacts: pick.artifacts,
             skills: pick.skills,
             guidance: pick.guidance,
+            memories: pick.memories,
             project: pick.project,
             project_files: pick.project_files,
         }
@@ -124,6 +136,7 @@ fn run(cli: Cli) -> migration::Result<Value> {
     };
     match cli.command {
         Action::Inventory => migration::inventory(roots()?),
+        Action::PreviewMemory { path } => migration::preview_item(roots()?, migration::PreviewCategory::Memories, &path),
         Action::Open { bundle } => handoff::open_bundle(bundle),
         Action::Update { apply: true } => update::apply_cli(),
         Action::Update { apply: false } => Ok(serde_json::to_value(update::check(update::Product::Cli)?)?),
@@ -160,6 +173,7 @@ fn run(cli: Cli) -> migration::Result<Value> {
             codex_bin,
         } => migration::sync_sessions(bundle, identity, dest, apply.as_deref(), codex_bin),
         Action::Verify { dest, codex_bin } => migration::verify_restored_sessions(dest, codex_bin),
+        Action::VerifyMemories { dest, codex_bin } => migration::verify_restored_memories(dest, codex_bin),
     }
 }
 

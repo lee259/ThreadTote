@@ -2,6 +2,7 @@ import "./restore.css";
 import { useLanguage } from "../i18n/i18n";
 import { Button, CopyButton } from "@mantine/core";
 import { RouteCard } from "../shared/RouteCard";
+import { formatSize } from "../shared/format";
 import {
   IconAlertTriangle,
   IconCheck,
@@ -10,7 +11,7 @@ import {
   IconRestore,
   IconTerminal,
 } from "../shared/icons";
-import type { RestoreReport, SessionVerification } from "../tauri/protocol";
+import type { MemoryStore, MemoryVerification, RestoreReport, SessionVerification } from "../tauri/protocol";
 
 export interface RestoreViewProps {
   paths: { bundle: string; identity: string; destination: string };
@@ -18,6 +19,7 @@ export interface RestoreViewProps {
   restorePreview?: RestoreReport;
   restored?: RestoreReport;
   sessionCheck?: SessionVerification;
+  memoryCheck?: MemoryVerification;
   codexBin?: string;
   disabled: boolean;
   onPickBundle: () => void;
@@ -29,7 +31,68 @@ export interface RestoreViewProps {
   onConfirm: () => void;
   onOpenProject: () => void;
   onVerify: () => void;
+  onVerifyMemories: () => void;
   onReset: () => void;
+}
+
+function MemoryPanel({ stores, check, onVerify, onPickCodex, codexBin, disabled }: {
+  stores: MemoryStore[];
+  check?: MemoryVerification;
+  onVerify?: () => void;
+  onPickCodex?: () => void;
+  codexBin?: string;
+  disabled: boolean;
+}) {
+  const { t, errorText } = useLanguage();
+  if (!stores.length) return null;
+  const canVerify = onVerify && stores.some(store => store.launch_command);
+
+  return (
+    <section className="verify-panel" aria-label={t("Codex memories")}>
+      <div className="verify-panel-head">
+        <div>
+          <h3>{t("Codex memories")}</h3>
+          <p className="view-subtitle">{onVerify
+            ? t("Verification checks the summary in an isolated Codex session without a model request.")
+            : t("Memory files will be kept in a separate Codex home. Existing memory stays in place.")}</p>
+        </div>
+        {canVerify && (
+          <div className="verify-panel-actions">
+            <Button size="xs" variant="default" disabled={disabled} onClick={onPickCodex}>{t("Choose Codex CLI")}</Button>
+            <Button size="xs" disabled={disabled} onClick={onVerify}>{t("Verify memories")}</Button>
+          </div>
+        )}
+      </div>
+      {canVerify && codexBin && <div className="cli-path-chip mono" title={codexBin}>Codex CLI: {codexBin}</div>}
+      <ul className="mono-file-list" aria-label={t("Memory stores")}>
+        {stores.map(store => {
+          const verified = check?.verified.find(item => item.version === store.version);
+          const failure = check?.failed.find(item => item.version === store.version);
+          const command = verified?.launch_command ?? store.launch_command;
+          const status = verified ? t("Summary verified by Codex")
+            : failure ? errorText(failure.reason)
+              : t({
+                will_restore: "Will restore to the isolated Codex home",
+                restored_unverified: "Files restored. Summary verification pending.",
+                summary_missing: "Archive only. The memory summary was not included.",
+                summary_unsupported: "Archive only. The memory summary format is unsupported.",
+              }[store.status]);
+          return (
+            <li key={store.version} className="restore-resume-item">
+              <div>
+                <strong>{store.version} · {t("Files: {0}", store.files)} · {formatSize(store.bytes)}</strong>
+                <div className="view-subtitle item-preview-path mono">{store.path}</div>
+                <div className="view-subtitle" aria-live="polite">{status}</div>
+              </div>
+              {command && (
+                <CopyCommand command={command} label={t("Copy memory launch command")} ariaLabel={t("Copy {0} memory launch command", store.version)} />
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
 }
 
 function CopyCommand({ command, label, ariaLabel }: { command: string; label: string; ariaLabel?: string }) {
@@ -80,6 +143,7 @@ export function RestoreView({
   restorePreview,
   restored,
   sessionCheck,
+  memoryCheck,
   codexBin,
   disabled,
   onPickBundle,
@@ -91,6 +155,7 @@ export function RestoreView({
   onConfirm,
   onOpenProject,
   onVerify,
+  onVerifyMemories,
   onReset,
 }: RestoreViewProps) {
   const { t, errorText } = useLanguage();
@@ -152,6 +217,7 @@ export function RestoreView({
                     </div>
                   ) : null}
 
+                  <MemoryPanel stores={restorePreview.memory_stores ?? []} disabled={disabled} />
                   {restorePreview.selected_files.length > 0 ? (
                     <div className="restore-file-box">
                       <div className="restore-file-head">
@@ -298,6 +364,9 @@ export function RestoreView({
                       )}
                     </section>
                   ) : null}
+
+                  <MemoryPanel stores={restored.memory_stores ?? []} check={memoryCheck}
+                    onVerify={onVerifyMemories} onPickCodex={onPickCodex} codexBin={codexBin} disabled={disabled} />
 
                   {(restored.project_directory || restored.continue_command) && (
                     <section className="verify-panel" aria-label={t("Open restored workspace")}>

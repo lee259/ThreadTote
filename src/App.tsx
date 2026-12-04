@@ -21,6 +21,7 @@ import {
 } from "./shared/icons";
 import { desktop } from "./tauri/native";
 import type {
+  MemoryVerification,
   RestoreReport,
   SessionVerification,
   SyncReport,
@@ -57,6 +58,7 @@ export function App() {
   const [restorePreview, setRestorePreview] = useState<RestoreReport>();
   const [restored, setRestored] = useState<RestoreReport>();
   const [sessionCheck, setSessionCheck] = useState<SessionVerification>();
+  const [memoryCheck, setMemoryCheck] = useState<MemoryVerification>();
 
   const [syncDestination, setSyncDestination] = useState(
     () => window.localStorage.getItem(SYNC_DESTINATION_KEY) ?? "",
@@ -152,6 +154,7 @@ export function App() {
     setRestorePreview(undefined);
     setRestored(undefined);
     setSessionCheck(undefined);
+    setMemoryCheck(undefined);
     setSyncPreview(undefined);
     setSyncResult(undefined);
     setSyncError(undefined);
@@ -385,6 +388,7 @@ export function App() {
             restorePreview={restorePreview}
             restored={restored}
             sessionCheck={sessionCheck}
+            memoryCheck={memoryCheck}
             codexBin={codexBin}
             disabled={disabled}
             onPickBundle={() => void pickRestorePath("bundle", "restore")}
@@ -397,6 +401,7 @@ export function App() {
                 const identity = bundleEncrypted ? paths.identity : undefined;
                 setRestored(undefined);
                 setSessionCheck(undefined);
+                setMemoryCheck(undefined);
                 setRestorePreview(undefined);
                 setRestorePreview(
                   await desktop.restore(paths.bundle, identity, paths.destination),
@@ -415,6 +420,7 @@ export function App() {
                 );
                 setRestored(result);
                 setSessionCheck(undefined);
+                setMemoryCheck(undefined);
                 rememberSyncDestination(result.destination);
                 const lines = [t("Restored to {0}", result.destination)];
                 if (result.native_candidates?.length) {
@@ -443,10 +449,18 @@ export function App() {
                 );
               })
             }
+            onVerifyMemories={() =>
+              void work(t("Checking memory summaries with Codex…"), async () => {
+                if (!restored) return;
+                setMemoryCheck(undefined);
+                setMemoryCheck(await desktop.verifyRestoredMemories(restored.destination, codexBin));
+              })
+            }
             onReset={() => {
               setRestorePreview(undefined);
               setRestored(undefined);
               setSessionCheck(undefined);
+              setMemoryCheck(undefined);
             }}
           />
         )}

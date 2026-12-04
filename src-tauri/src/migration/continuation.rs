@@ -127,6 +127,16 @@ pub(super) fn codex_command(
     id: Option<&str>,
     executable: Option<&Path>,
 ) -> Result<String> {
+    codex_command_with_config(home, cwd, id, executable, &[])
+}
+
+pub(super) fn codex_command_with_config(
+    home: &Path,
+    cwd: &Path,
+    id: Option<&str>,
+    executable: Option<&Path>,
+    config: &[&str],
+) -> Result<String> {
     let home = super::path_name(home)?;
     let cwd = super::path_name(cwd)?;
     let executable = super::path_name(executable.unwrap_or_else(|| Path::new("codex")))?;
@@ -140,20 +150,26 @@ pub(super) fn codex_command(
                     .replace('’', "’’")
             )
         };
-        let args = id.map_or_else(
+        let mut args = id.map_or_else(
             || format!("-C {}", quote(&cwd)),
             |id| format!("resume -C {} {}", quote(&cwd), quote(id)),
         );
+        for entry in config {
+            args.push_str(&format!(" -c {}", quote(entry)));
+        }
         Ok(format!(
             "& {{ $previous = $env:CODEX_HOME; try {{ $env:CODEX_HOME = {}; & {} {} }} finally {{ $env:CODEX_HOME = $previous }} }}",
             quote(&home), quote(&executable), args
         ))
     } else {
         let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
-        let args = id.map_or_else(
+        let mut args = id.map_or_else(
             || format!("-C {}", quote(&cwd)),
             |id| format!("resume -C {} {}", quote(&cwd), quote(id)),
         );
+        for entry in config {
+            args.push_str(&format!(" -c {}", quote(entry)));
+        }
         Ok(format!(
             "CODEX_HOME={} {} {}",
             quote(&home),

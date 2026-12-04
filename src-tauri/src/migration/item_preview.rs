@@ -23,6 +23,7 @@ pub enum PreviewCategory {
     Artifacts,
     Skills,
     Guidance,
+    Memories,
 }
 
 pub fn preview_item(roots: Roots, category: PreviewCategory, name: &str) -> Result<Value> {
@@ -32,6 +33,9 @@ pub fn preview_item(roots: Roots, category: PreviewCategory, name: &str) -> Resu
             disk_file(&roots.codex.canonicalize()?, name)?
         }
         PreviewCategory::Artifacts if ARTIFACT_ROOTS.contains(&parts(name)?[0]) => {
+            disk_file(&roots.codex.canonicalize()?, name)?
+        }
+        PreviewCategory::Memories if super::memory::supported(&parts(name)?) => {
             disk_file(&roots.codex.canonicalize()?, name)?
         }
         PreviewCategory::Sessions

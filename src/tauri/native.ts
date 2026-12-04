@@ -2,7 +2,7 @@ import { currentLanguage, translate } from "../i18n/i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { Desktop, ExportPreview, Inventory, ItemPreview, Pick, RestoreReport, SessionVerification, SyncReport, UpdateStatus } from "./protocol";
+import type { Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, Pick, RestoreReport, SessionVerification, SyncReport, UpdateStatus } from "./protocol";
 
 const t = (message: string) => translate(currentLanguage(), message);
 const pickers: Record<Pick, () => Promise<string | null>> = {
@@ -47,6 +47,7 @@ export const desktop: Desktop = {
   restore: (bundle, identity, dest, approvedPlan) => invoke<RestoreReport>("restore", { bundle, identity, dest, approvedPlan }),
   openRestoredProject: dest => invoke<void>("open_restored_project", { dest }),
   verifyRestoredSessions: (dest, codexBin) => invoke<SessionVerification>("verify_restored_sessions", { dest, codexBin }),
+  verifyRestoredMemories: (dest, codexBin) => invoke<MemoryVerification>("verify_restored_memories", { dest, codexBin }),
   syncSessions: (bundle, identity, dest, approvedPlan, codexBin) =>
     invoke<SyncReport>("sync_sessions", { bundle, identity, dest, approvedPlan, codexBin }),
 };

@@ -91,6 +91,14 @@ async fn verify_restored_sessions(
     work(move || migration::verify_restored_sessions(dest, local_codex(codex_bin))).await
 }
 
+#[tauri::command]
+async fn verify_restored_memories(
+    dest: PathBuf,
+    codex_bin: Option<PathBuf>,
+) -> Result<Value, String> {
+    work(move || migration::verify_restored_memories(dest, local_codex(codex_bin))).await
+}
+
 fn local_codex(codex_bin: Option<PathBuf>) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     let codex_bin = codex_bin.or_else(|| {
@@ -188,6 +196,7 @@ fn main() {
             generate_key,
             bundle_encrypted,
             verify_restored_sessions,
+            verify_restored_memories,
             sync_sessions,
             open_restored_project,
             check_update,

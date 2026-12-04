@@ -78,6 +78,24 @@ Use repeatable `--session`, `--artifact`, or `--skill` flags to select items. `-
 
 Commands produce JSON. Export previews include `session_plan` with archive-only items and suggested project paths where available. Restore returns the project location and `continue_command`. Exit code 3 means a verification or sync step reported a failure while still returning a JSON report.
 
+### Transfer local Codex memories
+
+In the desktop app, open **Memories** in Export workspace to select and preview files. From the CLI, `inventory` lists paths and sizes, and `preview-memory PATH` shows an individual file. Use `--memory` for a file or a whole store. For a private bundle, supply an encryption recipient with `--recipient` during both export steps.
+
+```sh
+threadtote inventory
+threadtote preview-memory memories_v2/memory_summary.md
+threadtote export --memory memories_v2
+threadtote export --memory memories_v2 --apply EXPORT_PLAN_ID --output memory.zip
+threadtote restore memory.zip --dest restored
+threadtote restore memory.zip --dest restored --apply RESTORE_PLAN_ID
+threadtote verify-memories restored
+```
+
+Restore keeps v1 and v2 separate under the isolated `codex/` directory. Selected files from a store with a missing or unsupported summary go under `original/memory/`. Verification checks the summary with a fresh Codex thread without sending a model request. Copy a store's launch command from the desktop app or CLI report to start a new conversation with that store. The command enables reading and disables generation for the new conversation. Check any paths mentioned in the memory before relying on linked files. [Codex memory settings](https://learn.chatgpt.com/docs/customization/memories)
+
+Use a build that supports memory bundles on both devices. Memory bundles use format 2. Existing format 1 bundles still open in the new build.
+
 ### Use the CLI with Codex
 
 The [ThreadTote skill](skills/threadtote/SKILL.md) guides Codex through selecting sessions, previewing an export or restore, and finding the resume command. Install the CLI first, then install the skill from a local checkout into the project where you want to use it:

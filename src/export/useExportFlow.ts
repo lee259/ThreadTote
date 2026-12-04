@@ -10,6 +10,7 @@ const emptySelection: ExportSelectionState = {
   artifacts: [],
   skills: [],
   guidance: [],
+  memories: [],
 };
 const emptyInventory: Inventory = { ...emptySelection, session_projects: [] };
 
@@ -46,6 +47,7 @@ export function useExportFlow({
         sessions: old.sessions.filter(item => items.sessions.includes(item)),
         artifacts: old.artifacts.filter(item => items.artifacts.includes(item)),
         guidance: old.guidance.filter(item => items.guidance.includes(item)),
+        memories: old.memories.filter(item => items.memories.includes(item)),
       }));
       setExportPreview(undefined);
     });
@@ -120,6 +122,7 @@ export function useExportFlow({
     selected.sessions.length +
     selected.artifacts.length +
     selected.guidance.length +
+    selected.memories.length +
     Number(Boolean(project));
 
   const viewProps: ExportViewProps = {

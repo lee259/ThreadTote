@@ -5,6 +5,7 @@ export const CATEGORIES = [
   ["sessions", "Sessions"],
   ["artifacts", "Files & outputs"],
   ["guidance", "Instructions"],
+  ["memories", "Memories"],
 ] as const;
 
 export type CategoryKey = (typeof CATEGORIES)[number][0];
