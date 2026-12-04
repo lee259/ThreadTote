@@ -2,24 +2,24 @@
 
 ## One-line pitch
 
-Move a Codex session and its Git workspace to another device, then pick up the same conversation.
+Resume Codex and Claude Code sessions across devices with Git workspaces, skills, and memory.
 
 ## Show HN draft
 
 **Title**
 
-Show HN: ThreadTote – Move Codex sessions and Git workspaces across devices
+Show HN: ThreadTote – Resume Codex and Claude Code sessions across devices
 
 **Opening comment**
 
 I wanted to move an unfinished Codex session to another device without losing the uncommitted changes it was working on. ThreadTote packages the selected session and worktree together, restores them to an isolated directory, and gives me a command to resume the verified session. It also has a CLI for scripting the same flow.
 
-The macOS Apple Silicon preview is available from Releases, and the CLI builds from source with Cargo. I'd particularly like to hear which parts of your Codex setup are hardest to move between machines.
+The v0.2.0 macOS Apple Silicon preview covers Codex. The current source build also supports Claude Code sessions, auto memory, and portable preferences. I'd particularly like to hear which parts of your Codex setup are hardest to move between machines.
 
 ## Publish when the first-run path is clear
 
-1. Lead with the restored-session screenshot. The **Copy resume command** button shows the payoff. Use the export screenshot to show what comes along.
-2. On GitHub, summarize the project as “Move Codex sessions and Git workspaces across devices.” Use the screenshot as the basis for a social preview and keep the README install link near the top.
+1. Lead with the current desktop screenshot using sample data. Show the selected session and the suggested Git workspace.
+2. Keep the GitHub description and README aligned on Codex and Claude Code support. Keep the install link and current source-build requirements near the top.
 3. Time the Show HN submission with a release that contains the English UI. Keep the build-from-source option above the fold so the ad hoc-signed macOS download is not the only way to try it.
 4. Follow up with a short recording when helpful. Show one session being selected, moved, and resumed. Use demo data throughout.
 

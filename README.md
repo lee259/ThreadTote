@@ -1,29 +1,22 @@
 # ThreadTote
 
-![ThreadTote demo showing where to choose a Codex session and copy its resume command after restoring](docs/brand/threadtote-preview-en.gif)
-
 English · [简体中文](README.zh-CN.md)
 
-**Resume your Codex or Claude Code session on another device.** ThreadTote bundles the session with its Git workspace and selected skills. It runs locally as a desktop app or a scriptable CLI.
+**Resume Codex and Claude Code sessions on another device.** ThreadTote bundles selected sessions with their Git workspaces, skills, memory, and supported settings. Export and restore locally from the macOS app or CLI.
 
 [Install](#install) · [Desktop quick start](#desktop-quick-start) · [CLI quick start](#cli-quick-start) · [Claude Code](#resume-a-claude-code-session) · [Report an issue](https://github.com/lee259/threadtote/issues)
+
+![ThreadTote desktop app showing Claude Code sessions, auto memory, and a suggested Git workspace](docs/screenshots/claude-export-en.png)
+
+The screenshot uses sample data. This README covers the current source build, including Claude Code. For the downloadable v0.2.0 Codex preview, see the [v0.2.0 guide](https://github.com/lee259/threadtote/tree/v0.2.0).
 
 ## Desktop quick start
 
 Install ThreadTote on both devices. For this walkthrough, use a Codex session that worked in a Git project. The destination needs Codex CLI to verify and resume it.
 
-1. **Export on the old device.** Open **Export workspace → Sessions** and check the session you want. Then open the **Git project** tab, click **Choose Git project**, and select the root folder of that session's Git repository. Click **Preview export**, check the contents, then click **Save bundle**.
+1. **Export on the old device.** Open **Export workspace → Sessions** and check the session you want. Then open the **Git project** tab, click **Choose project**, and select the root folder of that session's Git repository. Click **Preview export**, check the contents, then click **Save bundle**.
 2. **Restore on the new device.** Transfer the saved `.zip` to the new device. Open **Restore bundle**, use **Choose file** to select the ZIP, and use **Choose location** to set a new restore folder. Click **Preview restore**, then **Confirm restore**.
 3. **Resume in a terminal.** Under **Restore complete**, click **Verify with Codex**. For the verified session, click **Copy resume command**, paste the command into a terminal on the new device, and run it.
-
-![Restore complete showing a verified Codex session and the Copy resume command button](docs/screenshots/resume.png)
-
-<details>
-<summary>See where to select a session on the old device</summary>
-
-![Export workspace showing Codex sessions grouped by project](docs/screenshots/sessions.png)
-
-</details>
 
 If ThreadTote can't find Codex, click **Choose Codex CLI** and select the executable. If your session is under **Archive-only sessions** in the export preview, go back and include its Git project. A session needs a mapped working directory to be resumable.
 
@@ -40,7 +33,7 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-Download the desktop app or the standalone CLI from the [macOS preview release](https://github.com/lee259/threadtote/releases). The desktop app and CLI use the same bundle format.
+Download the desktop app or the standalone CLI from the [v0.2.0 macOS preview](https://github.com/lee259/threadtote/releases/tag/v0.2.0). The desktop app and CLI use the same bundle format.
 
 | Download | Install |
 | --- | --- |
@@ -141,11 +134,11 @@ On macOS, with a CLI and desktop build that both support bundle handoff, use `th
 - **Git workspace.** Bring the current commit and its reachable history, branch name, staged and unstaged changes, and explicitly selected untracked files.
 - **Skills and files.** Select shared skills, user-level `AGENTS.md`, attachments, and generated files. Use a ZIP bundle or encrypt it with the receiving device's age public key.
 
-Restores use a separate `CODEX_HOME`. Follow any Codex sign-in prompts in that environment, and configure a Git remote if you need to push. Existing Codex homes are not merged. Attachment references are not rewritten. Extra branches, worktrees, submodules, and other agent runtimes are outside the current scope.
+Restores use a separate `CODEX_HOME`. Follow any Codex sign-in prompts in that environment, and configure a Git remote if you need to push. Restoring a Codex bundle creates an isolated home. Supported local image and Markdown references can be relinked as described above. The Git snapshot excludes extra branches, worktrees, and submodules.
 
 ## Resume a Claude Code session
 
-In the desktop app, choose **Claude Code** in the export header. Select the session and include its suggested Git workspace. You can also select your user-level `CLAUDE.md` and skills. Project instructions and skills travel with Git. Add any untracked project files you want to include.
+Build ThreadTote from source on both devices to use Claude Code support. In the desktop app, choose **Claude Code** in the export header. Select the session and include its suggested Git workspace. You can also select your user-level `CLAUDE.md` and skills. Project instructions and skills travel with Git. Add any untracked project files you want to include.
 
 ```sh
 threadtote inventory --agent claude-code
@@ -172,7 +165,7 @@ On the receiving device, open **Codex reconnect checklist** in the restore resul
 
 ## Sync an existing restore
 
-To bring later history to an existing restore, export the relevant sessions again. In the app, open **Sync sessions** and preview the change, or run:
+To bring later Codex history to an existing Codex restore, export the relevant sessions again. In the app, open **Sync sessions** and preview the change, or run:
 
 ```sh
 threadtote sync next.zip --dest restored

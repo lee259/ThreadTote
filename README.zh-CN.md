@@ -1,12 +1,14 @@
 # ThreadTote
 
-![ThreadTote 实机演示，展示 Codex 会话的选取入口和恢复后的续用命令按钮](docs/brand/threadtote-preview-zh.gif)
-
 [English](README.md) · 简体中文
 
-**跨设备续接 Codex 或 Claude Code 会话。** ThreadTote 将会话、Git 工作区和选定的 Skill 打包，在另一台设备上恢复后，可以接着原来的会话继续工作。
+**跨设备续接 Codex 和 Claude Code 会话。** ThreadTote 可将选定的会话、Git 工作区、Skill、记忆和受支持的设置打包。使用 macOS 桌面端或 CLI，即可在本地导出和恢复。
 
 [安装](#安装) · [桌面端快速上手](#桌面端快速上手) · [CLI 快速上手](#cli-快速上手) · [Claude Code](#续接-claude-code-会话)
+
+![ThreadTote 桌面端展示 Claude Code 会话、自动记忆和建议关联的 Git 工作区](docs/screenshots/claude-export-zh.png)
+
+截图使用演示数据。本文介绍当前源码版，含 Claude Code 支持。下载 v0.2.0 Codex 预览版后，请参阅 [v0.2.0 使用说明](https://github.com/lee259/threadtote/blob/v0.2.0/README.zh-CN.md)。
 
 ## 桌面端快速上手
 
@@ -14,18 +16,9 @@
 
 首次打开默认是英文界面，可在 **Settings → Language** 选择「简体中文」。
 
-1. **在旧设备导出。** 打开「导出工作环境 → Codex 会话」，勾选要继续的会话。再切到「Git 项目」，点「选择 Git 项目」，选中该会话对应的 Git 仓库根目录。点「预览导出内容」，核对后点「保存迁移包」。
+1. **在旧设备导出。** 打开「导出工作环境 → Codex 会话」，勾选要继续的会话。再切到「Git 项目」，点「选择项目」，选中该会话对应的 Git 仓库根目录。点「预览导出内容」，核对后点「保存迁移包」。
 2. **在新设备恢复。** 把保存的 `.zip` 传到新设备。打开「导入并恢复」，点「选择文件」选中 ZIP，再点「设置位置」指定一个新的恢复目录。点「预览恢复内容」，然后点「确认恢复」。
 3. **在终端接着工作。** 恢复完成后点「用 Codex 验证」。在已验证的会话旁点「复制续用命令」，把命令粘贴到新设备的终端并运行。
-
-![恢复完成页面显示已验证会话及复制续用命令按钮](docs/screenshots/resume.png)
-
-<details>
-<summary>查看旧设备上在哪里勾选会话</summary>
-
-![导出页面按项目分组展示 Codex 会话](docs/screenshots/sessions.png)
-
-</details>
 
 如果 App 找不到 Codex，点「选择 Codex CLI」手动指定可执行文件。若预览标记会话为「仅保留原档」，回到导出页补选它对应的 Git 项目。会话需要能映射到恢复后的工作目录，才能生成续用命令。
 
@@ -42,7 +35,7 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-桌面端和独立 CLI 可从 [GitHub Release](https://github.com/lee259/threadtote/releases) 下载，两者可以互读迁移包。
+桌面端和独立 CLI 可从 [v0.2.0 macOS 预览版](https://github.com/lee259/threadtote/releases/tag/v0.2.0) 下载，两者可以互读迁移包。
 
 - **桌面端**下载 `ThreadTote-0.2.0-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
 - **CLI** 下载 `threadtote-0.2.0-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`。也可以把 `threadtote` 移到 `PATH` 中使用。
@@ -155,7 +148,7 @@ gh skill install /path/to/threadtote threadtote --from-local --agent codex --sco
 
 ## 续接 Claude Code 会话
 
-在桌面端的导出页选择「Claude Code」，选中会话并加入建议的 Git 工作区。也可以选中用户级的 `CLAUDE.md` 和 Skill。项目级指令和 Skill 随 Git 内容一起恢复，未跟踪文件可另外选入。
+使用 Claude Code 时，请在两台设备上都安装从当前源码构建的 ThreadTote。在桌面端的导出页选择「Claude Code」，选中会话并加入建议的 Git 工作区。也可以选中用户级的 `CLAUDE.md` 和 Skill。项目级指令和 Skill 随 Git 内容一起恢复，未跟踪文件可另外选入。
 
 ```sh
 threadtote inventory --agent claude-code
@@ -181,6 +174,8 @@ threadtote verify restored
 在接收端，从恢复结果打开「Codex 重连清单」，或运行 `threadtote reconnect restored`。将 `CODEX_HOME` 指向恢复目录下的 `codex`，从可信市场重装插件，用 `codex mcp add` 配置 MCP 服务并按需登录，核对原 Hook 后在 Codex 用 `/hooks` 审查并授权。点击「检查目标配置」可刷新本地状态。网络连通性和工具授权请在 Codex 中验证。[插件](https://learn.chatgpt.com/docs/plugins) · [MCP](https://learn.chatgpt.com/docs/extend/mcp) · [Hooks](https://learn.chatgpt.com/docs/hooks)
 
 ## 手动同步已有恢复目录
+
+同步会话目前适用于 Codex 迁移包和恢复目录。
 
 首次导入时正常恢复到新目录。来源电脑继续工作后，重新导出所选会话，把迁移包交给接收电脑。在接收端打开「同步会话」，选择或沿用上次的恢复目录，先预览，再确认。
 
@@ -209,7 +204,7 @@ threadtote rollback-sync restored OPERATION_ID --apply ROLLBACK_PLAN_ID
 
 部分写入失败时，重新预览再重试。桌面端可在「恢复记录」预览回滚。只有文件仍与当时写入的内容一致，回滚才会恢复备份或移除该次操作新增的文件。
 
-## 恢复范围
+## Codex 恢复范围
 
 恢复结果按选择放在 `project`、`codex`、`original` 和 `shared/skills` 下。原始会话保留原样，能够映射项目目录的会话另生成一份 Codex 可读候选。使用恢复出的 Codex 环境时，把 `CODEX_HOME` 指向恢复目录下的 `codex`。报告在 `restore-report.json`，含待验证的候选会话、归档会话和需要补建的 Skill 链接。
 
@@ -217,7 +212,7 @@ threadtote rollback-sync restored OPERATION_ID --apply ROLLBACK_PLAN_ID
 
 独立环境首次使用时，按 Codex 提示登录。需要继续推送项目时，在恢复出的 Git 仓库中配置远端。
 
-当前版针对新的独立恢复目录。已有 Codex 用户目录合并、附件引用重绑、SF Harness 和多宿主运行时恢复仍待验收。Git 子模块、其它本地分支及工作树不在当前项目快照范围内。
+Codex 迁移包会恢复到新的隔离目录。受支持的本地图片和 Markdown 引用可按上文重新关联。Git 项目快照不包含子模块、其他本地分支和工作树。
 
 ## 更新 ThreadTote
 
