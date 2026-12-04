@@ -2,7 +2,7 @@
 
 [English](README.md) · 简体中文
 
-**换设备，接着上次的 Codex 会话工作。** ThreadTote 可以打包选定的 Codex 会话、Skill、附件和一个 Git 工作区。在接收设备上恢复到独立目录后，可以验证并续接原会话，也可以手动同步后续的会话改动。
+**跨设备续接 Codex 会话。** ThreadTote 将会话、Git 工作区、Skill 和附件打包，在另一台设备上恢复后，可以接着原来的会话继续工作。
 
 [安装](#安装) · [桌面端快速上手](#桌面端快速上手) · [CLI 快速上手](#cli-快速上手)
 
@@ -31,9 +31,7 @@
 
 ## 安装
 
-[原版 v0.1.0 预览](https://github.com/lee259/threadtote/releases/tag/v0.1.0) 使用「Agent 搬家」应用名和 `agent-move` 命令。
-
-首发预览支持 **macOS Apple Silicon（arm64）**。在 [GitHub Release](https://github.com/lee259/threadtote/releases) 下载桌面端或 CLI，两者可以互读迁移包。
+预览版支持 **macOS Apple Silicon（arm64）**。在 [GitHub Release](https://github.com/lee259/threadtote/releases) 下载桌面端或 CLI，两者可以互读迁移包。
 
 - **桌面端**下载 `ThreadTote-0.2.0-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
 - **CLI** 下载 `threadtote-0.2.0-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`。也可以把 `threadtote` 移到 `PATH` 中使用。

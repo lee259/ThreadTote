@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-**Move your Codex session and Git workspace to another device, then pick up where you left off.** ThreadTote bundles selected sessions, skills, attachments, and one Git workspace. It runs locally as a desktop app or a scriptable CLI.
+**Resume your Codex session on another device.** ThreadTote bundles the session with your Git workspace, skills, and attachments. It runs locally as a desktop app or a scriptable CLI.
 
 [Install](#install) · [Desktop quick start](#desktop-quick-start) · [CLI quick start](#cli-quick-start) · [Report an issue](https://github.com/lee259/threadtote/issues)
 
@@ -36,7 +36,7 @@ Download the [macOS preview](https://github.com/lee259/threadtote/releases) for 
 | `ThreadTote-0.2.0-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
 | `threadtote-0.2.0-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable somewhere on your `PATH`. |
 
-ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**. The [original v0.1.0 preview](https://github.com/lee259/threadtote/releases/tag/v0.1.0) uses the app name **Agent 搬家** and the `agent-move` command.
+ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**.
 
 Download from this repository and compare each file's `shasum -a 256` output with `SHA256SUMS`. The preview binaries have ad hoc signatures and are not notarized. If macOS blocks a trusted, checksum-matched download because it cannot verify the developer, see [Apple's first-launch instructions](https://support.apple.com/en-us/102445) or build from source. Desktop binaries do not require Node.js or Rust. Git is needed to move a repository, and Codex CLI is needed to verify and resume a session.
 
