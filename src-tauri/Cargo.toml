@@ -1,0 +1,40 @@
+[package]
+name = "agent-migration-desktop"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+default-run = "agent-migration-desktop"
+
+[features]
+default = ["desktop"]
+desktop = ["dep:tauri-build", "dep:tauri", "dep:tauri-plugin-dialog"]
+cli = ["dep:clap", "dep:dirs"]
+
+[[bin]]
+name = "agent-migration-desktop"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "agent-move"
+path = "src/bin/agent-move.rs"
+required-features = ["cli"]
+
+[build-dependencies]
+tauri-build = { version = "2", optional = true , features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", optional = true , features = [] }
+tauri-plugin-dialog = { version = "2", optional = true }
+clap = { version = "4", features = ["derive"], optional = true }
+dirs = { version = "7", optional = true }
+age = { version = "0.11", default-features = false }
+base64 = "0.23"
+sha2 = "0.10"
+tempfile = "3"
+unicode-normalization = "0.1"
+uuid = "1"
+walkdir = "2"
+zip = { version = "4", default-features = false, features = ["deflate"] }

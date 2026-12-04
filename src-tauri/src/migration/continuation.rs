@@ -1,0 +1,161 @@
+use super::{
+    disk_file, rebase_path, session_meta, session_meta_record, Manifest, Result, Selected,
+};
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{BufRead, BufReader, Read},
+    path::{Path, PathBuf},
+};
+use zip::ZipArchive;
+
+pub(super) fn map_session_cwd(
+    path: &str,
+    source_codex: &str,
+    source_project: Option<&str>,
+    codex: &Path,
+    project: &Path,
+) -> Option<String> {
+    source_project
+        .and_then(|root| rebase_path(path, root, project))
+        .or_else(|| rebase_path(path, source_codex, codex))
+}
+
+pub(super) fn export_sessions(selected: &Selected) -> Result<Vec<Value>> {
+    let source_codex = super::path_name(&selected.codex)?;
+    let source_project = selected
+        .project
+        .as_deref()
+        .map(super::path_name)
+        .transpose()?;
+    let mut git_roots = BTreeMap::new();
+    let mut sessions = Vec::new();
+    for (name, file) in &selected.files {
+        let Some(path) = name.strip_prefix("original/") else {
+            continue;
+        };
+        let (id, cwd) = session_meta(file)?;
+        let mapped = map_session_cwd(
+            &cwd,
+            &source_codex,
+            source_project.as_deref(),
+            Path::new("codex"),
+            Path::new("project"),
+        )
+        .is_some();
+        let suggested_project = if mapped {
+            None
+        } else {
+            git_roots
+                .entry(cwd.clone())
+                .or_insert_with(|| {
+                    Path::new(&cwd).canonicalize().ok().and_then(|dir| {
+                        dir.ancestors()
+                            .find(|ancestor| ancestor.join(".git").exists())
+                            .map(Path::to_path_buf)
+                    })
+                })
+                .as_ref()
+        };
+        sessions.push(json!({
+            "id": id,
+            "path": path,
+            "cwd": cwd,
+            "status": if mapped { "pending_native_verification" } else { "archive_only" },
+            "suggested_project": suggested_project,
+        }));
+    }
+    Ok(sessions)
+}
+
+pub(super) fn bundle_sessions(
+    archive: &mut ZipArchive<fs::File>,
+    manifest: &Manifest,
+    destination: &Path,
+) -> Result<(Vec<String>, Vec<String>)> {
+    let codex = destination.join("codex");
+    let project = destination.join("project");
+    let mut native = Vec::new();
+    let mut archived = Vec::new();
+    for (name, entry) in &manifest.files {
+        let Some(path) = name.strip_prefix("original/") else {
+            continue;
+        };
+        let file = archive.by_name(&entry.member)?;
+        let mut reader = BufReader::new(file.take(4 * 1024 * 1024));
+        let mut line = Vec::new();
+        reader.read_until(b'\n', &mut line)?;
+        let (id, cwd) = session_meta_record(Path::new(path), &serde_json::from_slice(&line)?)?;
+        let mapped = map_session_cwd(
+            &cwd,
+            &manifest.codex_home,
+            manifest
+                .project
+                .as_ref()
+                .map(|project| project.cwd.as_str()),
+            &codex,
+            &project,
+        )
+        .is_some();
+        if mapped {
+            native.push(id);
+        } else {
+            archived.push(id);
+        }
+    }
+    Ok((native, archived))
+}
+
+pub fn restored_project_directory(destination: &Path) -> Result<PathBuf> {
+    let destination = destination.canonicalize()?;
+    let report = disk_file(&destination, "restore-report.json")?;
+    let report: Value = serde_json::from_reader(fs::File::open(report)?)?;
+    let project = destination.join("project");
+    if !report["project"].is_string() || !project.is_dir() || project.canonicalize()? != project {
+        return Err("找不到已恢复的 Git 项目".into());
+    }
+    Ok(project)
+}
+
+pub(super) fn codex_command(
+    home: &Path,
+    cwd: &Path,
+    id: Option<&str>,
+    executable: Option<&Path>,
+) -> Result<String> {
+    let home = super::path_name(home)?;
+    let cwd = super::path_name(cwd)?;
+    let executable = super::path_name(executable.unwrap_or_else(|| Path::new("codex")))?;
+    if cfg!(windows) {
+        let quote = |value: &str| {
+            format!(
+                "'{}'",
+                value
+                    .replace('\'', "''")
+                    .replace('‘', "‘‘")
+                    .replace('’', "’’")
+            )
+        };
+        let args = id.map_or_else(
+            || format!("-C {}", quote(&cwd)),
+            |id| format!("resume -C {} {}", quote(&cwd), quote(id)),
+        );
+        Ok(format!(
+            "& {{ $previous = $env:CODEX_HOME; try {{ $env:CODEX_HOME = {}; & {} {} }} finally {{ $env:CODEX_HOME = $previous }} }}",
+            quote(&home), quote(&executable), args
+        ))
+    } else {
+        let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
+        let args = id.map_or_else(
+            || format!("-C {}", quote(&cwd)),
+            |id| format!("resume -C {} {}", quote(&cwd), quote(id)),
+        );
+        Ok(format!(
+            "CODEX_HOME={} {} {}",
+            quote(&home),
+            quote(&executable),
+            args
+        ))
+    }
+}

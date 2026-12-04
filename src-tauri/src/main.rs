@@ -1,0 +1,156 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use agent_migration_desktop::migration;
+use migration::{PreviewCategory, Roots, Selection};
+use serde_json::Value;
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager};
+
+async fn work(
+    task: impl FnOnce() -> migration::Result<Value> + Send + 'static,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || task().map_err(|error| error.to_string()))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn roots(app: &AppHandle) -> Result<Roots, String> {
+    let path = app.path().home_dir().map_err(|error| error.to_string())?;
+    Ok(Roots::new(&path))
+}
+
+#[tauri::command]
+async fn inventory(app: AppHandle) -> Result<Value, String> {
+    let roots = roots(&app)?;
+    work(move || migration::inventory(roots)).await
+}
+
+#[tauri::command]
+async fn preview_item(
+    app: AppHandle,
+    category: PreviewCategory,
+    name: String,
+) -> Result<Value, String> {
+    let roots = roots(&app)?;
+    work(move || migration::preview_item(roots, category, &name)).await
+}
+
+#[tauri::command]
+async fn preview_export(app: AppHandle, selection: Selection) -> Result<Value, String> {
+    let roots = roots(&app)?;
+    work(move || migration::preview_export(roots, selection)).await
+}
+
+#[tauri::command]
+async fn save_export(
+    app: AppHandle,
+    selection: Selection,
+    recipient: Option<String>,
+    output: PathBuf,
+) -> Result<Value, String> {
+    let roots = roots(&app)?;
+    work(move || migration::export(roots, selection, recipient.as_deref(), output)).await
+}
+
+#[tauri::command]
+async fn generate_key(identity: PathBuf) -> Result<Value, String> {
+    work(move || migration::generate_key(identity)).await
+}
+
+#[tauri::command]
+async fn bundle_encrypted(bundle: PathBuf) -> Result<Value, String> {
+    work(move || migration::bundle_encrypted(bundle).map(Value::Bool)).await
+}
+
+#[tauri::command]
+async fn verify_restored_sessions(
+    dest: PathBuf,
+    codex_bin: Option<PathBuf>,
+) -> Result<Value, String> {
+    work(move || migration::verify_restored_sessions(dest, local_codex(codex_bin))).await
+}
+
+fn local_codex(codex_bin: Option<PathBuf>) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    let codex_bin = codex_bin.or_else(|| {
+        let bundled = PathBuf::from("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex");
+        bundled.is_file().then_some(bundled)
+    });
+    codex_bin
+}
+
+#[tauri::command]
+async fn sync_sessions(
+    bundle: PathBuf,
+    identity: Option<PathBuf>,
+    dest: PathBuf,
+    approved_plan: Option<String>,
+    codex_bin: Option<PathBuf>,
+) -> Result<Value, String> {
+    work(move || {
+        migration::sync_sessions(
+            bundle,
+            identity,
+            dest,
+            approved_plan.as_deref(),
+            local_codex(codex_bin),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+async fn restore(
+    bundle: PathBuf,
+    identity: Option<PathBuf>,
+    dest: PathBuf,
+    apply: bool,
+) -> Result<Value, String> {
+    work(move || migration::restore(bundle, identity, dest, apply)).await
+}
+
+#[tauri::command]
+async fn open_restored_project(dest: PathBuf) -> Result<Value, String> {
+    work(move || {
+        let project = migration::restored_project_directory(&dest)?;
+        #[cfg(target_os = "macos")]
+        let opener = "/usr/bin/open";
+        #[cfg(target_os = "windows")]
+        let opener = "explorer.exe";
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let opener = "xdg-open";
+        #[cfg(target_os = "windows")]
+        {
+            std::process::Command::new(opener).arg(&project).spawn()?;
+        }
+        #[cfg(not(target_os = "windows"))]
+        if !std::process::Command::new(opener)
+            .arg(&project)
+            .status()?
+            .success()
+        {
+            return Err("无法打开已恢复的 Git 项目".into());
+        }
+        Ok(Value::Null)
+    })
+    .await
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            inventory,
+            preview_item,
+            preview_export,
+            save_export,
+            generate_key,
+            bundle_encrypted,
+            verify_restored_sessions,
+            sync_sessions,
+            open_restored_project,
+            restore
+        ])
+        .run(tauri::generate_context!())
+        .expect("无法启动 Agent 搬家");
+}

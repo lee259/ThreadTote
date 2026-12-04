@@ -1,0 +1,530 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Desktop, SyncReport } from "./protocol";
+import { DesktopApp } from "./app";
+import { desktop } from "./native";
+
+vi.mock("./native", () => ({
+  desktop: {
+    inventory: vi.fn(),
+    pick: vi.fn(),
+    previewItem: vi.fn(),
+    previewExport: vi.fn(),
+    saveExport: vi.fn(),
+    generateKey: vi.fn(),
+    bundleEncrypted: vi.fn(),
+    restore: vi.fn(),
+    openRestoredProject: vi.fn(),
+    verifyRestoredSessions: vi.fn(),
+    syncSessions: vi.fn(),
+  },
+}));
+const api = vi.mocked(desktop);
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  window.localStorage.clear();
+  document.documentElement.removeAttribute("data-mantine-color-scheme");
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  });
+  api.inventory.mockResolvedValue({
+    skills: ["keep-skill", "skip-skill"],
+    sessions: ["sessions/a.jsonl"],
+    artifacts: ["generated_images/skip.png"],
+    guidance: [],
+    session_projects: [
+      { project: "/work/example-project", sessions: ["sessions/a.jsonl"] },
+    ],
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+async function openSyncPreview(plan: SyncReport) {
+  const user = userEvent.setup();
+  api.bundleEncrypted.mockResolvedValue(false);
+  api.pick.mockResolvedValueOnce("/tmp/new.zip").mockResolvedValueOnce("/tmp/work");
+  api.syncSessions.mockResolvedValueOnce(plan);
+  render(<DesktopApp />);
+  await screen.findByRole("checkbox", { name: "keep-skill" });
+  await user.click(screen.getByRole("button", { name: "同步会话" }));
+  await user.click(screen.getByRole("button", { name: "选择文件" }));
+  await screen.findByText("new.zip");
+  await user.click(screen.getByRole("button", { name: "设置位置" }));
+  await user.click(screen.getByRole("button", { name: "预览会话同步" }));
+  await screen.findByRole("heading", { name: "会话同步预览" });
+  return user;
+}
+
+const syncPlan: SyncReport = {
+  destination: "/tmp/work",
+  plan_id: "plan-1",
+  sessions: [
+    { id: "a", path: "sessions/a.jsonl", action: "fast_forward" },
+    { id: "b", path: "sessions/b.jsonl", action: "conflict" },
+  ],
+};
+
+describe("桌面迁移", () => {
+  it("同步到已有目录时先展示写入范围，确认时提交同一个方案", async () => {
+    const user = await openSyncPreview(syncPlan);
+    api.syncSessions.mockResolvedValueOnce({ ...syncPlan, applied: ["a"] });
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: "会话同步预览" }),
+    );
+    expect(screen.getByText("2 个会话 · 1 个待写入")).toBeTruthy();
+    const changes = within(
+      screen.getByRole("list", { name: "会话变更清单" }),
+    ).getAllByRole("listitem");
+    expect(within(changes[0]!).getByText("b.jsonl")).toBeTruthy();
+    expect(within(changes[0]!).getByText("冲突，保留目标")).toBeTruthy();
+    expect(within(changes[1]!).getByText("更新会话")).toBeTruthy();
+    expect(api.pick).toHaveBeenLastCalledWith("syncDestination");
+    expect(api.syncSessions).toHaveBeenLastCalledWith(
+      "/tmp/new.zip",
+      undefined,
+      "/tmp/work",
+    );
+    await user.click(screen.getByRole("button", { name: "确认同步" }));
+    await screen.findByText("已写入 1 个会话。");
+    expect(api.syncSessions).toHaveBeenLastCalledWith(
+      "/tmp/new.zip",
+      undefined,
+      "/tmp/work",
+      "plan-1",
+      undefined,
+    );
+    expect(window.localStorage.getItem("agent-move.last-sync-destination")).toBe(
+      "/tmp/work",
+    );
+  });
+
+  it("同步预览过期后，沿用原包和目标目录重新预览，再由用户确认新方案", async () => {
+    const user = await openSyncPreview(syncPlan);
+    const updatedPlan: SyncReport = { ...syncPlan, plan_id: "plan-2" };
+    api.syncSessions
+      .mockRejectedValueOnce("迁移包或目标会话已经变化，请重新预览")
+      .mockResolvedValueOnce(updatedPlan)
+      .mockResolvedValueOnce({ ...updatedPlan, applied: ["a"] });
+    await user.click(screen.getByRole("button", { name: "确认同步" }));
+    const alert = await screen.findByRole("alert");
+    expect(
+      within(alert).getByText("迁移包或目标会话已经变化，请重新预览"),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "确认同步" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "重新预览" }));
+    const confirm = await screen.findByRole("button", { name: "确认同步" });
+    expect(api.pick).toHaveBeenCalledTimes(2);
+    expect(api.syncSessions.mock.calls).toEqual([
+      ["/tmp/new.zip", undefined, "/tmp/work"],
+      ["/tmp/new.zip", undefined, "/tmp/work", "plan-1", undefined],
+      ["/tmp/new.zip", undefined, "/tmp/work"],
+    ]);
+    await user.click(confirm);
+    await screen.findByText("已写入 1 个会话。");
+    expect(api.syncSessions).toHaveBeenLastCalledWith(
+      "/tmp/new.zip",
+      undefined,
+      "/tmp/work",
+      "plan-2",
+      undefined,
+    );
+  });
+
+  it("文件已写入但 Codex 无法读取时，分别显示写入、备份和验证结果", async () => {
+    const user = await openSyncPreview(syncPlan);
+    api.syncSessions.mockResolvedValueOnce({
+      ...syncPlan,
+      applied: ["a"],
+      backup_directory: "/tmp/work/backup",
+      verification: {
+        verified: [],
+        failed: [{ id: "a", reason: "无法读取会话历史" }],
+        archive_only: [],
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "确认同步" }));
+    const result = await screen.findByRole("heading", { name: "会话同步结果" });
+    expect(document.activeElement).toBe(result);
+    expect(screen.getByText("已写入 1 个会话。")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "备份目录" }));
+    expect(screen.getByText("/tmp/work/backup")).toBeTruthy();
+    expect(
+      screen.getByText("Codex 可读取 0 个会话，验证失败 1 个。"),
+    ).toBeTruthy();
+    const row = screen.getByText("a.jsonl").closest("li")!;
+    expect(within(row).getByText("已写入")).toBeTruthy();
+    expect(within(row).getByText("验证失败")).toBeTruthy();
+    expect(within(row).getByText("无法读取会话历史")).toBeTruthy();
+  });
+
+  it("只有已同步会话时，明确提示无需写入并允许单独验证", async () => {
+    const unchanged: SyncReport = {
+      ...syncPlan,
+      sessions: [{ id: "a", path: "sessions/a.jsonl", action: "unchanged" }],
+    };
+    const user = await openSyncPreview(unchanged);
+    api.syncSessions.mockResolvedValueOnce({
+      ...unchanged,
+      applied: [],
+      verification: {
+        verified: [{ id: "a", turns: 1 }],
+        failed: [],
+        archive_only: [],
+      },
+    });
+    expect(screen.getByText("本次无需写入会话。")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "验证已有会话" }));
+    await screen.findByText("Codex 可读取 1 个会话，验证失败 0 个。");
+    expect(screen.getByText("已写入 0 个会话。")).toBeTruthy();
+  });
+
+  it("按项目路径查找会话，勾选仍由用户决定", async () => {
+    const user = userEvent.setup();
+    render(<DesktopApp />);
+    await screen.findByRole("checkbox", { name: "keep-skill" });
+    await user.type(
+      screen.getByRole("textbox", { name: "筛选候选项" }),
+      "example-project",
+    );
+    await user.click(screen.getByRole("tab", { name: /Codex 会话/ }));
+    expect(screen.getByText(/\/work\/example-project/)).toBeTruthy();
+    expect(
+      (
+        (await screen.findByRole("checkbox", {
+          name: "sessions/a.jsonl",
+        })) as HTMLInputElement
+      ).checked,
+    ).toBe(false);
+  });
+
+  it("可以在勾选前查看内容，关闭后回到原条目", async () => {
+    const user = userEvent.setup();
+    api.previewItem.mockResolvedValue({ kind: "text", text: "Skill 示例正文", truncated: false });
+    render(<DesktopApp />);
+    const checkbox = await screen.findByRole("checkbox", { name: "keep-skill" }) as HTMLInputElement;
+    const preview = screen.getByRole("button", { name: "预览 keep-skill" });
+
+    await user.click(preview);
+    const dialog = await screen.findByRole("dialog", { name: "内容预览" });
+    await within(dialog).findByText("Skill 示例正文");
+    expect(api.previewItem).toHaveBeenCalledWith("skills", "keep-skill");
+    expect(checkbox.checked).toBe(false);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(preview));
+    expect(checkbox.checked).toBe(false);
+    expect(api.previewExport).not.toHaveBeenCalled();
+    await user.click(checkbox);
+    expect(checkbox.checked).toBe(true);
+  });
+
+  it("导出预览提示原档会话，明确补选项目后重新生成预览", async () => {
+    const user = userEvent.setup();
+    const path = "/work/example-project";
+    const session = "sessions/a.jsonl";
+    const plan = {
+      files: [`original/${session}`],
+      project: null,
+      project_tracked_files: [],
+      project_tracked_changes: [],
+    };
+    api.previewExport
+      .mockResolvedValueOnce({
+        ...plan,
+        session_plan: [{ id: "a", path: session, cwd: path, status: "archive_only", suggested_project: path }],
+      })
+      .mockResolvedValueOnce({ ...plan, project: path });
+    render(<DesktopApp />);
+    await screen.findByRole("checkbox", { name: "keep-skill" });
+    await user.click(screen.getByRole("tab", { name: /Codex 会话/ }));
+    await user.click(await screen.findByRole("checkbox", { name: session }));
+    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
+    await screen.findByText(/恢复后只保留原档/);
+    await user.click(screen.getByRole("button", { name: "一并迁移项目 example-project" }));
+    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
+    await screen.findByText("Git 项目范围");
+    expect(api.previewExport).toHaveBeenLastCalledWith(expect.objectContaining({
+      project: path,
+      sessions: [session],
+    }));
+    expect(api.saveExport).not.toHaveBeenCalled();
+  });
+
+  it("默认空选，明确选择后才可预览并导出", async () => {
+    const user = userEvent.setup();
+    api.previewExport.mockResolvedValue({
+      files: ["shared/skills/keep-skill/SKILL.md"],
+      project: null,
+      project_tracked_files: [],
+      project_tracked_changes: [],
+    });
+    api.saveExport
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ bundle: "/tmp/selected.age" });
+    render(<DesktopApp />);
+    const keep = (await screen.findByRole("checkbox", {
+      name: "keep-skill",
+    })) as HTMLInputElement;
+    const skip = screen.getByRole("checkbox", {
+      name: "skip-skill",
+    }) as HTMLInputElement;
+    const preview = screen.getByRole("button", {
+      name: "预览导出内容",
+    }) as HTMLButtonElement;
+    expect(keep.checked).toBe(false);
+    expect(skip.checked).toBe(false);
+    expect(preview.disabled).toBe(true);
+
+    await user.click(keep);
+    await user.click(preview);
+    await screen.findByText("shared/skills/keep-skill/SKILL.md");
+    expect(api.previewExport).toHaveBeenCalledWith({
+      sessions: [],
+      artifacts: [],
+      skills: ["keep-skill"],
+      guidance: false,
+      project: undefined,
+      projectFiles: [],
+    });
+    expect(screen.queryByLabelText("接收设备公钥")).toBeNull();
+
+    const save = screen.getByRole("button", {
+      name: "保存迁移包",
+    }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    await user.click(save);
+    await waitFor(() => expect(save.disabled).toBe(false));
+    expect(api.saveExport).toHaveBeenLastCalledWith(
+      expect.objectContaining({ skills: ["keep-skill"] }),
+      undefined,
+    );
+    expect(screen.queryByText(/已保存迁移包/)).toBeNull();
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "使用接收设备公钥加密" }),
+    );
+    const encryptedSave = screen.getByRole("button", {
+      name: "保存加密迁移包",
+    }) as HTMLButtonElement;
+    expect(encryptedSave.disabled).toBe(true);
+    await user.type(screen.getByLabelText("接收设备公钥"), "age1test");
+    await user.click(encryptedSave);
+    await screen.findByText(/已保存迁移包/);
+    expect(api.saveExport).toHaveBeenLastCalledWith(
+      expect.objectContaining({ skills: ["keep-skill"] }),
+      "age1test",
+    );
+
+    const backButtons = screen.getAllByRole("button", { name: "返回选择" });
+    await user.click(backButtons[0]!);
+    expect(
+      (
+        screen.getByRole("checkbox", {
+          name: "keep-skill",
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+    expect(
+      (screen.getByLabelText("接收设备公钥") as HTMLInputElement).value,
+    ).toBe("age1test");
+
+    await user.click(screen.getByRole("checkbox", { name: "skip-skill" }));
+    expect(
+      screen.queryByRole("button", { name: "保存加密迁移包" }),
+    ).toBeNull();
+    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
+    expect(api.previewExport).toHaveBeenLastCalledWith(
+      expect.objectContaining({ skills: ["keep-skill", "skip-skill"] }),
+    );
+  });
+
+  it("普通迁移包直接预览并恢复，无需私钥", async () => {
+    const user = userEvent.setup();
+    api.bundleEncrypted.mockResolvedValue(false);
+    api.pick
+      .mockResolvedValueOnce("/tmp/move.zip")
+      .mockResolvedValueOnce("/tmp/restored");
+    const report = {
+      destination: "/tmp/restored",
+      selected_files: [],
+      native_candidates: ["example-id"],
+      archive_only: ["archive-id"],
+      project_directory: "/tmp/restored/project",
+    };
+    const resume = "CODEX_HOME=/tmp/restored/codex codex resume -C /tmp/restored/project example-id";
+    api.restore.mockResolvedValueOnce(report).mockResolvedValueOnce({
+      ...report,
+      continue_command: "CODEX_HOME=/tmp/restored/codex codex -C /tmp/restored/project",
+    });
+    api.openRestoredProject.mockResolvedValue(undefined);
+    api.verifyRestoredSessions.mockResolvedValue({
+      verified: [{ id: "example-id", turns: 1, resume_command: resume }],
+      failed: [],
+      archive_only: ["archive-id"],
+    });
+    render(<DesktopApp />);
+    await screen.findByRole("checkbox", { name: "keep-skill" });
+    await user.click(screen.getByRole("button", { name: "导入并恢复" }));
+    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await screen.findByText("/tmp/move.zip");
+    expect(screen.queryByText("本机私钥")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "设置位置" }));
+    await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
+    await screen.findByRole("list", { name: "恢复后仅保留原档" });
+    await user.click(await screen.findByRole("button", { name: "确认恢复" }));
+    await screen.findByText(/已恢复到 \/tmp\/restored/);
+    await user.click(screen.getByRole("button", { name: "打开项目" }));
+    await waitFor(() => expect(api.openRestoredProject).toHaveBeenCalledWith("/tmp/restored"));
+    await user.click(screen.getByRole("button", { name: "复制启动命令" }));
+    expect(await navigator.clipboard.readText()).toBe("CODEX_HOME=/tmp/restored/codex codex -C /tmp/restored/project");
+    await user.click(screen.getByRole("button", { name: "用 Codex 验证" }));
+    await screen.findByText("Codex 可读取 1 个会话，失败 0 个。");
+    await user.click(screen.getByRole("button", { name: "复制续用命令 example-id" }));
+    expect(await navigator.clipboard.readText()).toBe(resume);
+    expect(api.verifyRestoredSessions).toHaveBeenCalledWith(
+      "/tmp/restored",
+      undefined,
+    );
+    expect(api.restore.mock.calls).toEqual([
+      ["/tmp/move.zip", undefined, "/tmp/restored", false],
+      ["/tmp/move.zip", undefined, "/tmp/restored", true],
+    ]);
+  });
+
+  it("错误私钥阻止导入，改选后仅在预览完成时可恢复", async () => {
+    const user = userEvent.setup();
+    const selected: Record<Parameters<Desktop["pick"]>[0], string | null> = {
+      bundle: "/tmp/selected.age",
+      identity: "/tmp/wrong.key",
+      project: null,
+      destination: "/tmp/restored",
+      syncDestination: null,
+      codex: null,
+    };
+    api.pick.mockImplementation((kind: Parameters<Desktop["pick"]>[0]) =>
+      Promise.resolve(selected[kind]),
+    );
+    api.bundleEncrypted.mockResolvedValue(true);
+    api.restore.mockRejectedValueOnce("私钥不匹配，或者迁移包已损坏");
+    api.restore.mockResolvedValue({
+      destination: "/tmp/restored",
+      selected_files: ["shared/skills/keep-skill/SKILL.md"],
+    });
+    render(<DesktopApp />);
+    await screen.findByRole("checkbox", { name: "keep-skill" });
+    await user.click(screen.getByRole("button", { name: "导入并恢复" }));
+    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await screen.findByText("/tmp/selected.age");
+    await user.click(screen.getByRole("button", { name: "选择私钥" }));
+    await screen.findByText("/tmp/wrong.key");
+    await user.click(screen.getByRole("button", { name: "设置位置" }));
+    await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
+    await screen.findByText("私钥不匹配，或者迁移包已损坏");
+    expect(screen.queryByRole("button", { name: "确认恢复" })).toBeNull();
+    selected.identity = "/tmp/right.key";
+    await user.click(screen.getByRole("button", { name: "选择私钥" }));
+    await screen.findByText("/tmp/right.key");
+    await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
+    await screen.findByText("shared/skills/keep-skill/SKILL.md");
+    await user.click(screen.getByRole("button", { name: "确认恢复" }));
+    await screen.findByText("已恢复到 /tmp/restored");
+    expect(api.restore.mock.calls.map(call => call[3])).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  it("支持分类全选与一键清空，且默认保持空选", async () => {
+    const user = userEvent.setup();
+    render(<DesktopApp />);
+    const keep = (await screen.findByRole("checkbox", {
+      name: "keep-skill",
+    })) as HTMLInputElement;
+    const skip = screen.getByRole("checkbox", {
+      name: "skip-skill",
+    }) as HTMLInputElement;
+    expect(keep.checked).toBe(false);
+    expect(skip.checked).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "全选当前" }));
+    expect(keep.checked).toBe(true);
+    expect(skip.checked).toBe(true);
+    expect(screen.getByText("已选 2 项")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "清空" }));
+    expect(keep.checked).toBe(false);
+    expect(skip.checked).toBe(false);
+    expect(screen.getByText("已选 0 项")).toBeTruthy();
+  });
+
+  it("加密公钥格式不合法时显示实时行内校验提示", async () => {
+    const user = userEvent.setup();
+    render(<DesktopApp />);
+    await screen.findByRole("checkbox", { name: "keep-skill" });
+    await user.click(
+      screen.getByRole("checkbox", { name: "使用接收设备公钥加密" }),
+    );
+    await user.type(screen.getByLabelText("接收设备公钥"), "bad-key");
+    expect(
+      screen.getByText("公钥格式无效，需以 age1 开头且仅含小写字母和数字"),
+    ).toBeTruthy();
+  });
+
+  it("侧边栏接收密钥弹窗可生成并展示接收公钥与私钥路径", async () => {
+    const user = userEvent.setup();
+    api.generateKey.mockResolvedValueOnce({
+      identity: "/tmp/agent-migration.key",
+      recipient: "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+    });
+    render(<DesktopApp />);
+    await screen.findByRole("checkbox", { name: "keep-skill" });
+    await user.click(screen.getByRole("button", { name: "接收密钥" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "生成接收密钥" }),
+    );
+    await within(dialog).findByText("/tmp/agent-migration.key");
+    const pubInput = within(dialog).getByLabelText(
+      "接收设备公钥",
+    ) as HTMLInputElement;
+    expect(pubInput.value).toBe("age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqq");
+    await user.click(within(dialog).getByRole("button", { name: "复制" }));
+    await within(dialog).findByRole("button", { name: "已复制" });
+  });
+
+  it("外观切换器可切换浅色与深色模式而不报错", async () => {
+    const user = userEvent.setup();
+    render(<DesktopApp />);
+    await screen.findByRole("checkbox", { name: "keep-skill" });
+    await user.click(screen.getByRole("button", { name: "深色模式" }));
+    expect(
+      document.documentElement.getAttribute("data-mantine-color-scheme"),
+    ).toBe("dark");
+    await user.click(screen.getByRole("button", { name: "浅色模式" }));
+    expect(
+      document.documentElement.getAttribute("data-mantine-color-scheme"),
+    ).toBe("light");
+    await user.click(screen.getByRole("button", { name: "跟随系统" }));
+    expect(
+      screen.getByRole("button", { name: "跟随系统" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+});

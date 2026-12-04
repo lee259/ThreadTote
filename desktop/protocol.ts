@@ -1,0 +1,80 @@
+export interface Inventory {
+  sessions: string[];
+  artifacts: string[];
+  skills: string[];
+  guidance: string[];
+  session_projects: { project: string | null; sessions: string[] }[];
+}
+
+export interface Selection {
+  sessions: string[];
+  artifacts: string[];
+  skills: string[];
+  guidance: boolean;
+  project?: string;
+  projectFiles: string[];
+}
+
+export interface ExportPreview {
+  files: string[];
+  project: string | null;
+  project_tracked_files: string[];
+  project_tracked_changes: string[];
+  session_plan?: {
+    id: string;
+    path: string;
+    cwd: string;
+    status: "pending_native_verification" | "archive_only";
+    suggested_project: string | null;
+  }[];
+}
+
+export type ItemPreview =
+  | { kind: "session"; cwd: string; timestamp: string | null; text: string | null; truncated: boolean; scanLimited: boolean }
+  | { kind: "text"; text: string; truncated: boolean }
+  | { kind: "image"; mime: "image/png" | "image/jpeg" | "image/gif" | "image/webp"; data: string }
+  | { kind: "metadata"; fileType: string | null; bytes: number; imageTooLarge?: boolean };
+
+export interface RestoreReport {
+  destination: string;
+  selected_files: string[];
+  native_candidates?: string[];
+  archive_only?: string[];
+  skills_need_link?: string[];
+  codex_home?: string;
+  project_directory?: string | null;
+  continue_command?: string;
+  command_shell?: "posix" | "powershell";
+}
+
+export interface SessionVerification {
+  verified: { id: string; turns: number; cwd?: string; resume_command?: string }[];
+  failed: { id: string; reason: string }[];
+  archive_only: string[];
+}
+
+export interface SyncReport {
+  destination: string;
+  plan_id: string;
+  sessions: { id: string; path: string; action: "new" | "fast_forward" | "unchanged" | "target_ahead" | "conflict" | "unmapped" }[];
+  applied?: string[];
+  errors?: { id: string; reason: string }[];
+  backup_directory?: string;
+  verification?: SessionVerification;
+  verification_error?: string;
+}
+
+export type Pick = "bundle" | "identity" | "project" | "destination" | "syncDestination" | "codex";
+export interface Desktop {
+  inventory(): Promise<Inventory>;
+  pick(kind: Pick): Promise<string | null>;
+  previewItem(category: keyof Omit<Inventory, "session_projects">, name: string): Promise<ItemPreview>;
+  previewExport(selection: Selection): Promise<ExportPreview>;
+  saveExport(selection: Selection, recipient?: string): Promise<{ bundle: string } | null>;
+  generateKey(): Promise<{ identity: string; recipient: string } | null>;
+  bundleEncrypted(bundle: string): Promise<boolean>;
+  restore(bundle: string, identity: string | undefined, dest: string, apply: boolean): Promise<RestoreReport>;
+  openRestoredProject(dest: string): Promise<void>;
+  verifyRestoredSessions(dest: string, codexBin?: string): Promise<SessionVerification>;
+  syncSessions(bundle: string, identity: string | undefined, dest: string, plan?: string, codexBin?: string): Promise<SyncReport>;
+}
