@@ -550,6 +550,14 @@ export function ExportView({
                 </div>
               </div>
 
+              {isClaude && activeCategory === "sessions" && (
+                <p className="session-group-origin view-subtitle">
+                  {t("Grouped by working directory")}
+                  {inventory.session_root && (
+                    <> · {t("Session source folder")} <code className="mono">{inventory.session_root}</code></>
+                  )}
+                </p>
+              )}
               <div className="export-scroll">
                 {activeFiles.length === 0 ? (
                   <div className="empty-state">
@@ -575,14 +583,6 @@ export function ExportView({
                   </div>
                 ) : activeCategory === "sessions" ? (
                   <div className="session-groups">
-                    {isClaude && (
-                      <p className="session-group-origin view-subtitle">
-                        {t("Grouped by working directory")}
-                        {inventory.session_root && (
-                          <> · {t("Session source folder")} <code className="mono">{inventory.session_root}</code></>
-                        )}
-                      </p>
-                    )}
                     {sessionProjects.map((group, index) => {
                       const groupKey = group.project ?? "__unknown__";
                       const isExpanded = search
@@ -622,7 +622,7 @@ export function ExportView({
                                 </strong>
                                 {group.project && (
                                   <span className="session-group-path mono" title={group.project}>
-                                    {group.project}
+                                    {isClaude && <>{t("Working directory")} · </>}{group.project}
                                   </span>
                                 )}
                               </span>
@@ -675,9 +675,7 @@ export function ExportView({
                                               <span className="item-id mono">{parsed.shortId}</span>
                                             )}
                                           </span>
-                                          <span className="item-subpath mono" title={file}>
-                                            {file}
-                                          </span>
+                                          {!isClaude && <span className="item-subpath mono" title={file}>{file}</span>}
                                           {checked && location && !location.within_codex_home && location.git_root && !projects.includes(location.git_root) && (
                                             <span className="item-warning">
                                               {t("Project association needed")}
@@ -692,6 +690,9 @@ export function ExportView({
                                     {previewButton({
                                       category: "sessions",
                                       path: file,
+                                      displayPath: isClaude && inventory.session_root
+                                        ? `${inventory.session_root}/${file.replace(/^projects\//, "")}`
+                                        : undefined,
                                       name: parsed.title,
                                       project: group.project,
                                     })}

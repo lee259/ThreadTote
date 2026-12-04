@@ -1,5 +1,6 @@
 export const zhCN: Readonly<Record<string, string>> = {
   "Grouped by working directory": "按工作目录分组",
+  "Working directory": "工作目录",
   "Session source folder": "会话来源目录",
   "Source agent": "来源 Agent",
   "Claude Code session": "Claude Code 会话",

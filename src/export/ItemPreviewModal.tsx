@@ -8,6 +8,7 @@ import { formatSize } from "../shared/format";
 export interface PreviewItem {
   category: CategoryKey;
   path: string;
+  displayPath?: string;
   name: string;
   project?: string | null;
 }
@@ -96,7 +97,7 @@ export function ItemPreviewModal({ preview, onClose }: {
             </Text>
           )}
           {preview.item.path !== preview.item.name && (
-            <Text size="xs" c="dimmed" className="mono item-preview-path">{preview.item.path}</Text>
+            <Text size="xs" c="dimmed" className="mono item-preview-path">{preview.item.displayPath ?? preview.item.path}</Text>
           )}
           {preview.error ? (
             <Text size="sm" c="red" role="alert">{t("Preview unavailable · {0}", errorText(preview.error))}</Text>

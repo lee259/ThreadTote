@@ -126,7 +126,14 @@ describe("桌面迁移", () => {
     await screen.findByRole("checkbox", { name: "keep-skill" });
     await user.selectOptions(screen.getByRole("combobox", { name: "来源 Agent" }), "claude-code");
     expect(await screen.findByText("/tmp/.claude/projects")).toBeTruthy();
-    expect(screen.getByText("/tmp/.codex/worktrees/example")).toBeTruthy();
+    expect(screen.getByText(/工作目录 · \/tmp\/\.codex\/worktrees\/example/)).toBeTruthy();
+    expect(screen.queryByText(file)).toBeNull();
+    api.previewItem.mockResolvedValueOnce({ kind: "text", text: "Example conversation", truncated: false });
+    await user.click(screen.getByRole("button", { name: `预览 ${file}` }));
+    const preview = await screen.findByRole("dialog", { name: "内容预览" });
+    expect(within(preview).getByText(`/tmp/.claude/${file}`)).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await user.click(await screen.findByRole("checkbox", { name: file }));
     await user.click(screen.getByRole("button", { name: "预览导出内容" }));
     await screen.findByRole("heading", { name: "导出预览" });
