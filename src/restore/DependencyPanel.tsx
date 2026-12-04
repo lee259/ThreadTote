@@ -1,0 +1,54 @@
+import { Button } from "@mantine/core";
+import { useLanguage } from "../i18n/i18n";
+import type { DependencyChecklist, ReconnectionCheck } from "../tauri/protocol";
+
+const STATUS = {
+  disabled_at_source: "Disabled on source",
+  disabled_at_destination: "Disabled on destination",
+  installed: "Plugin files found",
+  configured: "Configuration found",
+  review_hook: "Review and trust this hook in Codex",
+  needs_setup: "Needs setup",
+} as const;
+
+export function DependencyPanel({ checklist, check, onCheck, disabled }: {
+  checklist: DependencyChecklist;
+  check?: ReconnectionCheck;
+  onCheck?: () => void;
+  disabled: boolean;
+}) {
+  const { t } = useLanguage();
+  const entries = check?.items ?? checklist.entries.map(entry => ({ entry, status: "" }));
+  const unreadable = [...new Set([...checklist.unreadable, ...(check?.unreadable ?? [])])];
+  return (
+    <section className="verify-panel" aria-label={t("Codex reconnect checklist")}>
+      <div className="verify-panel-head">
+        <div>
+          <h3>{t("Codex reconnect checklist")}</h3>
+          <p className="view-subtitle">{t("Use the isolated Codex home to reinstall plugins, reconnect MCP, and review hooks.")}</p>
+        </div>
+        {onCheck && <Button size="xs" variant="default" disabled={disabled} onClick={onCheck}>{t("Check destination configuration")}</Button>}
+      </div>
+      {entries.length ? <ul className="mono-file-list restore-file-scroll">
+        {entries.map(({ entry, status }) => (
+          <li key={`${entry.kind}/${entry.workspace}/${entry.name}/${entry.marketplace}`}>
+            <strong>{entry.kind === "plugin" ? t("Plugin") : entry.kind === "hook" ? t("Hook") : "MCP"} · {entry.name}
+              {entry.marketplace && `@${entry.marketplace}`}{entry.version && ` · ${entry.version}`}</strong>
+            <div className="view-subtitle">
+              {entry.workspace == null ? t("Codex user configuration") : t("Workspace {0}", entry.workspace + 1)}
+              {entry.transport && ` · ${entry.transport}`}
+              {" · "}{status in STATUS ? t(STATUS[status as keyof typeof STATUS]) : t(entry.kind === "hook" ? "Declared on source" : entry.enabled ? "Enabled on source" : "Disabled on source")}
+            </div>
+            {!!entry.environment.length && <div className="view-subtitle item-preview-path">{t("Environment variables: {0}", entry.environment.join(", "))}</div>}
+            {onCheck && entry.enabled && (!status || status === "needs_setup") && <div className="view-subtitle">{t({
+              plugin: "Install it from the indicated marketplace in Codex.",
+              mcp: "Add the server from a trusted configuration and sign in if required.",
+              hook: "Restore the trusted script and review this event with /hooks before enabling it.",
+            }[entry.kind])}</div>}
+          </li>
+        ))}
+      </ul> : <p className="view-subtitle">{t("No dependencies found in the selected configuration.")}</p>}
+      {!!unreadable.length && <p className="view-subtitle item-preview-path">{t("Could not read: {0}", unreadable.join(", "))}</p>}
+    </section>
+  );
+}

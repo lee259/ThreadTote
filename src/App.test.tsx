@@ -26,6 +26,9 @@ vi.mock("./tauri/native", () => ({
     verifyRestoredMemories: vi.fn(),
     manageConfiguration: vi.fn(),
     syncSessions: vi.fn(),
+    checkReconnection: vi.fn(),
+    restoreHistory: vi.fn(),
+    rollbackSync: vi.fn(),
   },
 }));
 const api = vi.mocked(desktop);
@@ -265,6 +268,34 @@ describe("桌面迁移", () => {
       "plan-2",
       undefined,
     );
+  });
+
+  it("从恢复历史预览回滚，再确认同一操作", async () => {
+    api.restoreHistory.mockResolvedValue({
+      destination: "/tmp/work",
+      restored_at: 1_700_000_000,
+      operations: [{ id: "sync-operation", timestamp: 1_700_000_001, changes: 1, recoverable: 1, rolled_back: 0 }],
+    });
+    const rollback = {
+      operation_id: "sync-operation",
+      plan_id: "rollback-preview",
+      items: [{ path: "codex/rules/new.rules", status: "remove_added" as const }],
+      changed: [],
+      errors: [],
+    };
+    api.rollbackSync
+      .mockResolvedValueOnce(rollback)
+      .mockResolvedValueOnce({ ...rollback, changed: ["codex/rules/new.rules"] });
+    const user = await openSyncPreview(syncPlan);
+    await user.click(screen.getByRole("button", { name: "查看记录" }));
+    await user.click(await screen.findByRole("button", { name: "预览同步回滚" }));
+    await screen.findByText("codex/rules/new.rules");
+    await user.click(screen.getByRole("button", { name: "确认同步回滚" }));
+    await screen.findByText("已回滚 1 个文件");
+    expect(api.rollbackSync.mock.calls).toEqual([
+      ["/tmp/work", "sync-operation", undefined],
+      ["/tmp/work", "sync-operation", "rollback-preview"],
+    ]);
   });
 
   it("文件已写入但 Codex 无法读取时，分别显示写入、备份和验证结果", async () => {

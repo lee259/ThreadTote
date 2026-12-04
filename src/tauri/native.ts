@@ -2,7 +2,7 @@ import { currentLanguage, translate } from "../i18n/i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, Pick, RestoreReport, SessionVerification, SyncReport, UpdateStatus } from "./protocol";
+import type { ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, Pick, RestoreReport, SessionVerification, SyncReport, UpdateStatus } from "./protocol";
 
 const t = (message: string) => translate(currentLanguage(), message);
 const pickers: Record<Pick, () => Promise<string | null>> = {
@@ -52,6 +52,9 @@ export const desktop: Desktop = {
   manageConfiguration: (dest, action, approvedPlan) => invoke<ConfigurationPlan>("manage_configuration", { dest, action, approvedPlan }),
   verifyRestoredSessions: (dest, codexBin) => invoke<SessionVerification>("verify_restored_sessions", { dest, codexBin }),
   verifyRestoredMemories: (dest, codexBin) => invoke<MemoryVerification>("verify_restored_memories", { dest, codexBin }),
-  syncSessions: (bundle, identity, dest, approvedPlan, codexBin) =>
-    invoke<SyncReport>("sync_sessions", { bundle, identity, dest, approvedPlan, codexBin }),
+  syncSessions: (bundle, identity, dest, approvedPlan, codexBin, options) =>
+    invoke<SyncReport>("sync_sessions", { bundle, identity, dest, approvedPlan, codexBin, options }),
+  checkReconnection: dest => invoke<ReconnectionCheck>("check_reconnection", { dest }),
+  restoreHistory: dest => invoke<RestoreHistory>("restore_history", { dest }),
+  rollbackSync: (dest, operation, approvedPlan) => invoke<SyncRollback>("rollback_sync", { dest, operation, approvedPlan }),
 };

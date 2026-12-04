@@ -881,3 +881,327 @@ command = "/old/path"
     assert!(dest.join("configuration/config.toml").is_file());
     Ok(())
 }
+
+#[test]
+fn reconnect_checklist_carries_identifiers_without_values_or_executable_hooks(
+) -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    let cache = fixture
+        .codex
+        .join("plugins/cache/fixture-market/fixture-plugin/1.2.3/.codex-plugin");
+    fs::create_dir_all(&cache)?;
+    fs::write(cache.join("plugin.json"), "{}")?;
+    fs::write(
+        fixture.codex.join("config.toml"),
+        r#"
+[plugins."fixture-plugin@fixture-market"]
+enabled = true
+[mcp_servers.fixture_local]
+command = "/private/executable"
+args = ["PRIVATE-ARG"]
+env = { SERVICE_TOKEN = "PRIVATE-ENV" }
+env_vars = ["PASSTHROUGH"]
+[mcp_servers.fixture_remote]
+url = "https://username:password@private.test/SECRET?key=PRIVATE-URL"
+bearer_token_env_var = "REMOTE_TOKEN"
+http_headers = { Authorization = "PRIVATE-HEADER" }
+env_http_headers = { "X-Auth" = "HEADER_TOKEN" }
+[hooks]
+[[hooks.PreToolUse]]
+matcher = "PRIVATE-MATCH"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "PRIVATE-INLINE"
+"#,
+    )?;
+    fs::write(
+        fixture.codex.join("hooks.json"),
+        r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"PRIVATE-HOOK"}]}]}}"#,
+    )?;
+    let list = fixture.ok(&["dependencies"]);
+    assert_eq!(list["entries"].as_array().unwrap().len(), 5);
+    assert_eq!(list["entries"][0]["version"], "1.2.3");
+    let rendered = list.to_string();
+    for name in [
+        "SERVICE_TOKEN",
+        "PASSTHROUGH",
+        "REMOTE_TOKEN",
+        "HEADER_TOKEN",
+    ] {
+        assert!(rendered.contains(name));
+    }
+    for secret in [
+        "PRIVATE-",
+        "private.test",
+        "/private/executable",
+        "password",
+        "SECRET",
+    ] {
+        assert!(!rendered.contains(secret));
+    }
+    fixture.export(&["--include-dependencies"], "reconnect.zip");
+    let report = fixture.restore("reconnect.zip", "restored");
+    assert_eq!(report["dependencies"], list);
+    let home = fixture.home.join("restored/codex");
+    assert!(!home.join("config.toml").exists());
+    assert!(!home.join("hooks.json").exists());
+    let check = fixture.ok(&["reconnect", "restored"]);
+    assert!(check["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item["status"] == "needs_setup"));
+    fs::write(
+        home.join("config.toml"),
+        "[mcp_servers.fixture_local]\ncommand = \"test-stub\"\n",
+    )?;
+    fs::write(
+        home.join("hooks.json"),
+        r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"trusted-fixture"}]}]}}"#,
+    )?;
+    let check = fixture.ok(&["reconnect", "restored"]);
+    assert!(check["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["entry"]["name"] == "fixture_local" && item["status"] == "configured"));
+    assert!(check["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["entry"]["name"] == "SessionStart" && item["status"] == "review_hook"));
+    Ok(())
+}
+
+#[test]
+fn scoped_sync_preserves_configuration_and_can_roll_back_only_untouched_files(
+) -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    for repo in ["first", "second"] {
+        let project = fixture.home.join(repo);
+        fs::create_dir(&project)?;
+        fs::write(project.join("tracked"), repo)?;
+        git_fixture(
+            &project,
+            &[
+                &["init", "-b", "main"],
+                &["add", "."],
+                &[
+                    "-c",
+                    "user.name=QA",
+                    "-c",
+                    "user.email=qa@example.test",
+                    "commit",
+                    "-m",
+                    "base",
+                ],
+            ],
+        )?;
+    }
+    fixture.export(&["--project", "first", "--workspace", "second"], "base.zip");
+    fixture.restore("base.zip", "restored");
+    let home = fixture.home.join("restored/codex");
+    fs::write(home.join("config.toml"), "model = \"target\"\n")?;
+    fs::write(fixture.codex.join("config.toml"), "model = \"source\"\n")?;
+    fs::write(
+        fixture.codex.join("review.config.toml"),
+        "model_reasoning_effort = \"high\"\n",
+    )?;
+    fs::create_dir(fixture.codex.join("sessions"))?;
+    let mut sessions = Vec::new();
+    for (index, repo) in ["first", "second"].into_iter().enumerate() {
+        let id = format!("{index}bc5d32f-3aed-4b5e-affe-b9791385c835");
+        let relative = format!("sessions/rollout-2026-12-04T00-00-00-{id}.jsonl");
+        fs::write(
+            fixture.codex.join(&relative),
+            format!(
+                "{}\n",
+                json!({"type":"session_meta","payload":{"id":id,"cwd":fixture.home.join(repo)}})
+            ),
+        )?;
+        sessions.push(relative);
+    }
+    fixture.export(
+        &[
+            "--project",
+            "first",
+            "--workspace",
+            "second",
+            "--session",
+            &sessions[0],
+            "--session",
+            &sessions[1],
+            "--configuration",
+            "config.toml",
+            "--configuration",
+            "review.config.toml",
+        ],
+        "next.zip",
+    );
+    let args = [
+        "sync",
+        "next.zip",
+        "--dest",
+        "restored",
+        "--workspace",
+        "1",
+        "--merge-configuration",
+    ];
+    let planned = fixture.ok(&args);
+    assert_eq!(planned["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(planned["sessions"][0]["path"], sessions[1]);
+    assert_eq!(planned["configuration"][0]["status"], "conflict_skipped");
+    assert_eq!(planned["configuration"][1]["status"], "create");
+    assert!(!home.join(&sessions[1]).exists());
+    let mut confirm = args.to_vec();
+    confirm.extend([
+        "--apply",
+        plan_id(&planned),
+        "--codex-bin",
+        "missing-test-codex",
+    ]);
+    let output = fixture.cli(&confirm);
+    assert_eq!(output.status.code(), Some(3));
+    let applied: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(
+        applied["configuration_applied"],
+        json!(["review.config.toml"])
+    );
+    assert!(home.join(&sessions[1]).exists());
+    assert!(!home.join(&sessions[0]).exists());
+    assert_eq!(
+        fs::read_to_string(home.join("config.toml"))?,
+        "model = \"target\"\n"
+    );
+    assert_eq!(
+        migration::load_restore_report(&fixture.home.join("restored"))?["native_candidates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let history = fixture.ok(&["history", "restored"]);
+    assert!(history["restored_at"].is_u64());
+    assert_eq!(history["operations"][0]["recoverable"], 2);
+    let again = fixture.ok(&args);
+    assert_eq!(again["sessions"][0]["action"], "unchanged");
+    assert_eq!(again["configuration"][1]["status"], "unchanged");
+    let operation = applied["operation_id"].as_str().unwrap();
+    let stale = fixture.ok(&["rollback-sync", "restored", operation]);
+    fs::write(home.join("review.config.toml"), "# changed by user\n")?;
+    assert!(!fixture
+        .cli(&[
+            "rollback-sync",
+            "restored",
+            operation,
+            "--apply",
+            plan_id(&stale)
+        ])
+        .status
+        .success());
+    let plan = fixture.ok(&["rollback-sync", "restored", operation]);
+    let result = fixture.ok(&[
+        "rollback-sync",
+        "restored",
+        operation,
+        "--apply",
+        plan_id(&plan),
+    ]);
+    assert_eq!(result["changed"].as_array().unwrap().len(), 1);
+    assert!(!home.join(&sessions[1]).exists());
+    assert_eq!(
+        fs::read_to_string(home.join("review.config.toml"))?,
+        "# changed by user\n"
+    );
+    assert_eq!(
+        fixture.ok(&["history", "restored"])["operations"][0]["rolled_back"],
+        1
+    );
+    assert!(
+        migration::load_restore_report(&fixture.home.join("restored"))?["native_candidates"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_partial_configuration_merge_can_retry_and_rollback_independently() -> migration::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new()?;
+    fixture.export(&["--skill", "take"], "first.zip");
+    fixture.restore("first.zip", "restored");
+    let home = fixture.home.join("restored/codex");
+    let blocked = home.join("agents");
+    fs::create_dir(&blocked)?;
+    fs::create_dir(fixture.codex.join("agents"))?;
+    fs::write(
+        fixture.codex.join("agents/reviewer.toml"),
+        "name='reviewer'\ndescription='test'\ndeveloper_instructions='review'\n",
+    )?;
+    fs::write(fixture.codex.join("config.toml"), "model = \"fixture\"\n")?;
+    fixture.export(
+        &[
+            "--configuration",
+            "config.toml",
+            "--configuration",
+            "agents/reviewer.toml",
+        ],
+        "settings.zip",
+    );
+    let args = [
+        "sync",
+        "settings.zip",
+        "--dest",
+        "restored",
+        "--merge-configuration",
+    ];
+    let plan = fixture.ok(&args);
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o500))?;
+    // A root test runner can write through these permissions.
+    if tempfile::NamedTempFile::new_in(&blocked).is_ok() {
+        return Ok(());
+    }
+    let output = fixture.cli(&[
+        "sync",
+        "settings.zip",
+        "--dest",
+        "restored",
+        "--merge-configuration",
+        "--apply",
+        plan_id(&plan),
+    ]);
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700))?;
+    assert_eq!(output.status.code(), Some(3));
+    let partial: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(partial["errors"][0]["id"], "agents/reviewer.toml");
+    assert_eq!(partial["configuration_applied"], json!(["config.toml"]));
+    let retry = fixture.ok(&args);
+    let result = fixture.ok(&[
+        "sync",
+        "settings.zip",
+        "--dest",
+        "restored",
+        "--merge-configuration",
+        "--apply",
+        plan_id(&retry),
+    ]);
+    assert_eq!(
+        result["configuration_applied"],
+        json!(["agents/reviewer.toml"])
+    );
+    let operation = result["operation_id"].as_str().unwrap();
+    let undo = fixture.ok(&["rollback-sync", "restored", operation]);
+    fixture.ok(&[
+        "rollback-sync",
+        "restored",
+        operation,
+        "--apply",
+        plan_id(&undo),
+    ]);
+    assert!(!blocked.join("reviewer.toml").exists());
+    assert!(home.join("config.toml").exists());
+    Ok(())
+}

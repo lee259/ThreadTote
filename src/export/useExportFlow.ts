@@ -32,6 +32,7 @@ export function useExportFlow({
   const [knowledge, setKnowledge] = useState<string[]>([]);
   const [project, ...workspaces] = projects;
   const [extras, setExtras] = useState("");
+  const [includeDependencies, setIncludeDependencies] = useState(false);
   const [encrypt, setEncrypt] = useState(false);
   const [recipient, setRecipient] = useState("");
   const [exportPreview, setExportPreview] = useState<{
@@ -94,6 +95,7 @@ export function useExportFlow({
         ...selected,
         guidance: selected.guidance.length > 0,
         project,
+        ...(includeDependencies && { includeDependencies }),
         ...(workspaces.length && { workspaces }),
         ...(knowledge.length && { knowledge }),
         projectFiles: project ? parseExtraProjectFiles(extras) : [],
@@ -135,7 +137,7 @@ export function useExportFlow({
     selected.guidance.length +
     selected.memories.length +
     selected.configuration.length +
-    projects.length + knowledge.length;
+    projects.length + knowledge.length + Number(includeDependencies);
 
   const viewProps: ExportViewProps = {
     inventory,
@@ -146,6 +148,7 @@ export function useExportFlow({
     knowledge,
     extras,
     encrypt,
+    includeDependencies,
     recipient,
     exportPreview,
     exportHeading,
@@ -160,6 +163,7 @@ export function useExportFlow({
       setSelected(emptySelection);
       setProjects([]);
       setKnowledge([]);
+      setIncludeDependencies(false);
       setExtras("");
       setExportPreview(undefined);
     },
@@ -189,6 +193,7 @@ export function useExportFlow({
       setExportPreview(undefined);
     },
     onEncryptChange: setEncrypt,
+    onDependenciesChange: checked => { setIncludeDependencies(checked); setExportPreview(undefined); },
     onRecipientChange: setRecipient,
     onScan: () => void scan(),
     onPreviewItem: desktop.previewItem,

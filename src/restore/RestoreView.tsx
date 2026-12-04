@@ -1,4 +1,5 @@
 import "./restore.css";
+import { DependencyPanel } from "./DependencyPanel";
 import { useLanguage } from "../i18n/i18n";
 import { Button, CopyButton } from "@mantine/core";
 import { type RefObject, useEffect, useRef } from "react";
@@ -12,7 +13,7 @@ import {
   IconRestore,
   IconTerminal,
 } from "../shared/icons";
-import type { ConfigurationAction, ConfigurationPlan, FileReference, MemoryStore, MemoryVerification, RestoreReport, SessionVerification } from "../tauri/protocol";
+import type { ReconnectionCheck, ConfigurationAction, ConfigurationPlan, FileReference, MemoryStore, MemoryVerification, RestoreReport, SessionVerification } from "../tauri/protocol";
 
 export interface RestoreViewProps {
   paths: { bundle: string; identity: string; destination: string };
@@ -25,6 +26,8 @@ export interface RestoreViewProps {
   sessionCheck?: SessionVerification;
   sessionCheckError?: string;
   memoryCheck?: MemoryVerification;
+  reconnection?: ReconnectionCheck;
+  onCheckReconnection: () => void;
   codexBin?: string;
   disabled: boolean;
   onPickBundle: () => void;
@@ -244,6 +247,8 @@ export function RestoreView({
   sessionCheck,
   sessionCheckError,
   memoryCheck,
+  reconnection,
+  onCheckReconnection,
   codexBin,
   disabled,
   onPickBundle,
@@ -341,6 +346,7 @@ export function RestoreView({
                       values={restorePreview.workspaces.map(workspace => `${workspace.source} → ${workspace.destination}`)} />
                   )}
                   <ReferenceList references={restorePreview.references ?? []} onRelink={onRelink} disabled={disabled} />
+                  {restorePreview.dependencies && <DependencyPanel checklist={restorePreview.dependencies} disabled={disabled} />}
                   <MemoryPanel stores={restorePreview.memory_stores ?? []} disabled={disabled} />
                   {restorePreview.selected_files.length > 0 ? (
                     <div className="restore-file-box">
@@ -491,6 +497,7 @@ export function RestoreView({
                   <MemoryPanel stores={restored.memory_stores ?? []} check={memoryCheck}
                     onVerify={onVerifyMemories} onPickCodex={onPickCodex} codexBin={codexBin} disabled={disabled} />
 
+                  {restored.dependencies && <DependencyPanel checklist={restored.dependencies} check={reconnection} onCheck={onCheckReconnection} disabled={disabled} />}
                   <ReferenceList references={restored.references ?? []} disabled={disabled} />
                   <ConfigurationPanel files={restored.configuration ?? []} plan={configuration}
                     onPlan={onConfiguration} disabled={disabled} />

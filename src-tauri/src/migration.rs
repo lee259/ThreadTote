@@ -17,16 +17,20 @@ use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 mod configuration;
 mod continuation;
+mod history;
 mod item_preview;
 mod memory;
+mod reconnect;
 mod references;
 mod session_sync;
 mod session_verification;
 pub use configuration::{manage as manage_configuration, ConfigurationAction};
 pub use continuation::restored_project_directory;
+pub use history::{restore_history, rollback_sync};
 pub use item_preview::{preview_item, PreviewCategory};
 pub use memory::verify_restored_memories;
-pub use session_sync::sync_sessions;
+pub use reconnect::{check_reconnection, dependency_inventory};
+pub use session_sync::{sync_sessions, sync_with_options, SyncOptions};
 pub use session_verification::verify_restored_sessions;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -49,6 +53,8 @@ pub struct Selection {
     pub knowledge: Vec<PathBuf>,
     #[serde(default)]
     pub configuration: Vec<String>,
+    #[serde(default)]
+    pub include_dependencies: bool,
     pub project_files: Vec<String>,
 }
 
@@ -389,6 +395,12 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
         files.insert("codex/AGENTS.md".into(), disk_file(&codex, "AGENTS.md")?);
     }
     configuration::collect(&codex, chosen.configuration, cache.path(), &mut files)?;
+    if chosen.include_dependencies {
+        let list = reconnect::inspect(&codex, &projects);
+        let file = cache.path().join("dependencies.json");
+        fs::write(&file, serde_json::to_vec_pretty(&list)?)?;
+        files.insert(reconnect::FILE.into(), file);
+    }
     references::collect_knowledge(chosen.knowledge, &mut knowledge, &mut files)?;
     for name in chosen.project_files {
         let repo = projects
@@ -499,6 +511,11 @@ pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) 
     let recipient = export_recipient(recipient)?;
     let cache = tempfile::tempdir()?;
     let mut selected = select(roots, chosen, &cache)?;
+    let dependencies = selected
+        .files
+        .get(reconnect::FILE)
+        .map(|file| reconnect::decode(fs::File::open(file)?))
+        .transpose()?;
     let explicit_files = selected.files.keys().cloned().collect::<Vec<_>>();
     let (project, workspaces, workspace_plan) = snapshot_projects(&mut selected, &cache, false)?;
     let primary = workspace_plan.first();
@@ -541,6 +558,7 @@ pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) 
         "session_plan": session_plan,
         "encrypted": recipient.is_some(),
         "memory_files": memory_files(&entries),
+        "dependencies": dependencies,
     }))
 }
 
@@ -816,11 +834,11 @@ pub fn export(
     let mut selected = select(roots, chosen, &cache)?;
     let (project, workspaces, _) = snapshot_projects(&mut selected, &cache, true)?;
     let format = if !workspaces.is_empty()
-        || selected
-            .files
-            .keys()
-            .any(|name| name.starts_with("configuration/") || name.starts_with("knowledge/"))
-    {
+        || selected.files.keys().any(|name| {
+            name.starts_with("configuration/")
+                || name.starts_with("knowledge/")
+                || name == reconnect::FILE
+        }) {
         3
     } else if selected.files.keys().any(|name| is_memory_file(name)) {
         2
@@ -938,6 +956,7 @@ fn verify(archive: &mut ZipArchive<fs::File>, stage: Option<&Path>) -> Result<Ma
                     })
             }
             ["knowledge", _, _] => manifest.format == 3 && manifest.knowledge.contains_key(name),
+            ["reconnect", "dependencies.json"] => manifest.format == 3,
             ["configuration", rest @ ..] => manifest.format == 3 && configuration::supported(rest),
             _ => false,
         };
@@ -1318,6 +1337,16 @@ pub fn load_restore_report(dest: &Path) -> Result<Value> {
     if report["destination"].as_str().map(Path::new) != Some(dest.as_path()) {
         return Err("The restore folder moved or does not match its restore report".into());
     }
+    let mut candidates = report["native_candidates"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for id in history::added_sessions(&dest)? {
+        if !candidates.iter().any(|candidate| candidate == &id) {
+            candidates.push(json!(id));
+        }
+    }
+    report["native_candidates"] = json!(candidates);
     let codex_home = dest.join("codex");
     if codex_home.canonicalize()? != codex_home {
         return Err("The restore folder moved or does not match its restore report".into());
@@ -1390,14 +1419,22 @@ pub fn restore_with_relinks(
             })
         })
         .collect::<Vec<_>>();
+    let dependencies = manifest
+        .files
+        .get(reconnect::FILE)
+        .map(|entry| reconnect::decode(archive.by_name(&entry.member)?))
+        .transpose()?;
     let mut report = json!({
         "plan_id": plan_id,
+        "restored_at": approved_plan.is_some().then(|| std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()),
         "destination": dest, "selected_files": manifest.files.keys().collect::<Vec<_>>(),
         "project": manifest.project.as_ref().map(|repo| &repo.head),
         "source_project": manifest.project.as_ref().map(|repo| &repo.cwd),
         "session_rewrite_version": 2,
         "workspaces": workspaces,
         "configuration": configuration,
+        "dependencies": dependencies,
         "references": reference_plan,
         "reference_source_home": manifest.codex_home,
         "reference_files": references.files(),

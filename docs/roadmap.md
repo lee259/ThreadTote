@@ -62,7 +62,9 @@ Test three tasks with first-time users. Have them resume one project, restore an
 
 ## Development roadmap
 
-Phase 2 is implemented in the desktop app and CLI. Both support isolated v1 and v2 memory restore, multiple Git workspaces, local attachment and Markdown links, selected knowledge files, and reviewed activation and rollback of portable settings, profiles, rules, and custom agents. Existing destination settings are kept on conflict. An isolated Codex run resumed two migrated sessions under their original IDs, verified the effective configuration and instructions, discovered the migrated skill and custom agent, and checked the migrated rule. Tool connection and plugin reconnection are scheduled for Phase 3.
+Phase 2 is implemented in the desktop app and CLI. Both support isolated v1 and v2 memory restore, multiple Git workspaces, local attachment and Markdown links, selected knowledge files, and reviewed activation and rollback of portable settings, profiles, rules, and custom agents. Existing destination settings are kept on conflict. An isolated Codex run resumed two migrated sessions under their original IDs, verified the effective configuration and instructions, discovered the migrated skill and custom agent, and checked the migrated rule.
+
+Phase 3 is implemented in the desktop app and CLI. Both support an optional Codex dependency checklist, workspace-scoped session sync, merging missing portable configuration, and restore history with rollback. An isolated Codex environment reinstalled a fixture plugin, discovered an MCP tool, and detected a hook awaiting trust. Account authorization and approved hook execution still need receiving-device verification.
 
 Phase 1 has been implemented locally. The CLI uses `--apply PLAN_ID` for export and restore. The desktop app passes the approved plan automatically. For current Codex sessions using paginated history, ThreadTote generates a compatible restore copy from the original JSONL and rebinds local working directories. The bundle retains the original records. If a previously restored folder reports a working-directory mismatch, restore the original bundle into a new directory.
 

@@ -60,7 +60,7 @@ pub(super) fn inventory(home: &Path) -> Result<Vec<String>> {
     Ok(files)
 }
 
-fn read_text(path: &Path) -> Result<String> {
+pub(super) fn read_text(path: &Path) -> Result<String> {
     let mut text = String::new();
     File::open(path)?
         .take(LIMIT + 1)
@@ -105,7 +105,7 @@ fn preferences(value: &mut toml::Table, with_profiles: bool) {
     });
 }
 
-fn sanitized(name: &str, text: String) -> Result<String> {
+pub(super) fn sanitized(name: &str, text: String) -> Result<String> {
     if name.starts_with("rules/") {
         return Ok(text);
     }

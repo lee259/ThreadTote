@@ -151,9 +151,15 @@ gh skill install /path/to/threadtote threadtote --from-local --agent codex --sco
 
 在 macOS 上，如果 CLI 和桌面端版本都支持交接，运行 `threadtote open move.zip` 会打开「导入并恢复」并选好本机的迁移包。你也可以让 Skill 执行这一步，接着在 App 里选恢复目录、预览并确认。
 
-## 手动单向同步会话
+## 重连 Codex 工具
 
-首次导入时正常恢复到新目录。来源电脑继续工作后，重新导出所选会话，把迁移包交给接收电脑。在接收端打开「同步会话」，选择或沿用上次的恢复目录，先预览，再确认。同步只处理迁移包中的会话。
+在来源端导出时勾选「包含 Codex 重连清单」。CLI 可先运行 `threadtote dependencies --project /work/example` 检查，再在导出的预览和确认命令中加上 `--include-dependencies`。清单包含插件名、市场名及本机识别到的版本、MCP 服务及环境变量名称、Hook 事件。命令、URL、凭证和脚本都不会进入清单。
+
+在接收端，从恢复结果打开「Codex 重连清单」，或运行 `threadtote reconnect restored`。将 `CODEX_HOME` 指向恢复目录下的 `codex`，从可信市场重装插件，用 `codex mcp add` 配置 MCP 服务并按需登录，核对原 Hook 后在 Codex 用 `/hooks` 审查并授权。点击「检查目标配置」可刷新本地状态。网络连通性和工具授权请在 Codex 中验证。[插件](https://learn.chatgpt.com/docs/plugins) · [MCP](https://learn.chatgpt.com/docs/extend/mcp) · [Hooks](https://learn.chatgpt.com/docs/hooks)
+
+## 手动同步已有恢复目录
+
+首次导入时正常恢复到新目录。来源电脑继续工作后，重新导出所选会话，把迁移包交给接收电脑。在接收端打开「同步会话」，选择或沿用上次的恢复目录，先预览，再确认。
 
 - 相同的会话跳过。目标历史是来源历史的前缀时，先备份目标会话，再更新同一个会话文件。
 - 只在来源存在且能映射工作目录的会话会新增。目标领先或两边各自续写时保留目标，预览会标出原因。
@@ -167,6 +173,18 @@ threadtote sync next.zip --dest restored --apply PLAN_ID
 ```
 
 `PLAN_ID` 使用预览输出的 `plan_id`。加密包仍要提供 `--identity`。
+
+可以按恢复报告中的工作区筛选会话。CLI 的工作区编号从 0 开始。「同时将便携配置合并到隔离 Codex 目录」可把明确导出的设置、自定义 Agent 和规则补到隔离的 Codex 目录，保留同路径的目标文件。该选项作用于整个隔离环境，Git 文件和历史不在同步范围内。
+
+```sh
+threadtote sync next.zip --dest restored --workspace 0 --merge-configuration
+threadtote sync next.zip --dest restored --workspace 0 --merge-configuration --apply PLAN_ID
+threadtote history restored
+threadtote rollback-sync restored OPERATION_ID
+threadtote rollback-sync restored OPERATION_ID --apply ROLLBACK_PLAN_ID
+```
+
+部分写入失败时，重新预览再重试。桌面端可在「恢复记录」预览回滚。只有文件仍与当时写入的内容一致，回滚才会恢复备份或移除该次操作新增的文件。
 
 ## 恢复范围
 

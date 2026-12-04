@@ -27,6 +27,10 @@ import type {
   RestoreReport,
   SessionVerification,
   SyncReport,
+  ReconnectionCheck,
+  RestoreHistory,
+  SyncRollback,
+  SyncOptions,
 } from "./tauri/protocol";
 
 const SYNC_DESTINATION_KEY = "agent-move.last-sync-destination";
@@ -66,6 +70,7 @@ export function App() {
   const [sessionCheck, setSessionCheck] = useState<SessionVerification>();
   const [sessionCheckError, setSessionCheckError] = useState<{ report: RestoreReport; message: string }>();
   const [memoryCheck, setMemoryCheck] = useState<MemoryVerification>();
+  const [reconnection, setReconnection] = useState<ReconnectionCheck>();
 
   const [syncDestination, setSyncDestination] = useState(
     () => window.localStorage.getItem(SYNC_DESTINATION_KEY) ?? "",
@@ -73,6 +78,10 @@ export function App() {
   const [syncPreview, setSyncPreview] = useState<SyncReport>();
   const [syncResult, setSyncResult] = useState<SyncReport>();
   const [syncError, setSyncError] = useState<string>();
+  const [syncWorkspaces, setSyncWorkspaces] = useState<RestoreReport["workspaces"]>();
+  const [syncOptions, setSyncOptions] = useState<SyncOptions>({ mergeConfiguration: false });
+  const [history, setHistory] = useState<RestoreHistory>();
+  const [rollback, setRollback] = useState<SyncRollback>();
   const syncHeading = useRef<HTMLHeadingElement>(null);
 
   const [codexBin, setCodexBin] = useState<string>();
@@ -171,6 +180,7 @@ export function App() {
     setRestored(undefined);
     setSessionCheck(undefined);
     setMemoryCheck(undefined);
+    setReconnection(undefined);
     setSyncPreview(undefined);
     setSyncResult(undefined);
     setSyncError(undefined);
@@ -181,6 +191,7 @@ export function App() {
     setRestored(undefined);
     setSessionCheck(undefined);
     setMemoryCheck(undefined);
+    setReconnection(undefined);
     setConfiguration(undefined);
     setRestorePreview(undefined);
     setRestoreError(undefined);
@@ -252,6 +263,41 @@ export function App() {
     );
   }
 
+  useEffect(() => {
+    let current = true;
+    setSyncWorkspaces(undefined);
+    setSyncOptions({ mergeConfiguration: false });
+    setHistory(undefined);
+    setRollback(undefined);
+    if (syncDestination) {
+      void Promise.resolve().then(() => desktop.loadRestoreReport(syncDestination)).then(report => {
+        if (current) setSyncWorkspaces(report?.workspaces);
+      }).catch(() => {});
+    }
+    return () => { current = false; };
+  }, [syncDestination]);
+
+  function updateSyncOptions(options: SyncOptions) {
+    setSyncOptions(options);
+    setSyncPreview(undefined);
+    setSyncResult(undefined);
+    setSyncError(undefined);
+  }
+
+  function previewRollback(operation: string, plan?: string) {
+    return work(t("Checking sync rollback…"), async () => {
+      setRollback(undefined);
+      const result = await desktop.rollbackSync(syncDestination, operation, plan);
+      setRollback(result);
+      if (plan) {
+        setSyncPreview(undefined);
+        setSyncResult(undefined);
+        setSyncError(undefined);
+        setHistory(await desktop.restoreHistory(syncDestination));
+      }
+    });
+  }
+
   function previewSync() {
     return work(
       t("Checking the bundle…"),
@@ -259,11 +305,11 @@ export function App() {
         setSyncPreview(undefined);
         setSyncResult(undefined);
         setSyncError(undefined);
-        const report = await desktop.syncSessions(
-          paths.bundle,
-          bundleEncrypted ? paths.identity : undefined,
-          syncDestination,
-        );
+        const args = [paths.bundle, bundleEncrypted ? paths.identity : undefined, syncDestination] as const;
+        const scoped = syncOptions.workspace !== undefined || syncOptions.mergeConfiguration;
+        const report = await (scoped
+          ? desktop.syncSessions(...args, undefined, undefined, syncOptions)
+          : desktop.syncSessions(...args));
         setSyncPreview(report);
         rememberSyncDestination(syncDestination);
       },
@@ -275,21 +321,17 @@ export function App() {
     if (!syncPreview) return;
     const writable = syncPreview.sessions.some(
       item => item.action === "new" || item.action === "fast_forward",
-    );
+    ) || syncPreview.configuration?.some(item => item.status === "create");
     return work(
       writable ? t("Syncing and verifying sessions…") : t("Verifying existing sessions…"),
       async () => {
         const planId = syncPreview.plan_id;
         setSyncPreview(undefined);
-        setSyncResult(
-          await desktop.syncSessions(
-            paths.bundle,
-            bundleEncrypted ? paths.identity : undefined,
-            syncDestination,
-            planId,
-            codexBin,
-          ),
-        );
+        const args = [paths.bundle, bundleEncrypted ? paths.identity : undefined, syncDestination, planId, codexBin] as const;
+        const scoped = syncOptions.workspace !== undefined || syncOptions.mergeConfiguration;
+        setSyncResult(await (scoped ? desktop.syncSessions(...args, syncOptions) : desktop.syncSessions(...args)));
+        setRollback(undefined);
+        if (history) setHistory(await desktop.restoreHistory(syncDestination));
       },
       { onError: setSyncError },
     );
@@ -433,6 +475,10 @@ export function App() {
             sessionCheck={sessionCheck}
             sessionCheckError={sessionCheckError?.report === restored ? sessionCheckError?.message : undefined}
             memoryCheck={memoryCheck}
+            reconnection={reconnection}
+            onCheckReconnection={() => void work(t("Checking Codex dependencies…"), async () => {
+              if (restored) setReconnection(await desktop.checkReconnection(restored.destination));
+            })}
             codexBin={codexBin}
             disabled={disabled}
             onPickBundle={() => void pickRestorePath("bundle", "restore")}
@@ -448,6 +494,7 @@ export function App() {
               setRestoreError(undefined);
               setSessionCheck(undefined);
               setMemoryCheck(undefined);
+              setReconnection(undefined);
               setConfiguration(undefined);
               setRestored(report);
               rememberSyncDestination(report.destination);
@@ -471,6 +518,7 @@ export function App() {
                 setRestored(result);
                 setSessionCheck(undefined);
                 setMemoryCheck(undefined);
+                setReconnection(undefined);
                 rememberSyncDestination(result.destination);
               }, { onError: setRestoreError })
             }
@@ -507,6 +555,7 @@ export function App() {
               setRestored(undefined);
               setSessionCheck(undefined);
               setMemoryCheck(undefined);
+              setReconnection(undefined);
             }}
           />
         )}
@@ -520,6 +569,13 @@ export function App() {
             syncPreview={syncPreview}
             syncResult={syncResult}
             syncError={syncError}
+            workspaces={syncWorkspaces}
+            options={syncOptions}
+            onOptionsChange={updateSyncOptions}
+            history={history}
+            rollback={rollback}
+            onHistory={() => void work(t("Reading restore history…"), async () => setHistory(await desktop.restoreHistory(syncDestination)))}
+            onRollback={(operation, plan) => void previewRollback(operation, plan)}
             codexBin={codexBin}
             syncHeading={syncHeading}
             disabled={disabled}

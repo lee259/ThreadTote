@@ -1,8 +1,11 @@
 use super::{
-    discover, disk_file, hash_copy, open_bundle, parent, parts, rewrite_session,
-    session_verification::verify_sessions, verify, Result, SESSION_ROOTS,
+    discover, disk_file,
+    history::{check_parents, checksum, current, Operation},
+    open_bundle, rewrite_session,
+    session_verification::verify_sessions,
+    verify, Result, SESSION_ROOTS,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -11,7 +14,7 @@ use std::{
     io::{self, BufRead, BufReader},
     path::{Path, PathBuf},
 };
-use tempfile::{tempdir, Builder, NamedTempFile};
+use tempfile::tempdir;
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,12 +36,46 @@ struct Session {
     target_hash: Option<String>,
 }
 
+#[derive(Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncOptions {
+    pub workspace: Option<usize>,
+    pub merge_configuration: bool,
+}
+
+#[derive(Serialize)]
+struct ConfigurationMerge {
+    path: String,
+    status: &'static str,
+    sha256: String,
+    existing: Option<String>,
+    preview: String,
+}
+
 pub fn sync_sessions(
     bundle: PathBuf,
     key: Option<PathBuf>,
     destination: PathBuf,
     approved_plan: Option<&str>,
     codex_bin: Option<PathBuf>,
+) -> Result<Value> {
+    sync_with_options(
+        bundle,
+        key,
+        destination,
+        approved_plan,
+        codex_bin,
+        SyncOptions::default(),
+    )
+}
+
+pub fn sync_with_options(
+    bundle: PathBuf,
+    key: Option<PathBuf>,
+    destination: PathBuf,
+    approved_plan: Option<&str>,
+    codex_bin: Option<PathBuf>,
+    options: SyncOptions,
 ) -> Result<Value> {
     let dest = destination.canonicalize()?;
     let report_file = disk_file(&dest, "restore-report.json")
@@ -51,18 +88,21 @@ pub fn sync_sessions(
     if approved_plan.is_some() {
         file.try_lock()
             .map_err(|error| format!("Could not lock the restore folder: {error}"))?;
+    } else {
+        file.try_lock_shared()
+            .map_err(|error| format!("Could not lock the restore folder: {error}"))?;
     }
     let report: Value = serde_json::from_reader(&file)?;
     if report["destination"].as_str().map(Path::new) != Some(dest.as_path()) {
         return Err("The restore folder moved or does not match its restore report".into());
     }
     let scratch = tempdir()?;
-    let input = scratch.path().join("input");
+    let input = scratch.path().canonicalize()?.join("input");
     let mut archive = open_bundle(bundle, key)?;
     let manifest = verify(&mut archive, Some(&input))?;
     let original = input.join("original");
     let incoming = discover(&original, &SESSION_ROOTS, true)?;
-    if incoming.is_empty() {
+    if incoming.is_empty() && !options.merge_configuration {
         return Err("The bundle has no Codex sessions to sync".into());
     }
 
@@ -102,6 +142,38 @@ pub fn sync_sessions(
             mappings.insert(source.to_owned(), directory);
         }
     }
+    let scope = options
+        .workspace
+        .map(|index| super::restored_project_directory(&dest, index))
+        .transpose()?;
+    let mut settings = Vec::new();
+    if options.merge_configuration {
+        for name in manifest
+            .files
+            .keys()
+            .filter_map(|name| name.strip_prefix("configuration/"))
+        {
+            let source = disk_file(&input, &format!("configuration/{name}"))?;
+            let preview =
+                super::configuration::sanitized(name, super::configuration::read_text(&source)?)?;
+            fs::write(&source, &preview)?;
+            let path = format!("codex/{name}");
+            let hash = checksum(&source)?;
+            let (status, existing) = match current(&dest, &path) {
+                Ok(None) => ("create", None),
+                Ok(Some(existing)) if existing == hash => ("unchanged", Some(existing)),
+                Ok(Some(existing)) => ("conflict_skipped", Some(existing)),
+                Err(_) => ("conflict_skipped", None),
+            };
+            settings.push(ConfigurationMerge {
+                path: name.into(),
+                status,
+                sha256: hash,
+                existing,
+                preview,
+            });
+        }
+    }
     let references = super::references::Targets::from_report(&report, &dest);
     let mut existing = BTreeMap::<String, Vec<String>>::new();
     for path in discover(&codex, &SESSION_ROOTS, true)? {
@@ -116,15 +188,34 @@ pub fn sync_sessions(
     let mut plan = Vec::new();
     let normalized = scratch.path().join("normalized");
     fs::create_dir(&normalized)?;
+    let map_cwd = |path: &str| {
+        super::continuation::map_session_cwd(
+            path,
+            &manifest.codex_home,
+            &codex,
+            &mappings,
+        )
+    };
     for relative in incoming {
         let source = original.join(&relative);
+        if let Some(scope) = &scope {
+            let (_, cwd) = super::session_meta(&source)?;
+            let mapped = map_cwd(&cwd);
+            let workspace = mapped.as_deref().and_then(|path| {
+                mappings
+                    .values()
+                    .filter(|root| Path::new(path).starts_with(root))
+                    .max_by_key(|root| root.components().count())
+            });
+            if workspace != Some(scope) {
+                continue;
+            }
+        }
         let staged = normalized.join(plan.len().to_string());
         let (id, mapped) = rewrite_session(
             &source,
             &staged,
-            |path| {
-                super::continuation::map_session_cwd(path, &manifest.codex_home, &codex, &mappings)
-            },
+            map_cwd,
             portable_history,
             references.as_ref(),
         )?;
@@ -162,8 +253,14 @@ pub fn sync_sessions(
         });
     }
 
-    let plan_id = format!("{:x}", Sha256::digest(serde_json::to_vec(&(&dest, &plan))?));
-    let mut result = json!({ "destination": dest, "plan_id": plan_id, "sessions": plan });
+    let plan_id = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(&dest, &options, &plan, &settings))?)
+    );
+    let mut result = json!({
+        "destination": dest, "plan_id": plan_id, "sessions": plan,
+        "workspace": options.workspace, "configuration": settings,
+    });
     let Some(approved_plan) = approved_plan else {
         return Ok(result);
     };
@@ -171,7 +268,14 @@ pub fn sync_sessions(
         return Err("The bundle or destination sessions changed. Refresh the preview.".into());
     }
 
-    let mut backup = None;
+    let has_changes = plan
+        .iter()
+        .any(|item| matches!(item.action, Action::New | Action::FastForward))
+        || settings.iter().any(|item| item.status == "create");
+    let mut operation = has_changes
+        .then(|| Operation::begin(&dest, options.workspace))
+        .transpose()?;
+    let mut configuration_applied = Vec::new();
     let mut applied = Vec::new();
     let mut errors = Vec::new();
     let mut verify_ids = Vec::new();
@@ -179,11 +283,14 @@ pub fn sync_sessions(
         match session.action {
             Action::Unchanged => verify_ids.push(session.id.clone()),
             Action::New | Action::FastForward => {
-                match apply_one(
+                let file = format!("codex/{}", session.path);
+                let name = format!("{}.jsonl", session.id);
+                match operation.as_mut().expect("sync operation").write(
                     &dest,
-                    session,
+                    &file,
                     &normalized.join(index.to_string()),
-                    &mut backup,
+                    session.target_hash.as_deref(),
+                    Some(&name),
                 ) {
                     Ok(()) => {
                         applied.push(&session.id);
@@ -197,9 +304,23 @@ pub fn sync_sessions(
             _ => {}
         }
     }
+    for item in settings.iter().filter(|item| item.status == "create") {
+        let path = format!("codex/{}", item.path);
+        let source = input.join("configuration").join(&item.path);
+        match operation
+            .as_mut()
+            .expect("sync operation")
+            .write(&dest, &path, &source, None, None)
+        {
+            Ok(()) => configuration_applied.push(&item.path),
+            Err(error) => errors.push(json!({ "id": item.path, "reason": error.to_string() })),
+        }
+    }
+    result["configuration_applied"] = json!(configuration_applied);
+    result["operation_id"] = json!(operation.as_ref().map(Operation::id));
     result["applied"] = json!(applied);
     result["errors"] = json!(errors);
-    result["backup_directory"] = json!(backup);
+    result["backup_directory"] = json!(operation.as_ref().map(Operation::directory));
     drop(file);
     match verify_sessions(&dest, verify_ids, Vec::new(), codex_bin) {
         Ok(verification) => result["verification"] = verification,
@@ -212,10 +333,6 @@ fn rollout_id(path: &str) -> Option<String> {
     let stem = path.strip_suffix(".jsonl")?;
     let id = stem.get(stem.len().checked_sub(36)?..)?;
     uuid::Uuid::parse_str(id).ok().map(|id| id.to_string())
-}
-
-fn checksum(path: &Path) -> Result<String> {
-    Ok(hash_copy(&mut fs::File::open(path)?, &mut io::sink())?.0)
 }
 
 fn compare(source: &Path, target: &Path) -> Result<Action> {
@@ -234,67 +351,4 @@ fn compare(source: &Path, target: &Path) -> Result<Action> {
             }
         }
     }
-}
-
-fn check_parents(root: &Path, relative: &str, create: bool) -> Result<()> {
-    let segments = parts(relative)?;
-    let mut path = root.to_path_buf();
-    for segment in &segments[..segments.len() - 1] {
-        path.push(segment);
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => return Err("A session folder must be a regular directory".into()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound && create => {
-                fs::create_dir(&path)?
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(())
-}
-
-fn apply_one(
-    dest: &Path,
-    session: &Session,
-    source: &Path,
-    backup: &mut Option<PathBuf>,
-) -> Result<()> {
-    let relative = format!("codex/{}", session.path);
-    check_parents(dest, &relative, true)?;
-    let target = dest.join(&relative);
-    let mut staged = NamedTempFile::new_in(parent(&target))?;
-    io::copy(&mut fs::File::open(source)?, &mut staged)?;
-    if let Some(expected) = &session.target_hash {
-        let current = disk_file(dest, &relative)?;
-        let permissions = fs::metadata(&current)?.permissions();
-        staged.as_file().set_permissions(permissions)?;
-        staged.as_file().sync_all()?;
-        let backup_file = if let Some(root) = backup {
-            root.join(format!("{}.jsonl", session.id))
-        } else {
-            let root = Builder::new()
-                .prefix("session-sync-backup-")
-                .tempdir_in(dest)?
-                .keep();
-            let path = root.join(format!("{}.jsonl", session.id));
-            *backup = Some(root);
-            path
-        };
-        let mut saved = NamedTempFile::new_in(parent(&backup_file))?;
-        let (hash, _) = hash_copy(&mut fs::File::open(&current)?, &mut saved)?;
-        if &hash != expected {
-            return Err("The destination session changed. Refresh the preview.".into());
-        }
-        saved.as_file().sync_all()?;
-        saved.persist_noclobber(backup_file)?;
-        if &checksum(&disk_file(dest, &relative)?)? != expected {
-            return Err("The destination session changed. Refresh the preview.".into());
-        }
-        staged.persist(target)?;
-    } else {
-        staged.as_file().sync_all()?;
-        staged.persist_noclobber(target)?;
-    }
-    Ok(())
 }

@@ -26,6 +26,22 @@ struct Cli {
 enum Action {
     /// List items available for export without writing files.
     Inventory,
+    /// List local Codex plugin, MCP, and hook dependencies without secrets.
+    Dependencies {
+        #[arg(long = "project")]
+        projects: Vec<PathBuf>,
+    },
+    /// Compare the reconnect checklist with the isolated destination configuration.
+    Reconnect { dest: PathBuf },
+    /// Show operations applied to a restore folder.
+    History { dest: PathBuf },
+    /// Preview rollback of a previous sync or merge operation.
+    RollbackSync {
+        dest: PathBuf,
+        operation: String,
+        #[arg(long, value_name = "PLAN_ID")]
+        apply: Option<String>,
+    },
     /// Read a selected Codex memory file. Output contains private text.
     PreviewMemory { path: String },
     /// Preview the portable contents of a Codex configuration file before export.
@@ -87,6 +103,12 @@ enum Action {
         apply: Option<String>,
         #[arg(long, requires = "apply")]
         codex_bin: Option<PathBuf>,
+        /// Limit session updates to the zero-based workspace in the restore report.
+        #[arg(long)]
+        workspace: Option<usize>,
+        /// Also install portable configuration files that are missing from the isolated home.
+        #[arg(long)]
+        merge_configuration: bool,
     },
     /// Check whether Codex can read restored history and report the next steps.
     Verify {
@@ -132,6 +154,9 @@ struct Pick {
     /// Include a portable configuration file, custom agent, or rules file from Codex home.
     #[arg(long = "configuration")]
     configuration: Vec<String>,
+    /// Include a sanitized checklist of dependencies to reconnect.
+    #[arg(long)]
+    include_dependencies: bool,
     /// Include an untracked project file. Repeat to select more files.
     #[arg(long = "project-file", requires = "project")]
     project_files: Vec<String>,
@@ -149,6 +174,7 @@ impl From<Pick> for Selection {
             workspaces: pick.workspaces,
             knowledge: pick.knowledge,
             configuration: pick.configuration,
+            include_dependencies: pick.include_dependencies,
             project_files: pick.project_files,
         }
     }
@@ -161,6 +187,10 @@ fn run(cli: Cli) -> migration::Result<Value> {
     };
     match cli.command {
         Action::Inventory => migration::inventory(roots()?),
+        Action::Dependencies { projects } => migration::dependency_inventory(roots()?, projects),
+        Action::Reconnect { dest } => migration::check_reconnection(dest),
+        Action::History { dest } => migration::restore_history(dest),
+        Action::RollbackSync { dest, operation, apply } => migration::rollback_sync(dest, &operation, apply.as_deref()),
         Action::PreviewMemory { path } => migration::preview_item(roots()?, migration::PreviewCategory::Memories, &path),
         Action::PreviewConfiguration { path } => migration::preview_item(roots()?, migration::PreviewCategory::Configuration, &path),
         Action::Open { bundle } => handoff::open_bundle(bundle),
@@ -204,8 +234,9 @@ fn run(cli: Cli) -> migration::Result<Value> {
             identity,
             dest,
             apply,
-            codex_bin,
-        } => migration::sync_sessions(bundle, identity, dest, apply.as_deref(), codex_bin),
+            codex_bin, workspace, merge_configuration,
+        } => migration::sync_with_options(bundle, identity, dest, apply.as_deref(), codex_bin,
+            migration::SyncOptions { workspace, merge_configuration }),
         Action::Verify { dest, codex_bin } => migration::verify_restored_sessions(dest, codex_bin),
         Action::VerifyMemories { dest, codex_bin } => migration::verify_restored_memories(dest, codex_bin),
     }

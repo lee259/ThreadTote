@@ -1,4 +1,5 @@
 import "./export.css";
+import { DependencyPanel } from "../restore/DependencyPanel";
 import { useLanguage } from "../i18n/i18n";
 import { Button, Checkbox, Textarea, TextInput } from "@mantine/core";
 import { type RefObject, useMemo, useState } from "react";
@@ -40,6 +41,7 @@ export interface ExportViewProps {
   knowledge: string[];
   extras: string;
   encrypt: boolean;
+  includeDependencies: boolean;
   recipient: string;
   exportPreview?: { selection: Selection; plan: ExportPreview };
   exportHeading: RefObject<HTMLHeadingElement | null>;
@@ -55,6 +57,7 @@ export interface ExportViewProps {
   onRemoveKnowledge: (path: string) => void;
   onExtrasChange: (value: string) => void;
   onEncryptChange: (checked: boolean) => void;
+  onDependenciesChange: (checked: boolean) => void;
   onRecipientChange: (value: string) => void;
   onScan: () => void;
   onPreviewItem: Desktop["previewItem"];
@@ -136,6 +139,7 @@ export function ExportView({
   knowledge,
   extras,
   encrypt,
+  includeDependencies,
   recipient,
   exportPreview,
   exportHeading,
@@ -151,6 +155,7 @@ export function ExportView({
   onRemoveKnowledge,
   onExtrasChange,
   onEncryptChange,
+  onDependenciesChange,
   onRecipientChange,
   onScan,
   onPreviewItem,
@@ -223,7 +228,7 @@ export function ExportView({
 
   const count = CATEGORIES.reduce(
     (sum, [key]) => sum + selected[key].length,
-    projects.length + knowledge.length,
+    projects.length + knowledge.length + Number(includeDependencies),
   );
   const suggestedRoots = Array.from(new Set(selected.sessions.flatMap(path => {
     const location = inventory.session_locations?.[path];
@@ -288,6 +293,7 @@ export function ExportView({
           </div>
 
           <div className="review-body">
+            {exportPreview.plan.dependencies && <DependencyPanel checklist={exportPreview.plan.dependencies} disabled={disabled} />}
             {selected.memories.length > 0 && !encrypt && (
               <div className="inline-note" data-tone="warning">
                 <IconAlertTriangle size={15} />
@@ -916,6 +922,8 @@ export function ExportView({
           </div>
 
           <div className="inspector-footer">
+            <Checkbox label={t("Include Codex reconnect checklist")} checked={includeDependencies}
+              disabled={disabled} onChange={event => onDependenciesChange(event.currentTarget.checked)} />
             {encryptionControls}
             <Button fullWidth disabled={!count || disabled || (encrypt && !isValidRecipient(recipient))} onClick={onPreview}>{t("Preview export")}</Button>
           </div>

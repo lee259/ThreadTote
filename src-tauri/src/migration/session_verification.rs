@@ -25,7 +25,12 @@ struct RestoreSessions {
 pub fn verify_restored_sessions(dest: PathBuf, codex_bin: Option<PathBuf>) -> Result<Value> {
     let dest = dest.canonicalize()?;
     let report = disk_file(&dest, "restore-report.json")?;
-    let report: RestoreSessions = serde_json::from_reader(fs::File::open(report)?)?;
+    let mut report: RestoreSessions = serde_json::from_reader(fs::File::open(report)?)?;
+    for id in super::history::added_sessions(&dest)? {
+        if !report.native_candidates.contains(&id) {
+            report.native_candidates.push(id);
+        }
+    }
     verify_sessions(
         &dest,
         report.native_candidates,

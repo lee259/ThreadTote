@@ -109,20 +109,37 @@ fn local_codex(codex_bin: Option<PathBuf>) -> Option<PathBuf> {
 }
 
 #[tauri::command]
+async fn check_reconnection(dest: PathBuf) -> Result<Value, String> {
+    work(move || migration::check_reconnection(dest)).await
+}
+
+#[tauri::command]
+async fn restore_history(dest: PathBuf) -> Result<Value, String> {
+    work(move || migration::restore_history(dest)).await
+}
+
+#[tauri::command]
+async fn rollback_sync(dest: PathBuf, operation: String, approved_plan: Option<String>) -> Result<Value, String> {
+    work(move || migration::rollback_sync(dest, &operation, approved_plan.as_deref())).await
+}
+
+#[tauri::command]
 async fn sync_sessions(
     bundle: PathBuf,
     identity: Option<PathBuf>,
     dest: PathBuf,
     approved_plan: Option<String>,
     codex_bin: Option<PathBuf>,
+    options: Option<migration::SyncOptions>,
 ) -> Result<Value, String> {
     work(move || {
-        migration::sync_sessions(
+        migration::sync_with_options(
             bundle,
             identity,
             dest,
             approved_plan.as_deref(),
             local_codex(codex_bin),
+            options.unwrap_or_default(),
         )
     })
     .await
@@ -215,6 +232,9 @@ fn main() {
             verify_restored_sessions,
             verify_restored_memories,
             sync_sessions,
+            check_reconnection,
+            restore_history,
+            rollback_sync,
             open_restored_project,
             manage_configuration,
             load_restore_report,

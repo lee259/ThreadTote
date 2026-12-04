@@ -1,9 +1,9 @@
 import "./sync.css";
 import { useLanguage } from "../i18n/i18n";
-import { Button, CopyButton } from "@mantine/core";
+import { Button, Checkbox, CopyButton, NativeSelect } from "@mantine/core";
 import { type RefObject, useState } from "react";
 import { RouteCard } from "../shared/RouteCard";
-import { parseSessionPath } from "../shared/format";
+import { parseSessionPath, pathName } from "../shared/format";
 import {
   IconAlertTriangle,
   IconCheck,
@@ -14,7 +14,8 @@ import {
   IconSync,
   IconTerminal,
 } from "../shared/icons";
-import type { SyncReport } from "../tauri/protocol";
+import { HistoryPanel } from "./HistoryPanel";
+import type { RestoreHistory, RestoreReport, SyncOptions, SyncReport, SyncRollback } from "../tauri/protocol";
 
 const SYNC_LABELS: Record<SyncReport["sessions"][number]["action"], string> = {
   new: "New session",
@@ -42,6 +43,13 @@ export interface SyncViewProps {
   syncPreview?: SyncReport;
   syncResult?: SyncReport;
   syncError?: string;
+  workspaces?: RestoreReport["workspaces"];
+  options: SyncOptions;
+  onOptionsChange: (options: SyncOptions) => void;
+  history?: RestoreHistory;
+  rollback?: SyncRollback;
+  onHistory: () => void;
+  onRollback: (operation: string, plan?: string) => void;
   codexBin?: string;
   syncHeading: RefObject<HTMLHeadingElement | null>;
   disabled: boolean;
@@ -123,6 +131,7 @@ export function SyncView({
   syncPreview,
   syncResult,
   syncError,
+  workspaces, options, onOptionsChange, history, rollback, onHistory, onRollback,
   codexBin,
   syncHeading,
   disabled,
@@ -147,13 +156,14 @@ export function SyncView({
       item.action === "unmapped" ||
       item.action === "target_ahead",
   ).length;
-  const canWriteSync = syncNewCount + syncUpdateCount > 0;
+  const canWriteSync = syncNewCount + syncUpdateCount > 0 || syncPreview?.configuration?.some(item => item.status === "create");
   const canPreview =
     Boolean(bundlePath) &&
     Boolean(syncDestination) &&
     (!bundleEncrypted || Boolean(identityPath));
 
   const showConfirmAction = Boolean(syncPreview && (canWriteSync || syncUnchangedCount > 0));
+  const configuration = (syncPreview ?? syncResult)?.configuration;
   const hasResultIssues = Boolean(syncResult && (
     syncResult.verification_error || syncResult.verification?.failed.length || syncResult.errors?.length ||
     syncResult.sessions.some(item => item.action === "conflict" || item.action === "unmapped" || item.action === "target_ahead")
@@ -184,6 +194,26 @@ export function SyncView({
             onPickIdentity={onPickIdentity}
             onOpenKeyModal={onOpenKeyModal}
           />
+
+          {syncDestination && (
+            <div className="stage-card">
+              <div className="stage-body">
+                {!!workspaces?.length && <NativeSelect label={t("Workspace to sync")}
+                  data={[{ value: "all", label: t("All workspaces") }, ...workspaces.map((item, index) => ({
+                    value: String(index), label: `${pathName(item.source)} · ${item.source}`,
+                  }))]}
+                  value={options.workspace === undefined ? "all" : String(options.workspace)}
+                  onChange={event => {
+                    const value = event.currentTarget.value;
+                    onOptionsChange({ ...options, workspace: value === "all" ? undefined : Number(value) });
+                  }}
+                  disabled={disabled} />}
+                <Checkbox label={t("Also merge portable configuration into the isolated Codex home")}
+                  checked={options.mergeConfiguration} disabled={disabled}
+                  onChange={event => onOptionsChange({ ...options, mergeConfiguration: event.currentTarget.checked })} />
+              </div>
+            </div>
+          )}
 
           {(syncPreview || syncResult || codexBin) && (
             <div className="cli-strip">
@@ -316,8 +346,34 @@ export function SyncView({
                   </div>
                 </div>
               )}
+              {!!configuration?.length && (
+                <section className="verify-panel">
+                  <h3>{t("Configuration merge")}</h3>
+                  {!!syncResult?.configuration_applied?.length && <p>{t("Configuration files changed: {0}", syncResult.configuration_applied.length)}</p>}
+                  <ul className="mono-file-list restore-file-scroll">
+                    {configuration.map(item => {
+                      const error = syncResult?.errors?.find(entry => entry.id === item.path);
+                      const written = syncResult?.configuration_applied?.includes(item.path);
+                      return (
+                        <li key={item.path}>
+                          <span className="mono item-preview-path">{item.path}</span>
+                          <p className="view-subtitle">{t({
+                            create: written ? "Written" : error ? "Write failed" : "Will activate",
+                            unchanged: "Already present",
+                            conflict_skipped: "Conflict. Existing file kept.",
+                          }[item.status])}</p>
+                          {error && <p className="sync-change-error" role="alert">{errorText(error.reason)}</p>}
+                          <details><summary>{t("View configuration")}</summary><pre className="item-preview-text">{item.preview}</pre></details>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
             </div>
           </div>
+          {syncDestination && <HistoryPanel history={history} rollback={rollback} onHistory={onHistory}
+            onRollback={onRollback} disabled={disabled} />}
         </div>
       </div>
       <footer className="stage-footer">

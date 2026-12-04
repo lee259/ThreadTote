@@ -141,7 +141,13 @@ On macOS, with a CLI and desktop build that both support bundle handoff, use `th
 
 Restores use a separate `CODEX_HOME`. Follow any Codex sign-in prompts in that environment, and configure a Git remote if you need to push. Existing Codex homes are not merged. Attachment references are not rewritten. Extra branches, worktrees, submodules, and other agent runtimes are outside the current scope.
 
-## Sync later sessions
+## Reconnect Codex tools
+
+On the source device, select **Include Codex reconnect checklist** when exporting. With the CLI, use `threadtote dependencies --project /work/example` to check the inventory and add `--include-dependencies` to the export preview and confirmation. The checklist carries plugin names and marketplaces, locally observed versions, MCP server names and environment variable names, and hook events. It excludes commands, URLs, credentials, and scripts.
+
+On the receiving device, open **Codex reconnect checklist** in the restore results or run `threadtote reconnect restored`. With `CODEX_HOME` set to the restored `codex` directory, reinstall plugins from their trusted marketplaces, configure MCP servers with `codex mcp add` and sign in where needed, then review the original hook and approve it in Codex with `/hooks`. Use **Check destination configuration** to refresh local status. Check network access and tool authorization in Codex. [Plugins](https://learn.chatgpt.com/docs/plugins) · [MCP](https://learn.chatgpt.com/docs/extend/mcp) · [Hooks](https://learn.chatgpt.com/docs/hooks)
+
+## Sync an existing restore
 
 To bring later history to an existing restore, export the relevant sessions again. In the app, open **Sync sessions** and preview the change, or run:
 
@@ -151,6 +157,18 @@ threadtote sync next.zip --dest restored --apply PLAN_ID
 ```
 
 Use the `plan_id` from the preview and close any Codex instance using the destination before applying. For an encrypted bundle, pass `--identity`.
+
+Use the workspace selector to update only its sessions. The CLI takes the zero-based workspace index from `restore-report.json`. **Also merge portable configuration into the isolated Codex home** also copies explicitly exported settings, agents, and rules into the isolated Codex home and keeps existing files with the same path. That option applies to the isolated home as a whole. Git files and history are outside sync's scope.
+
+```sh
+threadtote sync next.zip --dest restored --workspace 0 --merge-configuration
+threadtote sync next.zip --dest restored --workspace 0 --merge-configuration --apply PLAN_ID
+threadtote history restored
+threadtote rollback-sync restored OPERATION_ID
+threadtote rollback-sync restored OPERATION_ID --apply ROLLBACK_PLAN_ID
+```
+
+If a sync partially succeeds, preview again before retrying. In the app, open **Restore history** to preview rollback. Rollback restores the operation's backups or removes files it added when those files still match what it wrote.
 
 ## Update ThreadTote
 

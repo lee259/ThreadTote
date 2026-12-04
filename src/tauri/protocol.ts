@@ -18,12 +18,54 @@ export interface Selection {
   memories: string[];
   project?: string;
   projectFiles: string[];
+  includeDependencies?: boolean;
   workspaces?: string[];
   knowledge?: string[];
   configuration?: string[];
 }
 
+export interface Dependency {
+  kind: "plugin" | "mcp" | "hook";
+  name: string;
+  workspace: number | null;
+  enabled: boolean;
+  marketplace: string | null;
+  version: string | null;
+  transport: "http" | "stdio" | null;
+  environment: string[];
+}
+
+export interface DependencyChecklist {
+  entries: Dependency[];
+  unreadable: string[];
+}
+
+export interface ReconnectionCheck {
+  items: { entry: Dependency; status: string }[];
+  unreadable: string[];
+}
+
+export interface SyncOptions {
+  workspace?: number;
+  mergeConfiguration: boolean;
+}
+
+export interface RestoreHistory {
+  destination?: string;
+  restored_at?: number | null;
+  operations: { id: string; timestamp: number; workspace?: number | null; changes: number; recoverable: number; rolled_back?: number }[];
+}
+
+export interface SyncRollback {
+  plan_id: string;
+  operation_id: string;
+  items: { path: string; status: "already_rolled_back" | "remove_added" | "restore_backup" | "backup_unavailable" | "changed_kept" }[];
+  changed: string[];
+  errors: { id: string; reason: string }[];
+}
+
 export interface ExportPreview {
+  dependencies?: DependencyChecklist | null;
   plan_id: string;
   files: string[];
   project: string | null;
@@ -50,6 +92,7 @@ export type ItemPreview =
   | { kind: "metadata"; fileType: string | null; bytes: number; imageTooLarge?: boolean };
 
 export interface RestoreReport {
+  dependencies?: DependencyChecklist | null;
   plan_id: string;
   destination: string;
   selected_files: string[];
@@ -110,6 +153,9 @@ export interface SyncReport {
   destination: string;
   plan_id: string;
   sessions: { id: string; path: string; action: "new" | "fast_forward" | "unchanged" | "target_ahead" | "conflict" | "unmapped" }[];
+  configuration?: { path: string; status: "create" | "unchanged" | "conflict_skipped"; preview: string }[];
+  configuration_applied?: string[];
+  operation_id?: string | null;
   applied?: string[];
   errors?: { id: string; reason: string }[];
   backup_directory?: string;
@@ -141,5 +187,8 @@ export interface Desktop {
   manageConfiguration(dest: string, action: ConfigurationAction, plan?: string): Promise<ConfigurationPlan>;
   verifyRestoredSessions(dest: string, codexBin?: string): Promise<SessionVerification>;
   verifyRestoredMemories(dest: string, codexBin?: string): Promise<MemoryVerification>;
-  syncSessions(bundle: string, identity: string | undefined, dest: string, plan?: string, codexBin?: string): Promise<SyncReport>;
+  syncSessions(bundle: string, identity: string | undefined, dest: string, plan?: string, codexBin?: string, options?: SyncOptions): Promise<SyncReport>;
+  checkReconnection(dest: string): Promise<ReconnectionCheck>;
+  restoreHistory(dest: string): Promise<RestoreHistory>;
+  rollbackSync(dest: string, operation: string, plan?: string): Promise<SyncRollback>;
 }

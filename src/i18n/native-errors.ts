@@ -1,4 +1,10 @@
 export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
+  "Invalid Codex dependency checklist": "Codex 重连清单无效",
+  "Invalid merge target": "无效的合并目标",
+  "A merge target must be a regular file": "合并目标必须是常规文件",
+  "Invalid sync operation": "无效的同步操作",
+  "The rollback inputs changed. Refresh the preview.": "回滚范围已变化，请重新预览。",
+
   "Choose an individual knowledge file": "请选择单个知识文件",
   "Invalid knowledge file mapping": "知识文件映射无效",
   "A reference source must be an absolute path": "引用的源地址必须是绝对路径",
