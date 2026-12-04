@@ -18,7 +18,7 @@ The v0.2.0 macOS Apple Silicon preview covers Codex. The current source build al
 
 ## Publish when the first-run path is clear
 
-1. Lead with the current desktop demo using sample data. Show the selected session, Git workspace association, and export preview.
+1. Lead with the animated ThreadTote banner. Use the desktop demo with sample data when showing session selection, Git workspace association, and export preview.
 2. Keep the GitHub description and README aligned on Codex and Claude Code support. Keep the install link and current source-build requirements near the top.
 3. Time the Show HN submission with a release that contains the English UI. Keep the build-from-source option above the fold so the ad hoc-signed macOS download is not the only way to try it.
 4. Follow up with a short recording when helpful. Show one session being selected, moved, and resumed. Use demo data throughout.

@@ -6,9 +6,9 @@ English · [简体中文](README.zh-CN.md)
 
 [Install](#install) · [Desktop quick start](#desktop-quick-start) · [CLI quick start](#cli-quick-start) · [Claude Code](#resume-a-claude-code-session) · [Report an issue](https://github.com/lee259/threadtote/issues)
 
-![Desktop demo showing a Claude Code session being selected, linked to its Git workspace, and previewed for export](docs/brand/threadtote-preview-en.gif)
+![Animated overview of choosing a session and copying its resume command on the new device](docs/brand/threadtote-preview-en.gif)
 
-The demo uses sample data. This README covers the current source build, including Claude Code. For the downloadable v0.2.0 Codex preview, see the [v0.2.0 guide](https://github.com/lee259/threadtote/tree/v0.2.0).
+This README covers the current source build, including Claude Code. For the downloadable v0.2.0 Codex preview, see the [v0.2.0 guide](https://github.com/lee259/threadtote/tree/v0.2.0).
 
 ## Desktop quick start
 
