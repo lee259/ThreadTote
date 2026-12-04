@@ -17,16 +17,12 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconClose,
-  IconFileText,
   IconFolder,
   IconGitBranch,
-  IconImage,
   IconLock,
-  IconMessageSquare,
   IconPackage,
   IconRefresh,
   IconSearch,
-  IconSparkles,
   IconTrash,
 } from "../shared/icons";
 import type { Agent, Desktop, ExportPreview, Inventory, ItemPreview, Selection } from "../tauri/protocol";
@@ -68,15 +64,6 @@ export interface ExportViewProps {
 }
 
 type ExportTab = CategoryKey | "project";
-
-const categoryIcons: Record<CategoryKey, typeof IconSparkles> = {
-  skills: IconSparkles,
-  sessions: IconMessageSquare,
-  artifacts: IconImage,
-  guidance: IconFileText,
-  memories: IconSparkles,
-  configuration: IconFileText,
-};
 
 function PreviewFileGroup({
   label,
@@ -468,31 +455,8 @@ export function ExportView({
 
       <div className="export-workbench">
         <div className="export-selector">
-          <div className="export-search-row">
-            <TextInput
-              aria-label={t("Filter items")}
-              placeholder={t("Search by path, project, or name")}
-              value={query}
-              leftSection={<IconSearch size={15} />}
-              rightSection={
-                query ? (
-                  <button
-                    type="button"
-                    className="icon-clear-btn"
-                    aria-label={t("Clear filter")}
-                    onClick={() => onQueryChange("")}
-                  >
-                    <IconClose size={13} />
-                  </button>
-                ) : null
-              }
-              onChange={event => onQueryChange(event.currentTarget.value)}
-            />
-          </div>
-
           <div className="category-tabs" role="tablist" aria-label={t("Export categories")}>
             {categories.map(([key, title]) => {
-              const TabIcon = categoryIcons[key];
               const visibleCount = filteredByCategory[key].length;
               const selectedCount = selected[key].length;
               return (
@@ -505,11 +469,10 @@ export function ExportView({
                   data-active={activeTab === key || undefined}
                   onClick={() => setActiveTab(key)}
                 >
-                  <TabIcon size={14} />
                   <span>{categoryLabel(key, title)}</span>
-                  <span className="tab-count">{visibleCount}</span>
+                  <span className="tab-count tabular">{visibleCount}</span>
                   {selectedCount > 0 && (
-                    <span className="tab-selected-badge">{selectedCount}</span>
+                    <span className="tab-selected-badge tabular">{selectedCount}</span>
                   )}
                 </button>
               );
@@ -523,31 +486,59 @@ export function ExportView({
               data-active={activeTab === "project" || undefined}
               onClick={() => setActiveTab("project")}
             >
-              <IconGitBranch size={14} />
               <span>{t("Git project")}</span>
-              <span className={project ? "tab-selected-badge" : "tab-count"}>
-                {project ? t("Selected") : t("Optional")}
-              </span>
+              {project && (
+                <span className="tab-selected-badge">{projects.length}</span>
+              )}
             </button>
           </div>
 
           {activeCategory ? (
             <div className="export-list-area" role="tabpanel">
               <div className="export-subbar">
-                <span className="export-subbar-stats">{t("Showing {0} · Selected {1}", activeFiles.length, selected[activeCategory].length)}</span>
-                <div className="export-subbar-actions">
-                  {selected[activeCategory].length > 0 && (
-                    <Button
-                      size="compact-xs"
-                      variant="subtle"
-                      color="gray"
-                      onClick={clearActiveCategory}
-                    >{t("Clear category")}</Button>
-                  )}
-                  {activeFiles.length > 0 && !allVisibleSelected && (
-                    <Button size="compact-xs" variant="subtle" onClick={selectVisibleInCategory}>{t("Select visible")}</Button>
-                  )}
+                <div className="export-subbar-left">
+                  <span className="export-subbar-stats">{t("Showing {0} · Selected {1}", activeFiles.length, selected[activeCategory].length)}</span>
+                  <div className="export-subbar-actions">
+                    {selected[activeCategory].length > 0 && (
+                      <Button
+                        size="compact-xs"
+                        variant="subtle"
+                        color="gray"
+                        onClick={clearActiveCategory}
+                      >{t("Clear category")}</Button>
+                    )}
+                    {activeFiles.length > 0 && !allVisibleSelected && (
+                      <Button size="compact-xs" variant="subtle" color="gray" onClick={selectVisibleInCategory}>{t("Select visible")}</Button>
+                    )}
+                  </div>
                 </div>
+                <TextInput
+                  className="export-search-input"
+                  size="xs"
+                  aria-label={t("Filter items")}
+                  placeholder={t("Search by path, project, or name")}
+                  value={query}
+                  leftSection={<IconSearch size={13} />}
+                  rightSection={
+                    query ? (
+                      <button
+                        type="button"
+                        className="icon-clear-btn"
+                        aria-label={t("Clear filter")}
+                        onClick={() => onQueryChange("")}
+                      >
+                        <IconClose size={12} />
+                      </button>
+                    ) : null
+                  }
+                  onKeyDown={event => {
+                    if (event.key === "Escape" && query) {
+                      event.stopPropagation();
+                      onQueryChange("");
+                    }
+                  }}
+                  onChange={event => onQueryChange(event.currentTarget.value)}
+                />
               </div>
 
               {isClaude && activeCategory === "sessions" && (
@@ -635,6 +626,7 @@ export function ExportView({
                             <Button
                               size="compact-xs"
                               variant="subtle"
+                              color="gray"
                               onClick={() => toggleGroupFiles(group.sessions, allGroupSelected)}
                             >
                               {search
@@ -857,7 +849,9 @@ export function ExportView({
 
           <div className="inspector-list">
             {count === 0 ? (
-              <p className="view-subtitle">{t("Nothing selected")}</p>
+              <div className="inspector-empty">
+                <span className="view-subtitle">{t("Nothing selected")}</span>
+              </div>
             ) : (
               <div className="inspector-groups">
                 {selected.memories.length > 0 && !encrypt && (
@@ -947,19 +941,23 @@ export function ExportView({
                 )}
               </div>
             )}
-            <details className="export-options">
-              <summary>
-                {t("Bundle options")}<span className="view-subtitle">{encrypt && !isValidRecipient(recipient)
-                  ? t("Recipient key needed")
-                  : encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}</span>
-              </summary>
-              <div className="export-options-body">
-                {encryptionControls}
-                {!isClaude && <Checkbox label={t("Include Codex reconnect checklist")} checked={includeDependencies}
-                  disabled={disabled} onChange={event => onDependenciesChange(event.currentTarget.checked)} />}
-              </div>
-            </details>
           </div>
+          <details className="export-options">
+            <summary>
+              <span className="export-options-heading">
+                <IconChevronRight size={13} className="export-options-chevron" />
+                <span>{t("Bundle options")}</span>
+              </span>
+              <span className="export-options-status">{encrypt && !isValidRecipient(recipient)
+                ? t("Recipient key needed")
+                : encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}</span>
+            </summary>
+            <div className="export-options-body">
+              {encryptionControls}
+              {!isClaude && <Checkbox label={t("Include Codex reconnect checklist")} checked={includeDependencies}
+                disabled={disabled} onChange={event => onDependenciesChange(event.currentTarget.checked)} />}
+            </div>
+          </details>
         </aside>
       </div>
       <footer className="stage-footer">

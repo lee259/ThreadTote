@@ -276,7 +276,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Session changes list": "会话变更清单",
   "Written": "已写入",
   "Write failed": "写入失败",
-  "Sync Codex sessions": "同步 Codex 会话",
+  "Currently supports Codex bundles and restore folders.": "目前支持 Codex 迁移包和恢复目录。",
   "Apply newer sessions to an existing restore folder. Updated files are backed up and can be verified.": "将新迁移包中的会话单向增量合并到已有恢复目录，写入前自动备份并可验证读取。",
   "Existing restore folder": "已有恢复目录",
   "Choose a previously restored folder": "选择之前恢复过的目标目录",

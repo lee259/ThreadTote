@@ -69,7 +69,7 @@ export function SettingsModal({ opened, onClose, onLanguageChange }: SettingsMod
       closeButtonProps={{ "aria-label": t("Close settings") }}
       centered
       size="md"
-      radius="lg"
+      radius={12}
     >
       <div className="settings-preferences">
         <div className="settings-row">

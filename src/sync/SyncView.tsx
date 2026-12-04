@@ -169,10 +169,11 @@ export function SyncView({
   ));
 
   return (
-    <section className="view-shell" aria-label={t("Sync Codex sessions")}>
+    <section className="view-shell" aria-label={t("Sync sessions")}>
       <header className="view-head">
         <div className="view-head-copy">
-          <h1>{t("Sync Codex sessions")}</h1>
+          <h1>{t("Sync sessions")}</h1>
+          <p className="view-subtitle">{t("Currently supports Codex bundles and restore folders.")}</p>
         </div>
       </header>
 
@@ -194,22 +195,20 @@ export function SyncView({
           />
 
           {syncDestination && (
-            <div className="stage-card">
-              <div className="stage-body">
-                {!!workspaces?.length && <NativeSelect label={t("Workspace to sync")}
-                  data={[{ value: "all", label: t("All workspaces") }, ...workspaces.map((item, index) => ({
-                    value: String(index), label: `${pathName(item.source)} · ${item.source}`,
-                  }))]}
-                  value={options.workspace === undefined ? "all" : String(options.workspace)}
-                  onChange={event => {
-                    const value = event.currentTarget.value;
-                    onOptionsChange({ ...options, workspace: value === "all" ? undefined : Number(value) });
-                  }}
-                  disabled={disabled} />}
-                <Checkbox label={t("Also merge portable configuration into the isolated Codex home")}
-                  checked={options.mergeConfiguration} disabled={disabled}
-                  onChange={event => onOptionsChange({ ...options, mergeConfiguration: event.currentTarget.checked })} />
-              </div>
+            <div className="sync-options-strip">
+              {!!workspaces?.length && <NativeSelect label={t("Workspace to sync")}
+                data={[{ value: "all", label: t("All workspaces") }, ...workspaces.map((item, index) => ({
+                  value: String(index), label: `${pathName(item.source)} · ${item.source}`,
+                }))]}
+                value={options.workspace === undefined ? "all" : String(options.workspace)}
+                onChange={event => {
+                  const value = event.currentTarget.value;
+                  onOptionsChange({ ...options, workspace: value === "all" ? undefined : Number(value) });
+                }}
+                disabled={disabled} />}
+              <Checkbox size="xs" label={t("Also merge portable configuration into the isolated Codex home")}
+                checked={options.mergeConfiguration} disabled={disabled}
+                onChange={event => onOptionsChange({ ...options, mergeConfiguration: event.currentTarget.checked })} />
             </div>
           )}
 

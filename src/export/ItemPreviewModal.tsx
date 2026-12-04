@@ -86,7 +86,7 @@ export function ItemPreviewModal({ preview, onClose }: {
       closeButtonProps={{ "aria-label": t("Close content preview") }}
       centered
       size="lg"
-      radius="lg"
+      radius={12}
       transitionProps={{ duration: 120 }}
     >
       {preview && (

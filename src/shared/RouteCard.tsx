@@ -46,15 +46,24 @@ export function RouteCard({
   return (
     <div className="route-section">
       <div className="route-grid" role="group" aria-label={t("Migration paths")}>
-        <section className="route-slot" data-filled={Boolean(bundlePath) || undefined}>
+        <section
+          className="route-slot"
+          data-filled={Boolean(bundlePath) || undefined}
+          data-clickable={(!bundlePath && !disabled) || undefined}
+          onClick={event => {
+            if (bundlePath || disabled) return;
+            if ((event.target as HTMLElement).closest("button")) return;
+            onPickBundle();
+          }}
+        >
           <div className="route-slot-head">
             <div className="route-slot-title">
               <span className="route-slot-icon" data-tone="neutral">
-                {bundleEncrypted ? <IconLock size={16} /> : <IconPackage size={16} />}
+                {bundleEncrypted ? <IconLock size={15} /> : <IconPackage size={15} />}
               </span>
               <span className="route-slot-label">{t("Migration bundle")}</span>
             </div>
-            <Button size="xs" variant="default" disabled={disabled} onClick={onPickBundle}>{t("Choose file")}</Button>
+            <Button size="xs" variant={bundlePath ? "subtle" : "default"} color={bundlePath ? "gray" : undefined} disabled={disabled} onClick={onPickBundle}>{t("Choose file")}</Button>
           </div>
           <div className="route-slot-body">
             {bundlePath ? (
@@ -77,15 +86,24 @@ export function RouteCard({
           <IconArrowRight size={16} />
         </div>
 
-        <section className="route-slot" data-filled={Boolean(destinationPath) || undefined}>
+        <section
+          className="route-slot"
+          data-filled={Boolean(destinationPath) || undefined}
+          data-clickable={(!destinationPath && !disabled) || undefined}
+          onClick={event => {
+            if (destinationPath || disabled) return;
+            if ((event.target as HTMLElement).closest("button")) return;
+            onPickDestination();
+          }}
+        >
           <div className="route-slot-head">
             <div className="route-slot-title">
               <span className="route-slot-icon" data-tone="neutral">
-                <DestIcon size={16} />
+                <DestIcon size={15} />
               </span>
               <span className="route-slot-label">{destinationLabel}</span>
             </div>
-            <Button size="xs" variant="default" disabled={disabled} onClick={onPickDestination}>{t("Choose location")}</Button>
+            <Button size="xs" variant={destinationPath ? "subtle" : "default"} color={destinationPath ? "gray" : undefined} disabled={disabled} onClick={onPickDestination}>{t("Choose location")}</Button>
           </div>
           <div className="route-slot-body">
             {destinationPath ? (

@@ -33,7 +33,7 @@ export function KeyModal({
       }
       centered
       size="md"
-      radius="lg"
+      radius={12}
       transitionProps={{ duration: 120 }}
     >
       <Stack gap="md">

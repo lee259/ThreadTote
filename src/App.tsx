@@ -39,7 +39,7 @@ const brandMark = new URL("../docs/brand/threadtote-mark.png", import.meta.url).
 const theme = createTheme({
   primaryColor: "blue",
   primaryShade: { light: 6, dark: 5 },
-  defaultRadius: "md",
+  defaultRadius: 6,
   fontFamily:
     '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
   fontFamilyMonospace:
@@ -122,6 +122,46 @@ export function App() {
     work,
     notify: text => setNotice({ text }),
   });
+
+  useEffect(() => {
+    if (!notice || notice.error) return;
+    const timer = window.setTimeout(() => setNotice(undefined), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || disabled) return;
+      if (settingsOpen || keyModalOpen) return;
+      const target = event.target as HTMLElement | null;
+      const editing = target?.matches("input, textarea, select, [contenteditable='true']");
+      if (event.key === "1") {
+        event.preventDefault();
+        setView("export");
+        setNotice(undefined);
+      } else if (event.key === "2") {
+        event.preventDefault();
+        setView("restore");
+        setNotice(undefined);
+      } else if (event.key === "3") {
+        event.preventDefault();
+        setView("sync");
+        setNotice(undefined);
+      } else if (event.key.toLowerCase() === "f" && view === "export") {
+        const search = document.querySelector<HTMLInputElement>(".export-search-input input");
+        if (search) {
+          event.preventDefault();
+          search.focus();
+          search.select();
+        }
+      } else if (event.key.toLowerCase() === "r" && view === "export" && !editing && !exportViewProps.exportPreview) {
+        event.preventDefault();
+        exportViewProps.onScan();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [disabled, settingsOpen, keyModalOpen, view, exportViewProps]);
 
   useEffect(() => {
     syncHeading.current?.focus({ preventScroll: true });
@@ -342,11 +382,8 @@ export function App() {
     <div className="app-shell">
       <aside className="app-sidebar" aria-label={t("Main navigation")}>
         <div className="sidebar-brand">
-          <img className="brand-mark" src={brandMark} alt="" width={36} height={36} />
-          <div className="brand-copy">
-            <span className="brand-title">ThreadTote</span>
-            <span className="brand-sub">{t("Workspace & session migration")}</span>
-          </div>
+          <img className="brand-mark" src={brandMark} alt="" width={24} height={24} />
+          <span className="brand-title">ThreadTote</span>
         </div>
 
         <nav className="sidebar-nav" aria-label={t("Migration modes")}>
@@ -361,7 +398,7 @@ export function App() {
               setNotice(undefined);
             }}
           >
-            <IconExport size={16} />
+            <IconExport size={15} />
             <span className="nav-item-label">{t("Export workspace")}</span>
             {selectedCount > 0 && (
               <span className="nav-badge tabular">{selectedCount}</span>
@@ -379,7 +416,7 @@ export function App() {
               setNotice(undefined);
             }}
           >
-            <IconRestore size={16} />
+            <IconRestore size={15} />
             <span className="nav-item-label">{t("Restore bundle")}</span>
           </button>
 
@@ -394,26 +431,10 @@ export function App() {
               setNotice(undefined);
             }}
           >
-            <IconSync size={16} />
+            <IconSync size={15} />
             <span className="nav-item-label">{t("Sync sessions")}</span>
           </button>
         </nav>
-
-        <div className="sidebar-section">
-          <span className="sidebar-section-label">{t("Security")}</span>
-          <button
-            type="button"
-            className="nav-item"
-            disabled={disabled}
-            onClick={() => setKeyModalOpen(true)}
-          >
-            <IconKey size={16} />
-            <span className="nav-item-label">{t("Receiving keys")}</span>
-            {generatedRecipient && (
-              <span className="dot-indicator" title={t("Receiving keys generated")} />
-            )}
-          </button>
-        </div>
 
         <div className="sidebar-footer">
           <button
@@ -421,9 +442,22 @@ export function App() {
             className="nav-item"
             aria-haspopup="dialog"
             disabled={disabled}
+            onClick={() => setKeyModalOpen(true)}
+          >
+            <IconKey size={15} />
+            <span className="nav-item-label">{t("Receiving keys")}</span>
+            {generatedRecipient && (
+              <span className="dot-indicator" title={t("Receiving keys generated")} />
+            )}
+          </button>
+          <button
+            type="button"
+            className="nav-item"
+            aria-haspopup="dialog"
+            disabled={disabled}
             onClick={() => setSettingsOpen(true)}
           >
-            <IconSettings size={16} />
+            <IconSettings size={15} />
             <span className="nav-item-label">{t("Settings")}</span>
           </button>
         </div>
