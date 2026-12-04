@@ -252,6 +252,15 @@ export function IconTerminal(props: IconProps) {
   );
 }
 
+export function IconSettings(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="3" />
+      <path d="m9.8 3-.5 2.2-1.4.8-2.2-.7-2.2 3.8 1.7 1.5v1.8l-1.7 1.5 2.2 3.8 2.2-.7 1.4.8.5 2.2h4.4l.5-2.2 1.4-.8 2.2.7 2.2-3.8-1.7-1.5v-1.8l1.7-1.5-2.2-3.8-2.2.7-1.4-.8-.5-2.2Z" />
+    </Svg>
+  );
+}
+
 export function IconSparkles(props: IconProps) {
   return (
     <Svg {...props}>

@@ -7,13 +7,13 @@ use std::{io, path::PathBuf, process::ExitCode};
 #[command(
     name = "agent-move",
     version,
-    about = "按需迁移 Codex 和 Git 工作区，结果以 JSON 输出"
+    about = "Move selected Codex data and Git workspaces. Results are returned as JSON."
 )]
 struct Cli {
-    /// 指定 Codex 用户目录，默认使用 CODEX_HOME 或 ~/.codex
+    /// Codex home directory. Defaults to CODEX_HOME or ~/.codex.
     #[arg(long, global = true)]
     codex_home: Option<PathBuf>,
-    /// 指定共享 Skill 目录，默认使用 ~/.agents/skills
+    /// Shared skills directory. Defaults to ~/.agents/skills.
     #[arg(long, global = true)]
     skills_root: Option<PathBuf>,
     #[command(subcommand)]
@@ -22,29 +22,29 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
-    /// 盘点可选项，不写入任何文件
+    /// List items available for export without writing files.
     Inventory,
-    /// 在接收设备生成 age 密钥，输出公钥和私钥文件路径
+    /// Generate an age key pair and return the public key and private key path.
     Keygen {
         #[arg(long)]
         identity: PathBuf,
     },
-    /// 预览选中的内容，加 --apply 才保存迁移包
+    /// Preview selected items. Use --apply to write a bundle.
     Export {
         #[command(flatten)]
         selection: Pick,
         #[arg(long, requires = "output")]
         apply: bool,
-        /// 使用接收设备公钥加密迁移包
+        /// Encrypt the bundle with the recipient's public key.
         #[arg(long, requires = "apply")]
         recipient: Option<String>,
         #[arg(long, requires = "apply")]
         output: Option<PathBuf>,
     },
-    /// 校验并预览恢复，加 --apply 才写入新的恢复目录
+    /// Check and preview a restore. Use --apply to write to a new folder.
     Restore {
         bundle: PathBuf,
-        /// 恢复加密包时提供接收设备的私钥
+        /// Private key for restoring an encrypted bundle.
         #[arg(long)]
         identity: Option<PathBuf>,
         #[arg(long)]
@@ -52,7 +52,7 @@ enum Action {
         #[arg(long)]
         apply: bool,
     },
-    /// 预览迁移包中的会话同步，加 --apply PLAN_ID 才写入已有恢复目录
+    /// Preview session sync. Use --apply PLAN_ID to update an existing restore folder.
     Sync {
         bundle: PathBuf,
         #[arg(long)]
@@ -64,10 +64,10 @@ enum Action {
         #[arg(long, requires = "apply")]
         codex_bin: Option<PathBuf>,
     },
-    /// 用本机 Codex 读取已经恢复的会话历史
+    /// Read restored session history with the local Codex executable.
     Verify {
         dest: PathBuf,
-        /// 可选的 Codex CLI 可执行文件路径，默认从 PATH 查找
+        /// Optional Codex CLI executable. Defaults to searching PATH.
         #[arg(long)]
         codex_bin: Option<PathBuf>,
     },
@@ -75,22 +75,22 @@ enum Action {
 
 #[derive(Args)]
 struct Pick {
-    /// 指定 Codex 目录下的会话相对路径，可重复
+    /// Relative session path under Codex home. Repeat to select more sessions.
     #[arg(long = "session")]
     sessions: Vec<String>,
-    /// 指定 Codex 目录下的单个附件或生成物，可重复
+    /// Relative path to a single attachment or output. Repeat to select more files.
     #[arg(long = "artifact")]
     artifacts: Vec<String>,
-    /// 指定共享 Skill 名，可重复
+    /// Name of a shared skill. Repeat to select more skills.
     #[arg(long = "skill")]
     skills: Vec<String>,
-    /// 带走 Codex 用户级 AGENTS.md
+    /// Include the user-level Codex AGENTS.md.
     #[arg(long)]
     guidance: bool,
-    /// 带走这个 Git 工作区以及当前提交可达的历史
+    /// Include the Git workspace and history reachable from its current commit.
     #[arg(long)]
     project: Option<PathBuf>,
-    /// 明确选择项目中的未跟踪文件，可重复
+    /// Include an untracked project file. Repeat to select more files.
     #[arg(long = "project-file", requires = "project")]
     project_files: Vec<String>,
 }
@@ -110,7 +110,7 @@ impl From<Pick> for Selection {
 
 fn run(cli: Cli) -> migration::Result<Value> {
     let roots = || -> migration::Result<Roots> {
-        let home = dirs::home_dir().ok_or("无法定位本机用户目录")?;
+        let home = dirs::home_dir().ok_or("Could not locate the home directory")?;
         Ok(Roots::new(&home).with_overrides(cli.codex_home, cli.skills_root))
     };
     match cli.command {
@@ -130,7 +130,7 @@ fn run(cli: Cli) -> migration::Result<Value> {
             roots()?,
             selection.into(),
             recipient.as_deref(),
-            output.ok_or("缺少导出路径")?,
+            output.ok_or("Export path is required")?,
         ),
         Action::Restore {
             bundle,

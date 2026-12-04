@@ -62,7 +62,7 @@ pub(super) fn verify_sessions(
                     let cwd = Path::new(cwd);
                     if !cwd.is_dir() || !cwd.canonicalize().is_ok_and(|path| path.starts_with(dest))
                     {
-                        failed.push(json!({ "id": id, "reason": "会话工作目录未恢复或已被移动", "cwd": cwd }));
+                        failed.push(json!({ "id": id, "reason": "The session working directory was not restored or has moved", "cwd": cwd }));
                         continue;
                     }
                     let target = home.join(relative);
@@ -71,7 +71,7 @@ pub(super) fn verify_sessions(
                     candidates.push((id, target, cwd.to_path_buf()));
                 }
                 _ => {
-                    failed.push(json!({ "id": id, "reason": "恢复的会话文件缺失、无效或 ID 重复" }))
+                    failed.push(json!({ "id": id, "reason": "The restored session file is missing, invalid, or has a duplicate ID" }))
                 }
             }
         }
@@ -97,7 +97,7 @@ pub(super) fn verify_sessions(
                     _ => failed.push(json!({
                         "id": id,
                         "reason": response["error"]["message"].as_str()
-                            .unwrap_or("Codex 返回了不匹配的会话或缺少历史")
+                            .unwrap_or("Codex returned a different session or no history")
                     })),
                 }
             }
@@ -124,7 +124,7 @@ impl AppServer {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|error| format!("无法启动 Codex CLI：{error}"))?;
+            .map_err(|error| format!("Could not start Codex CLI: {error}"))?;
         let input = child.stdin.take().expect("piped stdin");
         let output = child.stdout.take().expect("piped stdout");
         let (sender, output_rx) = mpsc::sync_channel(8);
@@ -151,7 +151,7 @@ impl AppServer {
             .as_str()
             .and_then(|path| Path::new(path).canonicalize().ok());
         if reported_home.as_deref() != Some(home) {
-            return Err("Codex 未确认使用隔离的验证目录".into());
+            return Err("Codex did not confirm the isolated verification directory".into());
         }
         server.send(json!({ "method": "initialized" }))?;
         Ok(server)
@@ -175,8 +175,10 @@ impl AppServer {
                 .output
                 .recv_timeout(remaining)
                 .map_err(|error| match error {
-                    mpsc::RecvTimeoutError::Timeout => "等待 Codex 响应超时",
-                    mpsc::RecvTimeoutError::Disconnected => "Codex 在验证完成前退出",
+                    mpsc::RecvTimeoutError::Timeout => "Timed out waiting for Codex",
+                    mpsc::RecvTimeoutError::Disconnected => {
+                        "Codex exited before verification completed"
+                    }
                 })??;
             let response: Value = serde_json::from_str(&line)?;
             if response["id"] == id {

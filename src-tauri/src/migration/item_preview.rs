@@ -39,7 +39,7 @@ pub fn preview_item(roots: Roots, category: PreviewCategory, name: &str) -> Resu
         {
             return preview_session(&disk_file(&roots.codex.canonicalize()?, name)?);
         }
-        _ => return Err("该条目不支持预览".into()),
+        _ => return Err("This item cannot be previewed".into()),
     };
 
     let file = File::open(&path)?;

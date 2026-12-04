@@ -41,8 +41,8 @@ pub fn sync_sessions(
     codex_bin: Option<PathBuf>,
 ) -> Result<Value> {
     let dest = destination.canonicalize()?;
-    let report_file =
-        disk_file(&dest, "restore-report.json").map_err(|_| "请选择 Agent 搬家创建的恢复目录")?;
+    let report_file = disk_file(&dest, "restore-report.json")
+        .map_err(|_| "Choose a restore folder created by Agent Move")?;
     let file = fs::File::options()
         .read(true)
         .write(approved_plan.is_some())
@@ -50,11 +50,11 @@ pub fn sync_sessions(
     // Serialize applies to this recovery directory without leaving a stale lock on crash.
     if approved_plan.is_some() {
         file.try_lock()
-            .map_err(|error| format!("无法锁定恢复目录：{error}"))?;
+            .map_err(|error| format!("Could not lock the restore folder: {error}"))?;
     }
     let report: Value = serde_json::from_reader(&file)?;
     if report["destination"].as_str().map(Path::new) != Some(dest.as_path()) {
-        return Err("恢复目录已移动或恢复报告不匹配".into());
+        return Err("The restore folder moved or does not match its restore report".into());
     }
     let scratch = tempdir()?;
     let input = scratch.path().join("input");
@@ -63,7 +63,7 @@ pub fn sync_sessions(
     let original = input.join("original");
     let incoming = discover(&original, &SESSION_ROOTS, true)?;
     if incoming.is_empty() {
-        return Err("迁移包没有可同步的 Codex 会话".into());
+        return Err("The bundle has no Codex sessions to sync".into());
     }
 
     let codex = dest.join("codex");
@@ -109,7 +109,7 @@ pub fn sync_sessions(
         )?;
         let id = uuid::Uuid::parse_str(&id)?.to_string();
         if !seen.insert(id.clone()) {
-            return Err(format!("迁移包内有重复的会话 ID：{id}").into());
+            return Err(format!("Duplicate session ID in the bundle: {id}").into());
         }
         let (path, action, target_hash) = if !mapped {
             (relative, Action::Unmapped, None)
@@ -147,7 +147,7 @@ pub fn sync_sessions(
         return Ok(result);
     };
     if approved_plan != plan_id {
-        return Err("迁移包或目标会话已经变化，请重新预览".into());
+        return Err("The bundle or destination sessions changed. Refresh the preview.".into());
     }
 
     let mut backup = None;
@@ -222,7 +222,7 @@ fn check_parents(root: &Path, relative: &str, create: bool) -> Result<()> {
         path.push(segment);
         match fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => return Err("会话目录必须是常规目录".into()),
+            Ok(_) => return Err("A session folder must be a regular directory".into()),
             Err(error) if error.kind() == io::ErrorKind::NotFound && create => {
                 fs::create_dir(&path)?
             }
@@ -263,12 +263,12 @@ fn apply_one(
         let mut saved = NamedTempFile::new_in(parent(&backup_file))?;
         let (hash, _) = hash_copy(&mut fs::File::open(&current)?, &mut saved)?;
         if &hash != expected {
-            return Err("目标会话已变化，请重新预览".into());
+            return Err("The destination session changed. Refresh the preview.".into());
         }
         saved.as_file().sync_all()?;
         saved.persist_noclobber(backup_file)?;
         if &checksum(&disk_file(dest, &relative)?)? != expected {
-            return Err("目标会话已变化，请重新预览".into());
+            return Err("The destination session changed. Refresh the preview.".into());
         }
         staged.persist(target)?;
     } else {

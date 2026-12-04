@@ -1,10 +1,12 @@
+import { LanguageProvider, useLanguage } from "./i18n";
 import "@mantine/core/styles.css";
 import "./app.css";
-import { MantineProvider, createTheme, useMantineColorScheme } from "@mantine/core";
+import { MantineProvider, createTheme } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import { ExportView, type ExportSelectionState } from "./ExportView";
 import { KeyModal } from "./KeyModal";
 import { RestoreView } from "./RestoreView";
+import { SettingsModal } from "./SettingsModal";
 import { SyncView } from "./SyncView";
 import {
   type CategoryKey,
@@ -17,10 +19,8 @@ import {
   IconClose,
   IconExport,
   IconKey,
-  IconMonitor,
-  IconMoon,
   IconRestore,
-  IconSun,
+  IconSettings,
   IconSync,
   IconTransfer,
 } from "./icons";
@@ -55,10 +55,11 @@ const theme = createTheme({
 type View = "export" | "restore" | "sync";
 
 export function App() {
-  const { colorScheme, setColorScheme } = useMantineColorScheme();
+  const { t, errorText } = useLanguage();
 
   const [view, setView] = useState<View>("export");
   const [keyModalOpen, setKeyModalOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [inventory, setInventory] = useState<Inventory>(emptyInventory);
   const [selected, setSelected] = useState<ExportSelectionState>(emptySelection);
@@ -117,7 +118,7 @@ export function App() {
     try {
       await task();
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorText(error instanceof Error ? error.message : String(error));
       if (options?.onError) options.onError(message);
       else setNotice({ text: message, error: true });
     } finally {
@@ -130,7 +131,7 @@ export function App() {
   }
 
   function scan() {
-    return work("正在盘点本机内容", async () => {
+    return work(t("Scanning local data…"), async () => {
       const items = await desktop.inventory();
       setInventory(items);
       setSelected(old => ({
@@ -184,7 +185,7 @@ export function App() {
     mode: "restore" | "sync",
   ) {
     return work(
-      "等待选择位置",
+      t("Waiting for a location…"),
       async () => {
         const pickKind =
           mode === "sync" && key === "destination" ? "syncDestination" : key;
@@ -211,7 +212,7 @@ export function App() {
 
   function pickCodexCli() {
     return work(
-      "等待选择 Codex CLI",
+      t("Waiting for Codex CLI selection…"),
       async () => {
         const path = await desktop.pick("codex");
         if (path) setCodexBin(path);
@@ -222,7 +223,7 @@ export function App() {
 
   function previewSync() {
     return work(
-      "正在校验迁移包",
+      t("Checking the bundle…"),
       async () => {
         setSyncPreview(undefined);
         setSyncResult(undefined);
@@ -245,7 +246,7 @@ export function App() {
       item => item.action === "new" || item.action === "fast_forward",
     );
     return work(
-      writable ? "正在同步并验证会话" : "正在验证已有会话",
+      writable ? t("Syncing and verifying sessions…") : t("Verifying existing sessions…"),
       async () => {
         const planId = syncPreview.plan_id;
         setSyncPreview(undefined);
@@ -289,18 +290,18 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <aside className="app-sidebar" aria-label="主导航">
+      <aside className="app-sidebar" aria-label={t("Main navigation")}>
         <div className="sidebar-brand">
           <span className="brand-badge">
             <IconTransfer size={16} />
           </span>
           <div className="brand-copy">
-            <span className="brand-title">Agent 搬家</span>
-            <span className="brand-sub">工作区与会话迁移</span>
+            <span className="brand-title">{t("Agent Move")}</span>
+            <span className="brand-sub">{t("Workspace & session migration")}</span>
           </div>
         </div>
 
-        <nav className="sidebar-nav" aria-label="迁移方式">
+        <nav className="sidebar-nav" aria-label={t("Migration modes")}>
           <button
             type="button"
             className="nav-item"
@@ -313,7 +314,7 @@ export function App() {
             }}
           >
             <IconExport size={16} />
-            <span className="nav-item-label">导出工作环境</span>
+            <span className="nav-item-label">{t("Export workspace")}</span>
             {selectedCount > 0 && (
               <span className="nav-badge tabular">{selectedCount}</span>
             )}
@@ -331,7 +332,7 @@ export function App() {
             }}
           >
             <IconRestore size={16} />
-            <span className="nav-item-label">导入并恢复</span>
+            <span className="nav-item-label">{t("Restore bundle")}</span>
           </button>
 
           <button
@@ -346,12 +347,12 @@ export function App() {
             }}
           >
             <IconSync size={16} />
-            <span className="nav-item-label">同步会话</span>
+            <span className="nav-item-label">{t("Sync sessions")}</span>
           </button>
         </nav>
 
         <div className="sidebar-section">
-          <span className="sidebar-section-label">安全工具</span>
+          <span className="sidebar-section-label">{t("Security")}</span>
           <button
             type="button"
             className="nav-item"
@@ -359,52 +360,24 @@ export function App() {
             onClick={() => setKeyModalOpen(true)}
           >
             <IconKey size={16} />
-            <span className="nav-item-label">接收密钥</span>
+            <span className="nav-item-label">{t("Receiving keys")}</span>
             {generatedRecipient && (
-              <span className="dot-indicator" title="已生成接收密钥" />
+              <span className="dot-indicator" title={t("Receiving keys generated")} />
             )}
           </button>
         </div>
 
         <div className="sidebar-footer">
-          <div className="appearance-switch" role="group" aria-label="外观模式">
-            <button
-              type="button"
-              className="appearance-btn"
-              data-active={colorScheme === "auto" || undefined}
-              aria-pressed={colorScheme === "auto"}
-              aria-label="跟随系统"
-              title="跟随系统"
-              onClick={() => setColorScheme("auto")}
-            >
-              <IconMonitor size={14} />
-              <span>系统</span>
-            </button>
-            <button
-              type="button"
-              className="appearance-btn"
-              data-active={colorScheme === "light" || undefined}
-              aria-pressed={colorScheme === "light"}
-              aria-label="浅色模式"
-              title="浅色模式"
-              onClick={() => setColorScheme("light")}
-            >
-              <IconSun size={14} />
-              <span>浅色</span>
-            </button>
-            <button
-              type="button"
-              className="appearance-btn"
-              data-active={colorScheme === "dark" || undefined}
-              aria-pressed={colorScheme === "dark"}
-              aria-label="深色模式"
-              title="深色模式"
-              onClick={() => setColorScheme("dark")}
-            >
-              <IconMoon size={14} />
-              <span>深色</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            className="nav-item"
+            aria-haspopup="dialog"
+            disabled={disabled}
+            onClick={() => setSettingsOpen(true)}
+          >
+            <IconSettings size={16} />
+            <span className="nav-item-label">{t("Settings")}</span>
+          </button>
         </div>
       </aside>
 
@@ -433,7 +406,7 @@ export function App() {
             <button
               type="button"
               className="toast-close"
-              aria-label="关闭提示"
+              aria-label={t("Dismiss notification")}
               onClick={() => setNotice(undefined)}
             >
               <IconClose size={14} />
@@ -459,7 +432,7 @@ export function App() {
             onClearAll={clearAllSelection}
             onPickProject={() =>
               void work(
-                "等待选择项目",
+                t("Waiting for a project…"),
                 async () => {
                   const path = await desktop.pick("project");
                   if (path) {
@@ -490,7 +463,7 @@ export function App() {
             onScan={() => void scan()}
             onPreviewItem={desktop.previewItem}
             onPreview={() =>
-              void work("正在生成导出清单", async () => {
+              void work(t("Preparing the export preview…"), async () => {
                 const selection = currentSelection();
                 setExportPreview({
                   selection,
@@ -500,14 +473,14 @@ export function App() {
             }
             onBackToSelect={() => setExportPreview(undefined)}
             onSave={() =>
-              void work("正在导出迁移包", async () => {
+              void work(t("Exporting the bundle…"), async () => {
                 if (!exportPreview) return;
                 const result = await desktop.saveExport(
                   exportPreview.selection,
                   encrypt ? recipient.trim() : undefined,
                 );
                 if (result) {
-                  setNotice({ text: `已保存迁移包\n${result.bundle}` });
+                  setNotice({ text: t("Bundle saved\n{0}", result.bundle) });
                 }
               })
             }
@@ -529,7 +502,7 @@ export function App() {
             onPickCodex={() => void pickCodexCli()}
             onOpenKeyModal={() => setKeyModalOpen(true)}
             onPreview={() =>
-              void work("正在校验迁移包", async () => {
+              void work(t("Checking the bundle…"), async () => {
                 const identity = bundleEncrypted ? paths.identity : undefined;
                 setRestored(undefined);
                 setSessionCheck(undefined);
@@ -539,7 +512,7 @@ export function App() {
               })
             }
             onConfirm={() =>
-              void work("正在恢复工作环境", async () => {
+              void work(t("Restoring the workspace…"), async () => {
                 const result = await desktop.restore(
                   paths.bundle,
                   bundleEncrypted ? paths.identity : undefined,
@@ -550,26 +523,26 @@ export function App() {
                 setRestored(result);
                 setSessionCheck(undefined);
                 rememberSyncDestination(result.destination);
-                const lines = [`已恢复到 ${result.destination}`];
+                const lines = [t("Restored to {0}", result.destination)];
                 if (result.native_candidates?.length) {
-                  lines.push(`待宿主验证的会话：${result.native_candidates.length}`);
+                  lines.push(t("Sessions awaiting verification: {0}", result.native_candidates.length));
                 }
                 if (result.archive_only?.length) {
-                  lines.push(`保留为原始档案的会话：${result.archive_only.length}`);
+                  lines.push(t("Archive-only sessions: {0}", result.archive_only.length));
                 }
                 if (result.skills_need_link?.length) {
-                  lines.push(`需要补建链接的 Skill：${result.skills_need_link.join("、")}`);
+                  lines.push(t("Skills that need links: {0}", result.skills_need_link.join("、")));
                 }
                 setNotice({ text: lines.join("\n") });
               })
             }
             onOpenProject={() =>
-              void work("正在打开项目目录", async () => {
+              void work(t("Opening the project folder…"), async () => {
                 if (restored) await desktop.openRestoredProject(restored.destination);
               })
             }
             onVerify={() =>
-              void work("正在用 Codex 读取会话历史", async () => {
+              void work(t("Reading session history with Codex…"), async () => {
                 if (!restored) return;
                 setSessionCheck(undefined);
                 setSessionCheck(
@@ -607,6 +580,12 @@ export function App() {
           />
         )}
 
+        <SettingsModal
+          opened={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          onLanguageChange={() => setNotice(undefined)}
+        />
+
         <KeyModal
           opened={keyModalOpen}
           onClose={() => setKeyModalOpen(false)}
@@ -614,7 +593,7 @@ export function App() {
           identityPath={generatedIdentity}
           disabled={disabled}
           onGenerate={() =>
-            void work("正在生成接收密钥", async () => {
+            void work(t("Generating receiving keys…"), async () => {
               const key = await desktop.generateKey();
               if (key) {
                 setRestorePath("identity", key.identity);
@@ -632,7 +611,9 @@ export function App() {
 export function DesktopApp() {
   return (
     <MantineProvider theme={theme} defaultColorScheme="auto">
-      <App />
+      <LanguageProvider>
+        <App />
+      </LanguageProvider>
     </MantineProvider>
   );
 }

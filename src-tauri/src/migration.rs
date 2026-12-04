@@ -113,7 +113,7 @@ fn parts(name: &str) -> Result<Vec<&str>> {
                 )
                 || numbered_device
             {
-                return Err(format!("路径不能跨系统安全恢复：{name}").into());
+                return Err(format!("Path is not portable across platforms: {name}").into());
             }
             Ok(part)
         })
@@ -130,7 +130,7 @@ fn validate_names<'a>(items: impl IntoIterator<Item = &'a str>) -> Result<()> {
             .map(|component| component.nfc().collect::<String>().to_lowercase())
             .collect();
         if !files.insert(key.clone()) {
-            return Err(format!("文件路径冲突：{item}").into());
+            return Err(format!("File path conflict: {item}").into());
         }
         for i in 1..=key.len() {
             let prefix = path[..i].join("/");
@@ -138,7 +138,7 @@ fn validate_names<'a>(items: impl IntoIterator<Item = &'a str>) -> Result<()> {
                 .entry(key[..i].to_vec())
                 .or_insert_with(|| prefix.clone());
             if other != &prefix {
-                return Err(format!("大小写或 Unicode 路径冲突：{item}").into());
+                return Err(format!("Case or Unicode path conflict: {item}").into());
             }
         }
     }
@@ -146,7 +146,7 @@ fn validate_names<'a>(items: impl IntoIterator<Item = &'a str>) -> Result<()> {
         .iter()
         .any(|key| (1..key.len()).any(|i| files.contains(&key[..i])))
     {
-        return Err("文件和目录路径重叠".into());
+        return Err("A file path overlaps a directory".into());
     }
     Ok(())
 }
@@ -154,13 +154,13 @@ fn validate_names<'a>(items: impl IntoIterator<Item = &'a str>) -> Result<()> {
 fn path_name(path: &Path) -> Result<String> {
     path.to_str()
         .map(str::to_owned)
-        .ok_or_else(|| "文件路径不是 UTF-8".into())
+        .ok_or_else(|| "The file path is not UTF-8".into())
 }
 
 fn relative_name(path: &Path, base: &Path) -> Result<String> {
     path.strip_prefix(base)?
         .iter()
-        .map(|part| part.to_str().ok_or("文件路径不是 UTF-8"))
+        .map(|part| part.to_str().ok_or("The file path is not UTF-8"))
         .collect::<std::result::Result<Vec<_>, _>>()
         .map(|parts| parts.join("/"))
         .map_err(Into::into)
@@ -171,7 +171,9 @@ fn disk_file(base: &Path, name: &str) -> Result<PathBuf> {
         .iter()
         .fold(base.to_path_buf(), |path, part| path.join(part));
     if !path.is_file() || path.canonicalize()? != path {
-        return Err(format!("所选路径必须是根目录内的常规文件：{name}").into());
+        return Err(
+            format!("The selected path must be a regular file within the root: {name}").into(),
+        );
     }
     Ok(path)
 }
@@ -210,7 +212,7 @@ pub fn inventory(roots: Roots) -> Result<Value> {
                     skill
                         .file_name()
                         .into_string()
-                        .map_err(|_| "Skill 名称不是 UTF-8")?,
+                        .map_err(|_| "The skill name is not UTF-8")?,
                 );
             }
         }
@@ -290,30 +292,30 @@ fn session_meta(file: &Path) -> Result<(String, String)> {
 
 fn session_meta_record(file: &Path, record: &Value) -> Result<(String, String)> {
     let entry = &record["payload"];
-    let id = entry["id"].as_str().ok_or("会话缺少 ID")?;
+    let id = entry["id"].as_str().ok_or("Session ID is missing")?;
     uuid::Uuid::parse_str(id)?;
     let cwd = entry["cwd"]
         .as_str()
         .filter(|cwd| split_absolute(cwd).is_some())
-        .ok_or("会话缺少绝对工作目录")?;
+        .ok_or("The session has no absolute working directory")?;
     if record["type"] != "session_meta"
         || !file
             .file_name()
             .and_then(|n| n.to_str())
             .is_some_and(|name| name.ends_with(&format!("-{id}.jsonl")))
     {
-        return Err("会话文件名、类型或 ID 不匹配".into());
+        return Err("Session file name, type, or ID does not match".into());
     }
     Ok((id.into(), cwd.into()))
 }
 
 fn skill_directory(root: &Path, name: &str) -> Result<PathBuf> {
     if parts(name)?.len() != 1 {
-        return Err("请选择单个 Skill".into());
+        return Err("Choose a single skill".into());
     }
     let skill = root.join(name).canonicalize()?;
     if !skill.join("SKILL.md").is_file() {
-        return Err(format!("Skill 不存在：{name}").into());
+        return Err(format!("Skill not found: {name}").into());
     }
     Ok(skill)
 }
@@ -334,7 +336,7 @@ fn select(roots: Roots, chosen: Selection) -> Result<Selected> {
     let mut files = BTreeMap::new();
     for name in chosen.sessions {
         if !SESSION_ROOTS.contains(&parts(&name)?[0]) || !is_rollout(&name) {
-            return Err(format!("不支持的会话路径：{name}").into());
+            return Err(format!("Unsupported session path: {name}").into());
         }
         let file = disk_file(&codex, &name)?;
         session_meta(&file)?;
@@ -342,7 +344,7 @@ fn select(roots: Roots, chosen: Selection) -> Result<Selected> {
     }
     for name in chosen.artifacts {
         if !ARTIFACT_ROOTS.contains(&parts(&name)?[0]) {
-            return Err(format!("不支持的附件路径：{name}").into());
+            return Err(format!("Unsupported attachment path: {name}").into());
         }
         files.insert(format!("codex/{name}"), disk_file(&codex, &name)?);
     }
@@ -352,10 +354,10 @@ fn select(roots: Roots, chosen: Selection) -> Result<Selected> {
     for name in chosen.project_files {
         let repo = project
             .as_ref()
-            .ok_or("请选择 Git 项目后再选择未跟踪文件")?;
+            .ok_or("Choose a Git project before selecting untracked files")?;
         let path = disk_file(repo, &name)?;
         if !git(repo, &["--literal-pathspecs", "ls-files", "--", &name])?.is_empty() {
-            return Err(format!("额外文件必须是未跟踪文件：{name}").into());
+            return Err(format!("Additional files must be untracked: {name}").into());
         }
         files.insert(format!("worktree/{name}"), path);
     }
@@ -364,7 +366,9 @@ fn select(roots: Roots, chosen: Selection) -> Result<Selected> {
         for entry in WalkDir::new(&skill).follow_links(false) {
             let entry = entry?;
             if entry.path_is_symlink() {
-                return Err(format!("Skill 内的链接需要单独处理：{name}").into());
+                return Err(
+                    format!("Links within the skill must be handled separately: {name}").into(),
+                );
             }
             if entry.file_type().is_file() {
                 let relative = relative_name(entry.path(), &skill)?;
@@ -376,7 +380,7 @@ fn select(roots: Roots, chosen: Selection) -> Result<Selected> {
         }
     }
     if files.is_empty() && project.is_none() {
-        return Err("请明确选择至少一项，默认导出为空".into());
+        return Err("Select at least one item to export".into());
     }
     validate_names(files.keys().map(String::as_str))?;
     if let Some(project) = &project {
@@ -384,7 +388,7 @@ fn select(roots: Roots, chosen: Selection) -> Result<Selected> {
             String::from_utf8(git(project, &["rev-parse", "--show-toplevel"])?)?.trim(),
         );
         if top.canonicalize()? != *project {
-            return Err("请选择 Git 工作区根目录".into());
+            return Err("Choose the root of a Git workspace".into());
         }
     }
     Ok(Selected {
@@ -427,10 +431,10 @@ fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
         .arg(repo)
         .args(args)
         .output()
-        .map_err(|error| format!("无法运行 Git：{error}"))?;
+        .map_err(|error| format!("Could not run Git: {error}"))?;
     if !output.status.success() {
         return Err(format!(
-            "Git 操作失败：{}",
+            "Git operation failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         )
         .into());
@@ -474,13 +478,13 @@ fn snapshot(
 ) -> Result<Project> {
     let stage = git(project, &["ls-files", "-z", "--stage"])?;
     if !git(project, &["ls-files", "-u"])?.is_empty() {
-        return Err("请先解决项目合并冲突".into());
+        return Err("Resolve Git merge conflicts before exporting".into());
     }
     if stage
         .split(|v| *v == 0)
         .any(|line| line.starts_with(b"160000 "))
     {
-        return Err("该版本尚不能恢复含子模块的项目".into());
+        return Err("Projects with Git submodules cannot yet be restored".into());
     }
     validate_names(tracked(project)?.iter().map(String::as_str))?;
     let read_head = || -> Result<String> {
@@ -527,11 +531,11 @@ fn snapshot(
     }
     for (name, args) in &patches {
         if fs::read(temp.path().join(format!("{name}.diff")))? != git(project, args)? {
-            return Err("打包期间项目改动发生变化，请重试".into());
+            return Err("The working changes were modified during export. Try again.".into());
         }
     }
     if head != read_head()? || status != changes(project)? {
-        return Err("打包期间项目发生变化，请重试".into());
+        return Err("The project changed during export. Try again.".into());
     }
     Ok(Project {
         cwd: path_name(project)?,
@@ -594,7 +598,7 @@ pub fn export(
         .map(|value| {
             value
                 .parse::<x25519::Recipient>()
-                .map_err(|_| "请输入有效的 age 公钥")
+                .map_err(|_| "Enter a valid age public key")
         })
         .transpose()?;
     let mut selected = select(roots, chosen)?;
@@ -631,7 +635,7 @@ pub fn export(
             || bytes != current_size
             || before.modified()? != source.metadata()?.modified()?
         {
-            return Err(format!("打包期间源文件发生变化：{name}").into());
+            return Err(format!("The source file changed during export: {name}").into());
         }
         manifest.files.insert(
             name.clone(),
@@ -663,15 +667,15 @@ pub fn export(
 fn verify(archive: &mut ZipArchive<fs::File>, stage: Option<&Path>) -> Result<Manifest> {
     let header = archive.by_name("manifest.json")?;
     if header.size() > 32 * 1024 * 1024 {
-        return Err("迁移清单过大".into());
+        return Err("The bundle manifest is too large".into());
     }
     let manifest: Manifest = serde_json::from_reader(header)?;
     if manifest.format != 1 {
-        return Err("不支持的迁移包版本".into());
+        return Err("Unsupported bundle version".into());
     }
     validate_names(manifest.files.keys().map(String::as_str))?;
     if archive.len() != manifest.files.len() + 1 {
-        return Err("迁移包含未登记或重复对象".into());
+        return Err("The bundle contains unlisted or duplicate objects".into());
     }
     for (index, (name, entry)) in manifest.files.iter().enumerate() {
         let path = parts(name)?;
@@ -684,11 +688,11 @@ fn verify(archive: &mut ZipArchive<fs::File>, stage: Option<&Path>) -> Result<Ma
             _ => false,
         };
         if !allowed || entry.member != format!("objects/{index}") || entry.mode > 0o777 {
-            return Err(format!("迁移记录不受支持：{name}").into());
+            return Err(format!("Unsupported bundle entry: {name}").into());
         }
         let mut data = archive.by_name(&entry.member)?;
         if data.size() != entry.bytes {
-            return Err(format!("文件大小不匹配：{name}").into());
+            return Err(format!("File size does not match: {name}").into());
         }
         let (checksum, bytes) = if let Some(stage) = stage {
             let target = stage.join(name);
@@ -707,7 +711,7 @@ fn verify(archive: &mut ZipArchive<fs::File>, stage: Option<&Path>) -> Result<Ma
             hash_copy(&mut data, &mut io::sink())?
         };
         if checksum != entry.sha256 || bytes != entry.bytes {
-            return Err(format!("文件完整性校验失败：{name}").into());
+            return Err(format!("File integrity check failed: {name}").into());
         }
     }
     Ok(manifest)
@@ -718,14 +722,14 @@ fn restore_project(stage: &Path, project: Option<&Project>) -> Result<()> {
     let extra = stage.join("worktree");
     let Some(project) = project else {
         if stage.join("git").exists() || extra.exists() {
-            return Err("项目文件缺少元数据".into());
+            return Err("The project files are missing metadata".into());
         }
         return Ok(());
     };
     if !matches!(project.head.len(), 40 | 64)
         || !project.head.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
-        return Err("Git 提交 ID 无效".into());
+        return Err("Invalid Git commit ID".into());
     }
     let repo = stage.join("project");
     git(
@@ -748,7 +752,7 @@ fn restore_project(stage: &Path, project: Option<&Project>) -> Result<()> {
     git(&repo, &["checkout", "--detach", &project.head])?;
     if project.branch != "HEAD" {
         if project.branch.starts_with('-') {
-            return Err("Git 分支名无效".into());
+            return Err("Invalid Git branch name".into());
         }
         git(
             &repo,
@@ -784,14 +788,16 @@ fn restore_project(stage: &Path, project: Option<&Project>) -> Result<()> {
                     current.push(component);
                     if current.exists() {
                         if current.canonicalize()? != current || !current.is_dir() {
-                            return Err("项目目录与检出内容冲突".into());
+                            return Err(
+                                "A project directory conflicts with checked-out content".into()
+                            );
                         }
                     } else {
                         fs::create_dir(&current)?;
                     }
                 }
                 if fs::symlink_metadata(&destination).is_ok() {
-                    return Err(format!("项目文件冲突：{}", relative.display()).into());
+                    return Err(format!("Project file conflict: {}", relative.display()).into());
                 }
                 fs::rename(entry.path(), destination)?;
             }
@@ -945,7 +951,7 @@ fn read_bundle_header(file: &mut fs::File) -> Result<bool> {
     let mut header = [0; AGE_HEADER.len()];
     match file.read_exact(&mut header) {
         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
-            return Err("迁移包格式无效".into());
+            return Err("Invalid bundle format".into());
         }
         result => result?,
     }
@@ -956,7 +962,7 @@ fn read_bundle_header(file: &mut fs::File) -> Result<bool> {
     if header == AGE_HEADER {
         return Ok(true);
     }
-    Err("迁移包格式无效".into())
+    Err("Invalid bundle format".into())
 }
 
 pub fn bundle_encrypted(bundle: PathBuf) -> Result<bool> {
@@ -965,7 +971,7 @@ pub fn bundle_encrypted(bundle: PathBuf) -> Result<bool> {
 
 fn decrypt_bundle(bundle: fs::File, key: PathBuf) -> Result<fs::File> {
     if fs::metadata(&key)?.len() > 128 * 1024 {
-        return Err("接收私钥文件无效".into());
+        return Err("Invalid receiving private key file".into());
     }
     let keys = fs::read_to_string(key)?;
     let identities = keys
@@ -974,13 +980,13 @@ fn decrypt_bundle(bundle: fs::File, key: PathBuf) -> Result<fs::File> {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .map(|line| {
             line.parse::<x25519::Identity>()
-                .map_err(|_| "接收私钥格式无效")
+                .map_err(|_| "Invalid receiving private key format")
         })
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let decryptor = age::Decryptor::new(BufReader::new(bundle))?;
     let mut reader = decryptor
         .decrypt(identities.iter().map(|key| key as &dyn age::Identity))
-        .map_err(|_| "私钥不匹配，或者迁移包已损坏")?;
+        .map_err(|_| "The private key does not match or the bundle is damaged")?;
     let mut plain = tempfile()?;
     io::copy(&mut reader, &mut plain)?;
     plain.rewind()?;
@@ -990,17 +996,22 @@ fn decrypt_bundle(bundle: fs::File, key: PathBuf) -> Result<fs::File> {
 fn open_bundle(bundle: PathBuf, key: Option<PathBuf>) -> Result<ZipArchive<fs::File>> {
     let mut bundle = fs::File::open(bundle)?;
     if read_bundle_header(&mut bundle)? {
-        bundle = decrypt_bundle(bundle, key.ok_or("此迁移包已加密，请提供接收设备的私钥")?)?;
+        bundle = decrypt_bundle(
+            bundle,
+            key.ok_or("This bundle is encrypted. Provide the receiving private key.")?,
+        )?;
     }
     Ok(ZipArchive::new(bundle)?)
 }
 
 pub fn restore(bundle: PathBuf, key: Option<PathBuf>, dest: PathBuf, apply: bool) -> Result<Value> {
-    let leaf = dest.file_name().ok_or("请选择新的恢复目录")?;
+    let leaf = dest
+        .file_name()
+        .ok_or("Choose a new folder for the restore")?;
     let base = parent(&dest).canonicalize()?;
     let dest = base.join(leaf);
     if fs::symlink_metadata(&dest).is_ok() {
-        return Err("目标目录已存在，请选择新目录".into());
+        return Err("The destination already exists. Choose a new folder.".into());
     }
     let mut archive = open_bundle(bundle, key)?;
     let stage = apply.then(|| tempdir_in(&base)).transpose()?;

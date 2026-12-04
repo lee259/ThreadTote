@@ -1,3 +1,4 @@
+import { useLanguage } from "./i18n";
 import { Button } from "@mantine/core";
 import { pathName } from "./format";
 import {
@@ -38,27 +39,26 @@ export function RouteCard({
   onPickIdentity,
   onOpenKeyModal,
 }: RouteCardProps) {
+  const { t } = useLanguage();
   const DestIcon = destinationKind === "restore" ? IconFolderPlus : IconFolder;
 
   return (
     <div className="route-section">
-      <div className="route-grid" aria-label="迁移路径">
+      <div className="route-grid" aria-label={t("Migration paths")}>
         <section className="route-slot" data-filled={Boolean(bundlePath) || undefined}>
           <div className="route-slot-head">
             <div className="route-slot-title">
               <span className="route-slot-icon" data-tone={bundleEncrypted ? "warning" : "accent"}>
                 {bundleEncrypted ? <IconLock size={16} /> : <IconPackage size={16} />}
               </span>
-              <span className="route-slot-label">迁移包</span>
+              <span className="route-slot-label">{t("Migration bundle")}</span>
               {bundlePath && (
                 <span className="pill" data-tone={bundleEncrypted ? "warning" : "neutral"}>
-                  {bundleEncrypted ? "已加密 .age" : "普通 .zip"}
+                  {bundleEncrypted ? t("Encrypted .age") : t("Plain .zip")}
                 </span>
               )}
             </div>
-            <Button size="xs" variant="default" disabled={disabled} onClick={onPickBundle}>
-              选择文件
-            </Button>
+            <Button size="xs" variant="default" disabled={disabled} onClick={onPickBundle}>{t("Choose file")}</Button>
           </div>
           <div className="route-slot-body">
             {bundlePath ? (
@@ -69,7 +69,7 @@ export function RouteCard({
                 </span>
               </>
             ) : (
-              <span className="route-slot-empty">选择导出的 .zip 或 .age 迁移包</span>
+              <span className="route-slot-empty">{t("Select a .zip or .age migration bundle")}</span>
             )}
           </div>
         </section>
@@ -86,9 +86,7 @@ export function RouteCard({
               </span>
               <span className="route-slot-label">{destinationLabel}</span>
             </div>
-            <Button size="xs" variant="default" disabled={disabled} onClick={onPickDestination}>
-              设置位置
-            </Button>
+            <Button size="xs" variant="default" disabled={disabled} onClick={onPickDestination}>{t("Choose location")}</Button>
           </div>
           <div className="route-slot-body">
             {destinationPath ? (
@@ -113,9 +111,9 @@ export function RouteCard({
             </span>
             <div className="key-bar-text">
               <div className="key-bar-title-row">
-                <strong>本机私钥</strong>
+                <strong>{t("Local private key")}</strong>
                 <span className="pill" data-tone={identityPath ? "success" : "warning"}>
-                  {identityPath ? "已选择" : "必需"}
+                  {identityPath ? t("Key selected") : t("Required")}
                 </span>
               </div>
               {identityPath ? (
@@ -123,17 +121,13 @@ export function RouteCard({
                   {identityPath}
                 </span>
               ) : (
-                <span className="key-bar-hint">该迁移包已加密，请选择对应的本机私钥文件</span>
+                <span className="key-bar-hint">{t("This bundle is encrypted. Select its matching private key.")}</span>
               )}
             </div>
           </div>
           <div className="key-bar-actions">
-            <Button size="xs" variant="subtle" disabled={disabled} onClick={onOpenKeyModal}>
-              生成接收密钥
-            </Button>
-            <Button size="xs" variant="default" disabled={disabled} onClick={onPickIdentity}>
-              选择私钥
-            </Button>
+            <Button size="xs" variant="subtle" disabled={disabled} onClick={onOpenKeyModal}>{t("Generate receiving keys")}</Button>
+            <Button size="xs" variant="default" disabled={disabled} onClick={onPickIdentity}>{t("Choose private key")}</Button>
           </div>
         </div>
       )}

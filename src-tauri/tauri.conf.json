@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Agent 搬家",
+  "productName": "Agent Move",
   "version": "0.1.0",
   "identifier": "dev.agentmigration.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Agent 搬家",
+        "title": "Agent Move",
         "width": 1100,
         "height": 800,
         "minWidth": 720,

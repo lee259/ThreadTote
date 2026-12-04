@@ -113,7 +113,7 @@ pub fn restored_project_directory(destination: &Path) -> Result<PathBuf> {
     let report: Value = serde_json::from_reader(fs::File::open(report)?)?;
     let project = destination.join("project");
     if !report["project"].is_string() || !project.is_dir() || project.canonicalize()? != project {
-        return Err("找不到已恢复的 Git 项目".into());
+        return Err("Restored Git project not found".into());
     }
     Ok(project)
 }

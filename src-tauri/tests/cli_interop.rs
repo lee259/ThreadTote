@@ -312,7 +312,9 @@ fn cli_can_restore_a_bundle_from_the_desktop_backend() -> migration::Result<()> 
     )?);
     let missing_key = fixture.cli(&["restore", "by-desktop.age", "--dest", "by-cli", "--apply"]);
     assert_eq!(missing_key.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&missing_key.stderr).contains("已加密"));
+    assert!(
+        String::from_utf8_lossy(&missing_key.stderr).contains("Provide the receiving private key")
+    );
 
     let restore = [
         "restore",

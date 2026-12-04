@@ -26,6 +26,7 @@ const api = vi.mocked(desktop);
 beforeEach(() => {
   vi.resetAllMocks();
   window.localStorage.clear();
+  window.localStorage.setItem("agent-move.language", "zh-CN");
   document.documentElement.removeAttribute("data-mantine-color-scheme");
   vi.stubGlobal(
     "ResizeObserver",
@@ -510,21 +511,51 @@ describe("桌面迁移", () => {
     await within(dialog).findByRole("button", { name: "已复制" });
   });
 
-  it("外观切换器可切换浅色与深色模式而不报错", async () => {
+  it("在设置中切换浅色、深色和系统外观", async () => {
     const user = userEvent.setup();
     render(<DesktopApp />);
     await screen.findByRole("checkbox", { name: "keep-skill" });
-    await user.click(screen.getByRole("button", { name: "深色模式" }));
+    const settings = screen.getByRole("button", { name: "设置" });
+    expect(screen.queryByRole("radio", { name: "深色" })).toBeNull();
+    await user.click(settings);
+    const dialog = await screen.findByRole("dialog", { name: "设置" });
+    await user.click(within(dialog).getByRole("radio", { name: "深色" }));
     expect(
       document.documentElement.getAttribute("data-mantine-color-scheme"),
     ).toBe("dark");
-    await user.click(screen.getByRole("button", { name: "浅色模式" }));
+    await user.click(within(dialog).getByRole("radio", { name: "浅色" }));
     expect(
       document.documentElement.getAttribute("data-mantine-color-scheme"),
     ).toBe("light");
-    await user.click(screen.getByRole("button", { name: "跟随系统" }));
-    expect(
-      screen.getByRole("button", { name: "跟随系统" }).getAttribute("aria-pressed"),
-    ).toBe("true");
+    const system = within(dialog).getByRole<HTMLInputElement>("radio", { name: "系统" });
+    await user.click(system);
+    expect(system.checked).toBe(true);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "设置" })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(settings));
   });
+});
+
+it("uses English by default and persists the language chosen in Settings", async () => {
+  localStorage.removeItem("agent-move.language");
+  const user = userEvent.setup();
+  const { unmount } = render(<DesktopApp />);
+  await screen.findByRole("heading", { name: "Export workspace" });
+  const skill = await screen.findByRole<HTMLInputElement>("checkbox", { name: "keep-skill" });
+  await user.click(skill);
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  const settings = await screen.findByRole("dialog", { name: "Settings" });
+  await user.click(within(settings).getByRole("radio", { name: "简体中文" }));
+  await user.click(screen.getByRole("button", { name: "关闭设置" }));
+  await screen.findByRole("heading", { name: "导出工作环境" });
+  expect(document.documentElement.lang).toBe("zh-CN");
+  expect(skill.checked).toBe(true);
+  unmount();
+  render(<DesktopApp />);
+  await screen.findByRole("heading", { name: "导出工作环境" });
+  await user.click(screen.getByRole("button", { name: "设置" }));
+  const zhSettings = await screen.findByRole("dialog", { name: "设置" });
+  await user.click(within(zhSettings).getByRole("radio", { name: "English" }));
+  await user.click(screen.getByRole("button", { name: "Close settings" }));
+  await screen.findByRole("heading", { name: "Export workspace" });
 });

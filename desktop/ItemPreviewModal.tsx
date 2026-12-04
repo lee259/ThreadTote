@@ -1,3 +1,4 @@
+import { useLanguage } from "./i18n";
 import { Modal, Stack, Text } from "@mantine/core";
 import { useState } from "react";
 import type { CategoryKey } from "./format";
@@ -14,8 +15,9 @@ function PreviewImage({ preview, name }: {
   preview: Extract<ItemPreview, { kind: "image" }>;
   name: string;
 }) {
+  const { t } = useLanguage();
   const [failed, setFailed] = useState(false);
-  if (failed) return <Text size="sm" role="status">无法显示这张图片。</Text>;
+  if (failed) return <Text size="sm" role="status">{t("This image could not be displayed.")}</Text>;
   return (
     <img
       className="item-preview-image"
@@ -33,31 +35,32 @@ function formatSize(bytes: number) {
 }
 
 function PreviewContent({ item, result }: { item: PreviewItem; result: ItemPreview }) {
+  const { language, t } = useLanguage();
   switch (result.kind) {
     case "session": {
       const date = result.timestamp ? new Date(result.timestamp) : undefined;
-      const time = date && Number.isFinite(date.getTime()) ? date.toLocaleString("zh-CN") : item.name;
+      const time = date && Number.isFinite(date.getTime()) ? date.toLocaleString(language) : item.name;
       return (
         <>
-          <Text size="sm" className="item-preview-path">项目 {item.project || result.cwd}</Text>
-          <Text size="sm" c="dimmed">时间 {time}</Text>
-          <Text size="sm" fw={600}>首条用户消息</Text>
+          <Text size="sm" className="item-preview-path">{t("Project {0}", item.project || result.cwd)}</Text>
+          <Text size="sm" c="dimmed">{t("Time {0}", time)}</Text>
+          <Text size="sm" fw={600}>{t("First user message")}</Text>
           {result.text ? (
             <div className="item-preview-text" tabIndex={0}>{result.text}</div>
           ) : (
             <Text size="sm" c="dimmed">
-              {result.scanLimited ? "在会话开头 4 MiB 内没有找到可显示的用户文字。" : "这段会话没有可显示的用户文字。"}
+              {result.scanLimited ? t("No displayable user text was found in the first 4 MiB of the session.") : t("This session has no displayable user text.")}
             </Text>
           )}
-          {result.truncated && <Text size="xs" c="dimmed">仅显示消息开头。</Text>}
+          {result.truncated && <Text size="xs" c="dimmed">{t("Showing the start of the message.")}</Text>}
         </>
       );
     }
     case "text":
       return (
         <>
-          <pre className="item-preview-text" tabIndex={0}>{result.text || "文件为空。"}</pre>
-          {result.truncated && <Text size="xs" c="dimmed">仅显示文件开头。</Text>}
+          <pre className="item-preview-text" tabIndex={0}>{result.text || t("This file is empty.")}</pre>
+          {result.truncated && <Text size="xs" c="dimmed">{t("Showing the start of the file.")}</Text>}
         </>
       );
     case "image":
@@ -65,9 +68,9 @@ function PreviewContent({ item, result }: { item: PreviewItem; result: ItemPrevi
     case "metadata":
       return (
         <>
-          <Text size="sm">{result.fileType ?? "未知格式"} · {formatSize(result.bytes)}</Text>
+          <Text size="sm">{result.fileType ?? t("Unknown format")} · {formatSize(result.bytes)}</Text>
           <Text size="sm" c="dimmed">
-            {result.imageTooLarge ? "图片超过 8 MiB，仅显示文件信息。" : "此文件格式仅显示文件信息。"}
+            {result.imageTooLarge ? t("Image exceeds 8 MiB. Showing file details only.") : t("Only file details are available for this format.")}
           </Text>
         </>
       );
@@ -78,12 +81,13 @@ export function ItemPreviewModal({ preview, onClose }: {
   preview?: { item: PreviewItem; result?: ItemPreview; error?: string };
   onClose: () => void;
 }) {
+  const { t, errorText } = useLanguage();
   return (
     <Modal
       opened={Boolean(preview)}
       onClose={onClose}
-      title={<span className="modal-title">内容预览</span>}
-      closeButtonProps={{ "aria-label": "关闭内容预览" }}
+      title={<span className="modal-title">{t("Content preview")}</span>}
+      closeButtonProps={{ "aria-label": t("Close content preview") }}
       centered
       size="lg"
       radius="lg"
@@ -100,11 +104,11 @@ export function ItemPreviewModal({ preview, onClose }: {
             <Text size="xs" c="dimmed" className="mono item-preview-path">{preview.item.path}</Text>
           )}
           {preview.error ? (
-            <Text size="sm" c="red" role="alert">无法预览 · {preview.error}</Text>
+            <Text size="sm" c="red" role="alert">{t("Preview unavailable · {0}", errorText(preview.error))}</Text>
           ) : preview.result ? (
             <PreviewContent item={preview.item} result={preview.result} />
           ) : (
-            <Text size="sm" c="dimmed" role="status">正在读取…</Text>
+            <Text size="sm" c="dimmed" role="status">{t("Reading…")}</Text>
           )}
         </Stack>
       )}

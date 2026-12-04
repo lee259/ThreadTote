@@ -129,7 +129,7 @@ async fn open_restored_project(dest: PathBuf) -> Result<Value, String> {
             .status()?
             .success()
         {
-            return Err("无法打开已恢复的 Git 项目".into());
+            return Err("Could not open the restored Git project".into());
         }
         Ok(Value::Null)
     })
@@ -152,5 +152,5 @@ fn main() {
             restore
         ])
         .run(tauri::generate_context!())
-        .expect("无法启动 Agent 搬家");
+        .expect("Could not start Agent Move");
 }

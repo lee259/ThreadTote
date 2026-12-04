@@ -1,21 +1,21 @@
 import type { SyncReport } from "./protocol";
 
 export const CATEGORIES = [
-  ["skills", "共享 Skill"],
-  ["sessions", "Codex 会话"],
-  ["artifacts", "附件和生成物"],
-  ["guidance", "Codex 指导文件"],
+  ["skills", "Skills"],
+  ["sessions", "Sessions"],
+  ["artifacts", "Files & outputs"],
+  ["guidance", "Instructions"],
 ] as const;
 
 export type CategoryKey = (typeof CATEGORIES)[number][0];
 
 export const SYNC_LABELS: Record<SyncReport["sessions"][number]["action"], string> = {
-  new: "新增会话",
-  fast_forward: "更新会话",
-  unchanged: "已同步",
-  target_ahead: "目标已有更新",
-  conflict: "冲突，保留目标",
-  unmapped: "无法映射工作目录",
+  new: "New session",
+  fast_forward: "Update session",
+  unchanged: "Already synced",
+  target_ahead: "Destination is ahead",
+  conflict: "Conflict, destination kept",
+  unmapped: "Could not map work directory",
 };
 
 export const SYNC_ORDER = [
@@ -60,10 +60,10 @@ export function parseSessionPath(path: string, sessionId?: string): ParsedSessio
   const filename = pathName(path);
   const fullMatch = ROLLOUT_FULL_RE.exec(filename);
   if (fullMatch) {
-    const [, y, m, d, hh, mm, ss, tail] = fullMatch;
+    const [, date, hh, mm, ss, tail] = fullMatch;
     const shortId = sessionId ? sessionId.slice(-8) : tail ? tail.slice(-8) : undefined;
     return {
-      title: `${y}-${m}-${d} ${hh}:${mm}:${ss}`,
+      title: `${date} ${hh}:${mm}:${ss}`,
       shortId,
       filename,
       isRollout: true,
@@ -71,9 +71,9 @@ export function parseSessionPath(path: string, sessionId?: string): ParsedSessio
   }
   const prefixMatch = ROLLOUT_PREFIX_RE.exec(filename);
   if (prefixMatch) {
-    const [, y, m, d, hh, mm, ss] = prefixMatch;
+    const [, date, hh, mm, ss] = prefixMatch;
     return {
-      title: `${y}-${m}-${d} ${hh}:${mm}:${ss}`,
+      title: `${date} ${hh}:${mm}:${ss}`,
       shortId: sessionId ? sessionId.slice(-8) : undefined,
       filename,
       isRollout: true,

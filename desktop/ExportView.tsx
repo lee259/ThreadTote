@@ -1,3 +1,4 @@
+import { useLanguage } from "./i18n";
 import { Button, Checkbox, Textarea, TextInput } from "@mantine/core";
 import { type RefObject, useMemo, useState } from "react";
 import { ItemPreviewModal, type PreviewItem } from "./ItemPreviewModal";
@@ -150,6 +151,7 @@ export function ExportView({
   onBackToSelect,
   onSave,
 }: ExportViewProps) {
+  const { t } = useLanguage();
   const [activeTab, setActiveTab] = useState<ExportTab>("skills");
   const [toggledGroups, setToggledGroups] = useState<Record<string, boolean>>({});
   const [itemPreview, setItemPreview] = useState<{
@@ -177,11 +179,9 @@ export function ExportView({
         variant="subtle"
         color="gray"
         disabled={disabled}
-        aria-label={`预览 ${item.path}`}
+        aria-label={t("Preview {0}", item.path)}
         onClick={() => void openItemPreview(item)}
-      >
-        预览
-      </Button>
+      >{t("Preview")}</Button>
     );
   }
 
@@ -220,20 +220,20 @@ export function ExportView({
   const trimmedRecipient = recipient.trim();
   const recipientError =
     encrypt && trimmedRecipient.length > 0 && !isValidRecipient(trimmedRecipient)
-      ? "公钥格式无效，需以 age1 开头且仅含小写字母和数字"
+      ? t("Enter a public key starting with age1, using lowercase letters and digits.")
       : undefined;
 
   const encryptionControls = (
     <div className="encrypt-block">
       <Checkbox
-        label="使用接收设备公钥加密"
+        label={t("Encrypt with the recipient’s public key")}
         checked={encrypt}
         disabled={disabled}
         onChange={event => onEncryptChange(event.currentTarget.checked)}
       />
       {encrypt && (
         <TextInput
-          label="接收设备公钥"
+          label={t("Recipient’s public key")}
           placeholder="age1…"
           spellCheck={false}
           value={recipient}
@@ -251,25 +251,21 @@ export function ExportView({
       item => item.suggested_project ? [item.suggested_project] : [],
     )));
     return (
-      <section className="view-shell" aria-label="导出工作环境">
+      <section className="view-shell" aria-label={t("Export workspace")}>
         <header className="view-head">
           <div className="view-head-copy">
-            <h1>导出工作环境</h1>
-            <p className="view-subtitle">核对本次打包包含的文件、Git 提交范围与加密设置。</p>
+            <h1>{t("Export workspace")}</h1>
+            <p className="view-subtitle">{t("Review the files, Git history, and encryption settings.")}</p>
           </div>
           <div className="view-head-actions">
-            <span className="pill" data-tone="accent" aria-live="polite">
-              已选 {count} 项
-            </span>
+            <span className="pill" data-tone="accent" aria-live="polite">{t("{0} selected", count)}</span>
             <Button
               size="xs"
               variant="default"
               leftSection={<IconArrowLeft size={14} />}
               disabled={disabled}
               onClick={onBackToSelect}
-            >
-              返回选择
-            </Button>
+            >{t("Back to selection")}</Button>
           </div>
         </header>
 
@@ -279,16 +275,12 @@ export function ExportView({
               {encrypt ? <IconLock size={17} /> : <IconPackage size={17} />}
             </span>
             <div className="review-banner-text">
-              <h2 tabIndex={-1} ref={exportHeading}>
-                导出预览
-              </h2>
+              <h2 tabIndex={-1} ref={exportHeading}>{t("Export preview")}</h2>
               <span className="view-subtitle">
-                {encrypt ? "加密迁移包 · .age" : "普通迁移包 · .zip"}
+                {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
               </span>
             </div>
-            <span className="pill" data-tone="neutral">
-              {exportPreview.plan.files.length} 个显式文件
-            </span>
+            <span className="pill" data-tone="neutral">{t("Explicit files: {0}", exportPreview.plan.files.length)}</span>
           </div>
 
           <div className="review-body">
@@ -296,9 +288,9 @@ export function ExportView({
               <section className="review-group">
                 <div className="inline-note" data-tone="warning">
                   <IconAlertTriangle size={15} />
-                  <span>{archiveOnly.length} 个会话的工作目录无法映射，恢复后只保留原档。</span>
+                  <span>{t("Sessions without a matching work directory: {0}. Their originals will be archived.", archiveOnly.length)}</span>
                 </div>
-                <PreviewFileGroup label="仅保留原档的会话" paths={archiveOnly.map(item => item.path)} collapsible />
+                <PreviewFileGroup label={t("Archive-only sessions")} paths={archiveOnly.map(item => item.path)} collapsible />
                 {suggestedProjects.map(path => (
                   <Button
                     key={path}
@@ -308,31 +300,31 @@ export function ExportView({
                     disabled={disabled}
                     onClick={() => onIncludeProject(path)}
                   >
-                    {project ? "改选项目" : "一并迁移项目"} {pathName(path)}
+                    {project ? t("Change project") : t("Include project")} {pathName(path)}
                   </Button>
                 ))}
               </section>
             )}
-            <PreviewFileGroup label="明确选中的文件" paths={exportPreview.plan.files} />
+            <PreviewFileGroup label={t("Explicitly selected files")} paths={exportPreview.plan.files} />
 
             {exportPreview.plan.project && (
               <section className="review-project-card">
                 <div className="review-project-head">
                   <IconGitBranch size={15} />
-                  <strong>Git 项目范围</strong>
+                  <strong>{t("Git project scope")}</strong>
                 </div>
                 <div className="mono review-project-path">{exportPreview.plan.project}</div>
-                <p className="view-subtitle">包含当前提交及其可达历史。</p>
+                <p className="view-subtitle">{t("Includes the current commit and its reachable history.")}</p>
               </section>
             )}
 
             <PreviewFileGroup
-              label="项目已跟踪文件"
+              label={t("Tracked project files")}
               paths={exportPreview.plan.project_tracked_files.filter(Boolean)}
               collapsible
             />
             <PreviewFileGroup
-              label="未提交的已跟踪改动"
+              label={t("Uncommitted tracked changes")}
               paths={exportPreview.plan.project_tracked_changes}
               tone="warning"
             />
@@ -341,14 +333,12 @@ export function ExportView({
           <footer className="review-footer">
             <div className="review-footer-encrypt">{encryptionControls}</div>
             <div className="review-footer-actions">
-              <Button variant="default" disabled={disabled} onClick={onBackToSelect}>
-                返回选择
-              </Button>
+              <Button variant="default" disabled={disabled} onClick={onBackToSelect}>{t("Back to selection")}</Button>
               <Button
                 disabled={disabled || (encrypt && !isValidRecipient(recipient))}
                 onClick={onSave}
               >
-                {encrypt ? "保存加密迁移包" : "保存迁移包"}
+                {encrypt ? t("Save encrypted bundle") : t("Save bundle")}
               </Button>
             </div>
           </footer>
@@ -394,13 +384,11 @@ export function ExportView({
   }
 
   return (
-    <section className="view-shell" aria-label="导出工作环境">
+    <section className="view-shell" aria-label={t("Export workspace")}>
       <header className="view-head">
         <div className="view-head-copy">
-          <h1>导出工作环境</h1>
-          <p className="view-subtitle">
-            默认全部不选，按分类勾选后预览清单并保存为 .zip 或 .age 迁移包。
-          </p>
+          <h1>{t("Export workspace")}</h1>
+          <p className="view-subtitle">{t("Select what to move, then preview and save a .zip or .age bundle.")}</p>
         </div>
         <div className="view-head-actions">
           <Button
@@ -409,9 +397,7 @@ export function ExportView({
             leftSection={<IconRefresh size={14} />}
             disabled={disabled}
             onClick={onScan}
-          >
-            重新盘点
-          </Button>
+          >{t("Rescan")}</Button>
         </div>
       </header>
 
@@ -419,8 +405,8 @@ export function ExportView({
         <div className="export-selector">
           <div className="export-search-row">
             <TextInput
-              aria-label="筛选候选项"
-              placeholder="按路径、项目或名称筛选"
+              aria-label={t("Filter items")}
+              placeholder={t("Search by path, project, or name")}
               value={query}
               leftSection={<IconSearch size={15} />}
               rightSection={
@@ -428,7 +414,7 @@ export function ExportView({
                   <button
                     type="button"
                     className="icon-clear-btn"
-                    aria-label="清空筛选"
+                    aria-label={t("Clear filter")}
                     onClick={() => onQueryChange("")}
                   >
                     <IconClose size={13} />
@@ -439,7 +425,7 @@ export function ExportView({
             />
           </div>
 
-          <div className="category-tabs" role="tablist" aria-label="导出分类">
+          <div className="category-tabs" role="tablist" aria-label={t("Export categories")}>
             {CATEGORIES.map(([key, title]) => {
               const TabIcon = categoryIcons[key];
               const visibleCount = filteredByCategory[key].length;
@@ -455,7 +441,7 @@ export function ExportView({
                   onClick={() => setActiveTab(key)}
                 >
                   <TabIcon size={14} />
-                  <span>{title}</span>
+                  <span>{t(title)}</span>
                   <span className="tab-count">{visibleCount}</span>
                   {selectedCount > 0 && (
                     <span className="tab-selected-badge">{selectedCount}</span>
@@ -473,9 +459,9 @@ export function ExportView({
               onClick={() => setActiveTab("project")}
             >
               <IconGitBranch size={14} />
-              <span>Git 项目</span>
+              <span>{t("Git project")}</span>
               <span className={project ? "tab-selected-badge" : "tab-count"}>
-                {project ? "已选" : "可选"}
+                {project ? t("Selected") : t("Optional")}
               </span>
             </button>
           </div>
@@ -483,9 +469,7 @@ export function ExportView({
           {activeCategory ? (
             <div className="export-list-area" role="tabpanel">
               <div className="export-subbar">
-                <span className="export-subbar-stats">
-                  显示 {activeFiles.length} 项 · 已选 {selected[activeCategory].length} 项
-                </span>
+                <span className="export-subbar-stats">{t("Showing {0} · Selected {1}", activeFiles.length, selected[activeCategory].length)}</span>
                 <div className="export-subbar-actions">
                   {selected[activeCategory].length > 0 && (
                     <Button
@@ -493,14 +477,10 @@ export function ExportView({
                       variant="subtle"
                       color="gray"
                       onClick={clearActiveCategory}
-                    >
-                      取消本类
-                    </Button>
+                    >{t("Clear category")}</Button>
                   )}
                   {activeFiles.length > 0 && !allVisibleSelected && (
-                    <Button size="compact-xs" variant="light" onClick={selectVisibleInCategory}>
-                      全选当前
-                    </Button>
+                    <Button size="compact-xs" variant="light" onClick={selectVisibleInCategory}>{t("Select visible")}</Button>
                   )}
                 </div>
               </div>
@@ -509,10 +489,10 @@ export function ExportView({
                 {activeFiles.length === 0 ? (
                   <div className="empty-state">
                     <IconSearch size={24} />
-                    <strong>{search ? "当前分类没有匹配的内容" : "本机未发现该分类内容"}</strong>
+                    <strong>{search ? t("No matching items in this category") : t("No local items in this category")}</strong>
                     {otherMatches.length > 0 && (
                       <div className="other-matches">
-                        <span>其他分类有匹配：</span>
+                        <span>{t("Matches in other categories:")}</span>
                         <div className="other-match-chips">
                           {otherMatches.map(([key, label]) => (
                             <button
@@ -521,7 +501,7 @@ export function ExportView({
                               className="jump-chip"
                               onClick={() => setActiveTab(key)}
                             >
-                              {label} ({filteredByCategory[key].length})
+                              {t(label)} ({filteredByCategory[key].length})
                             </button>
                           ))}
                         </div>
@@ -565,7 +545,7 @@ export function ExportView({
                               <IconFolder size={15} className="group-folder-icon" />
                               <span className="session-group-meta">
                                 <strong className="session-group-name">
-                                  {group.project ? pathName(group.project) : "无法识别项目"}
+                                  {group.project ? pathName(group.project) : t("Unknown project")}
                                 </strong>
                                 {group.project && (
                                   <span className="session-group-path mono" title={group.project}>
@@ -584,7 +564,7 @@ export function ExportView({
                               variant="subtle"
                               onClick={() => toggleGroupFiles(group.sessions, allGroupSelected)}
                             >
-                              {allGroupSelected ? "取消本组" : "全选本组"}
+                              {allGroupSelected ? t("Clear group") : t("Select group")}
                             </Button>
                           </div>
 
@@ -692,22 +672,18 @@ export function ExportView({
                       <IconGitBranch size={16} />
                     </span>
                     <div className="project-selector-text">
-                      <strong>{project ? pathName(project) : "未选择 Git 项目"}</strong>
+                      <strong>{project ? pathName(project) : t("No Git project selected")}</strong>
                       {project ? (
                         <span className="mono item-subpath" title={project}>
                           {project}
                         </span>
                       ) : (
-                        <span className="view-subtitle">
-                          可选择一个本地 Git 仓库连同提交历史和本地改动一起迁移。
-                        </span>
+                        <span className="view-subtitle">{t("Move a local Git repository with its history and working changes.")}</span>
                       )}
                     </div>
                   </div>
                   <div className="project-selector-actions">
-                    <Button size="xs" variant="default" disabled={disabled} onClick={onPickProject}>
-                      选择项目
-                    </Button>
+                    <Button size="xs" variant="default" disabled={disabled} onClick={onPickProject}>{t("Choose project")}</Button>
                     {project && (
                       <Button
                         size="xs"
@@ -715,32 +691,28 @@ export function ExportView({
                         color="gray"
                         disabled={disabled}
                         onClick={onRemoveProject}
-                      >
-                        移除
-                      </Button>
+                      >{t("Remove")}</Button>
                     )}
                   </div>
                 </div>
 
                 <div className="project-scope-notes">
-                  <h3>打包范围说明</h3>
+                  <h3>{t("What goes in the bundle")}</h3>
                   <ul>
-                    <li>包含当前提交（HEAD）及其所有可达提交历史与当前分支名</li>
-                    <li>保留暂存区和工作区中的已跟踪文件改动</li>
-                    <li>不包含 Git 子模块、其他本地分支或额外 worktree</li>
+                    <li>{t("Current commit (HEAD), its reachable history, and the current branch name")}</li>
+                    <li>{t("Staged and unstaged changes to tracked files")}</li>
+                    <li>{t("Git submodules, other branches, and extra worktrees are excluded")}</li>
                   </ul>
                 </div>
 
                 {project && (
                   <div className="project-extras-box">
                     <div className="project-extras-head">
-                      <span className="pill" data-tone="neutral">
-                        已解析 {extraPaths.length} 个路径
-                      </span>
+                      <span className="pill" data-tone="neutral">{t("Paths entered: {0}", extraPaths.length)}</span>
                     </div>
                     <Textarea
-                      label="额外带走的未跟踪文件"
-                      placeholder="每行填写一个相对项目路径，例如 .env.local"
+                      label={t("Additional untracked files")}
+                      placeholder={t("Enter one path relative to the project per line, such as .env.local")}
                       autosize
                       minRows={3}
                       maxRows={7}
@@ -755,13 +727,11 @@ export function ExportView({
           )}
         </div>
 
-        <aside className="export-inspector" aria-label="已选内容摘要">
+        <aside className="export-inspector" aria-label={t("Selection summary")}>
           <div className="inspector-head">
             <div className="inspector-head-title">
-              <h2>已选清单</h2>
-              <span className="pill" data-tone={count > 0 ? "accent" : "neutral"} aria-live="polite">
-                已选 {count} 项
-              </span>
+              <h2>{t("Selected items")}</h2>
+              <span className="pill" data-tone={count > 0 ? "accent" : "neutral"} aria-live="polite">{t("{0} selected", count)}</span>
             </div>
             {count > 0 && (
               <Button
@@ -770,9 +740,7 @@ export function ExportView({
                 color="gray"
                 leftSection={<IconTrash size={12} />}
                 onClick={onClearAll}
-              >
-                清空
-              </Button>
+              >{t("Clear all")}</Button>
             )}
           </div>
 
@@ -780,16 +748,14 @@ export function ExportView({
             {count === 0 ? (
               <div className="inspector-empty">
                 <IconPackage size={24} />
-                <strong>尚未选择任何内容</strong>
-                <p>默认全部不选，从左侧勾选要迁移的项目或文件。</p>
+                <strong>{t("Nothing selected")}</strong>
+                <p>{t("Choose the projects or files you want to move.")}</p>
                 <Button
                   size="xs"
                   variant="subtle"
                   leftSection={<IconPlus size={13} />}
                   onClick={() => setActiveTab("project")}
-                >
-                  选择 Git 项目
-                </Button>
+                >{t("Choose Git project")}</Button>
               </div>
             ) : (
               <div className="inspector-groups">
@@ -799,7 +765,7 @@ export function ExportView({
                   return (
                     <div key={key} className="inspector-group">
                       <div className="inspector-group-title">
-                        <span>{title}</span>
+                        <span>{t(title)}</span>
                         <span>{items.length}</span>
                       </div>
                       <ul className="inspector-items">
@@ -811,7 +777,7 @@ export function ExportView({
                             <button
                               type="button"
                               className="inspector-remove-btn"
-                              aria-label={`移除 ${item}`}
+                              aria-label={t("Remove {0}", item)}
                               onClick={() => onToggleFile(key, item, false)}
                             >
                               <IconClose size={12} />
@@ -826,18 +792,18 @@ export function ExportView({
                 {project ? (
                   <div className="inspector-group">
                     <div className="inspector-group-title">
-                      <span>Git 项目</span>
+                      <span>{t("Git project")}</span>
                       <span>1</span>
                     </div>
                     <div className="inspector-chip">
                       <span className="inspector-chip-text" title={project}>
                         {pathName(project)}
-                        {extraPaths.length > 0 && ` (+${extraPaths.length} 未跟踪)`}
+                        {extraPaths.length > 0 && t(" (+{0} untracked)", extraPaths.length)}
                       </span>
                       <button
                         type="button"
                         className="inspector-remove-btn"
-                        aria-label={`移除 ${project}`}
+                        aria-label={t("Remove {0}", project)}
                         onClick={onRemoveProject}
                       >
                         <IconClose size={12} />
@@ -851,9 +817,7 @@ export function ExportView({
                     justify="flex-start"
                     leftSection={<IconPlus size={13} />}
                     onClick={() => setActiveTab("project")}
-                  >
-                    添加 Git 项目
-                  </Button>
+                  >{t("Add Git project")}</Button>
                 )}
               </div>
             )}
@@ -861,9 +825,7 @@ export function ExportView({
 
           <div className="inspector-footer">
             {encryptionControls}
-            <Button fullWidth disabled={!count || disabled} onClick={onPreview}>
-              预览导出内容
-            </Button>
+            <Button fullWidth disabled={!count || disabled} onClick={onPreview}>{t("Preview export")}</Button>
           </div>
         </aside>
       </div>

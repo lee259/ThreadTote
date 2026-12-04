@@ -1,3 +1,4 @@
+import { useLanguage } from "./i18n";
 import { Button, CopyButton } from "@mantine/core";
 import { type RefObject, useState } from "react";
 import { RouteCard } from "./RouteCard";
@@ -35,6 +36,7 @@ export interface SyncViewProps {
 }
 
 function SyncChanges({ report, applied }: { report: SyncReport; applied: boolean }) {
+  const { t, errorText } = useLanguage();
   const written = new Set(report.applied);
   const writeErrors = new Map(report.errors?.map(error => [error.id, error.reason]));
   const readErrors = new Map(report.verification?.failed.map(error => [error.id, error.reason]));
@@ -43,11 +45,11 @@ function SyncChanges({ report, applied }: { report: SyncReport; applied: boolean
   );
 
   if (rows.length === 0) {
-    return <p className="view-subtitle">这个迁移包没有会话。</p>;
+    return <p className="view-subtitle">{t("This bundle has no sessions.")}</p>;
   }
 
   return (
-    <ul className="sync-changes" aria-label="会话变更清单">
+    <ul className="sync-changes" aria-label={t("Session changes list")}>
       {rows.map(session => {
         const parsed = parseSessionPath(session.path, session.id);
         const writes = session.action === "new" || session.action === "fast_forward";
@@ -56,9 +58,9 @@ function SyncChanges({ report, applied }: { report: SyncReport; applied: boolean
         const label =
           applied && writes
             ? written.has(session.id)
-              ? "已写入"
-              : "写入失败"
-            : SYNC_LABELS[session.action];
+              ? t("Written")
+              : t("Write failed")
+            : t(SYNC_LABELS[session.action]);
         const attention = Boolean(
           writeError ||
             readError ||
@@ -85,13 +87,11 @@ function SyncChanges({ report, applied }: { report: SyncReport; applied: boolean
                 {label}
               </span>
               {readError && (
-                <span className="pill" data-tone="warning">
-                  验证失败
-                </span>
+                <span className="pill" data-tone="warning">{t("Verification failed")}</span>
               )}
             </div>
             {(writeError || readError) && (
-              <span className="sync-change-error">{writeError || readError}</span>
+              <span className="sync-change-error">{errorText(writeError || readError || "")}</span>
             )}
           </li>
         );
@@ -119,6 +119,7 @@ export function SyncView({
   onPreview,
   onApply,
 }: SyncViewProps) {
+  const { t, errorText } = useLanguage();
   const [backupOpen, setBackupOpen] = useState(false);
 
   const previewSessions = syncPreview?.sessions ?? [];
@@ -140,13 +141,11 @@ export function SyncView({
   const showConfirmAction = Boolean(syncPreview && (canWriteSync || syncUnchangedCount > 0));
 
   return (
-    <section className="view-shell" aria-label="同步 Codex 会话">
+    <section className="view-shell" aria-label={t("Sync Codex sessions")}>
       <header className="view-head">
         <div className="view-head-copy">
-          <h1>同步 Codex 会话</h1>
-          <p className="view-subtitle">
-            将新迁移包中的会话单向增量合并到已有恢复目录，写入前自动备份并可验证读取。
-          </p>
+          <h1>{t("Sync Codex sessions")}</h1>
+          <p className="view-subtitle">{t("Apply newer sessions to an existing restore folder. Updated files are backed up and can be verified.")}</p>
         </div>
       </header>
 
@@ -155,8 +154,8 @@ export function SyncView({
           <RouteCard
             bundlePath={bundlePath}
             bundleEncrypted={bundleEncrypted}
-            destinationLabel="已有恢复目录"
-            destinationPlaceholder="选择之前恢复过的目标目录"
+            destinationLabel={t("Existing restore folder")}
+            destinationPlaceholder={t("Choose a previously restored folder")}
             destinationPath={syncDestination}
             destinationKind="sync"
             identityPath={identityPath}
@@ -171,18 +170,16 @@ export function SyncView({
             <div className="cli-strip">
               <div className="cli-strip-info">
                 <IconTerminal size={14} />
-                <span>验证用 Codex CLI</span>
+                <span>{t("Codex CLI for verification")}</span>
                 {codexBin ? (
                   <code className="mono" title={codexBin}>
                     {codexBin}
                   </code>
                 ) : (
-                  <span className="view-subtitle">默认自动检测本机安装路径</span>
+                  <span className="view-subtitle">{t("The local executable is detected automatically.")}</span>
                 )}
               </div>
-              <Button size="xs" variant="default" disabled={disabled} onClick={onPickCodex}>
-                选择 Codex CLI
-              </Button>
+              <Button size="xs" variant="default" disabled={disabled} onClick={onPickCodex}>{t("Choose Codex CLI")}</Button>
             </div>
           )}
 
@@ -192,9 +189,7 @@ export function SyncView({
                 <div className="sync-warning-box" role="alert">
                   <div className="sync-warning-head">
                     <IconAlertTriangle size={17} />
-                    <h2 tabIndex={-1} ref={syncHeading}>
-                      需要重新预览
-                    </h2>
+                    <h2 tabIndex={-1} ref={syncHeading}>{t("Preview needs refreshing")}</h2>
                   </div>
                   <p className="sync-warning-text">{syncError}</p>
                 </div>
@@ -202,33 +197,21 @@ export function SyncView({
                 <>
                   <div className="stage-header-row">
                     <div className="stage-title-group">
-                      <h2 tabIndex={-1} ref={syncHeading}>
-                        会话同步预览
-                      </h2>
-                      <span className="view-subtitle tabular">
-                        {previewSessions.length} 个会话 · {syncNewCount + syncUpdateCount} 个待写入
-                      </span>
+                      <h2 tabIndex={-1} ref={syncHeading}>{t("Session sync preview")}</h2>
+                      <span className="view-subtitle tabular">{t("Sessions: {0} · To write: {1}", previewSessions.length, syncNewCount + syncUpdateCount)}</span>
                     </div>
                     <div className="metric-pills">
                       {syncNewCount > 0 && (
-                        <span className="pill" data-tone="accent">
-                          新增 {syncNewCount}
-                        </span>
+                        <span className="pill" data-tone="accent">{t("New: {0}", syncNewCount)}</span>
                       )}
                       {syncUpdateCount > 0 && (
-                        <span className="pill" data-tone="accent">
-                          更新 {syncUpdateCount}
-                        </span>
+                        <span className="pill" data-tone="accent">{t("Updates: {0}", syncUpdateCount)}</span>
                       )}
                       {syncAttentionCount > 0 && (
-                        <span className="pill" data-tone="warning">
-                          需注意 {syncAttentionCount}
-                        </span>
+                        <span className="pill" data-tone="warning">{t("Needs attention: {0}", syncAttentionCount)}</span>
                       )}
                       {syncUnchangedCount > 0 && (
-                        <span className="pill" data-tone="neutral">
-                          已同步 {syncUnchangedCount}
-                        </span>
+                        <span className="pill" data-tone="neutral">{t("Already synced: {0}", syncUnchangedCount)}</span>
                       )}
                     </div>
                   </div>
@@ -236,7 +219,7 @@ export function SyncView({
                   <SyncChanges report={syncPreview} applied={false} />
 
                   {!canWriteSync && (
-                    <p className="view-subtitle">本次无需写入会话。</p>
+                    <p className="view-subtitle">{t("No sessions need to be written.")}</p>
                   )}
                 </>
               ) : syncResult ? (
@@ -246,30 +229,23 @@ export function SyncView({
                       <span className="status-badge-icon" data-tone="success">
                         <IconCheck size={15} />
                       </span>
-                      <h2 tabIndex={-1} ref={syncHeading}>
-                        会话同步结果
-                      </h2>
+                      <h2 tabIndex={-1} ref={syncHeading}>{t("Session sync result")}</h2>
                     </div>
-                    <span className="pill" data-tone="success">
-                      已写入 {syncResult.applied?.length ?? 0} 个会话。
-                    </span>
+                    <span className="pill" data-tone="success">{t("Sessions written: {0}.", syncResult.applied?.length ?? 0)}</span>
                   </div>
 
                   {syncResult.verification_error && (
                     <div className="sync-warning-box" role="alert">
                       <div className="sync-warning-head">
                         <IconAlertTriangle size={16} />
-                        <strong>无法完成读取验证</strong>
+                        <strong>{t("Could not complete verification")}</strong>
                       </div>
-                      <p className="sync-warning-text">{syncResult.verification_error}</p>
+                      <p className="sync-warning-text">{errorText(syncResult.verification_error)}</p>
                     </div>
                   )}
 
                   {syncResult.verification && (
-                    <div className="verify-summary" role="status">
-                      Codex 可读取 {syncResult.verification.verified.length} 个会话，验证失败{" "}
-                      {syncResult.verification.failed.length} 个。
-                    </div>
+                    <div className="verify-summary" role="status">{t("Codex readable: {0} · Verification failed: {1}", syncResult.verification.verified.length, syncResult.verification.failed.length)}</div>
                   )}
 
                   <SyncChanges report={syncResult} applied />
@@ -287,7 +263,7 @@ export function SyncView({
                         ) : (
                           <IconChevronRight size={15} />
                         )}
-                        <span>备份目录</span>
+                        <span>{t("Backup folder")}</span>
                       </button>
                       {backupOpen && (
                         <div className="backup-path-row">
@@ -302,7 +278,7 @@ export function SyncView({
                                 }
                                 onClick={copy}
                               >
-                                {copied ? "已复制" : "复制"}
+                                {copied ? t("Copied") : t("Copy")}
                               </Button>
                             )}
                           </CopyButton>
@@ -317,8 +293,8 @@ export function SyncView({
                     <IconSync size={22} />
                   </span>
                   <div className="stage-empty-copy">
-                    <h2>会话变更</h2>
-                    <p>选择迁移包和已有恢复目录，预览即将写入的会话。</p>
+                    <h2>{t("Session changes")}</h2>
+                    <p>{t("Choose a bundle and an existing restore folder to preview changes.")}</p>
                   </div>
                 </div>
               )}
@@ -327,8 +303,8 @@ export function SyncView({
             <footer className="stage-footer">
               <span className="stage-footer-note">
                 {syncPreview && canWriteSync
-                  ? "确认前请先关闭使用此恢复目录的 Codex。"
-                  : "同步仅处理迁移包中的会话，更新前会自动备份旧文件。"}
+                  ? t("Close any Codex instance using this folder before confirming.")
+                  : t("Sync affects sessions in the bundle and backs up files before updating them.")}
               </span>
               <div className="stage-footer-actions">
                 {showConfirmAction ? (
@@ -338,16 +314,14 @@ export function SyncView({
                       leftSection={<IconRefresh size={14} />}
                       disabled={disabled}
                       onClick={onPreview}
-                    >
-                      重新预览
-                    </Button>
+                    >{t("Refresh preview")}</Button>
                     <Button disabled={disabled} onClick={onApply}>
-                      {canWriteSync ? "确认同步" : "验证已有会话"}
+                      {canWriteSync ? t("Confirm sync") : t("Verify existing sessions")}
                     </Button>
                   </>
                 ) : (
                   <Button disabled={disabled || !canPreview} onClick={onPreview}>
-                    {syncError || syncResult || syncPreview ? "重新预览" : "预览会话同步"}
+                    {syncError || syncResult || syncPreview ? t("Refresh preview") : t("Preview sync")}
                   </Button>
                 )}
               </div>
