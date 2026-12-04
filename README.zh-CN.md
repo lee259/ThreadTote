@@ -1,6 +1,6 @@
 # ThreadTote
 
-<img src="docs/brand/threadtote-mark.png" width="88" height="88" alt="ThreadTote 标志">
+![ThreadTote 实机演示，展示 Codex 会话的选取入口和恢复后的续用命令按钮](docs/brand/threadtote-preview-zh.gif)
 
 [English](README.md) · 简体中文
 

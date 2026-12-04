@@ -1,6 +1,6 @@
 # ThreadTote
 
-<img src="docs/brand/threadtote-mark.png" width="88" height="88" alt="ThreadTote logo">
+![ThreadTote demo showing where to choose a Codex session and copy its resume command after restoring](docs/brand/threadtote-preview-en.gif)
 
 English · [简体中文](README.zh-CN.md)
 
