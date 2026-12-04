@@ -58,10 +58,13 @@ export function App() {
   const [bundleEncrypted, setBundleEncrypted] = useState(false);
   const [incomingBundle, setIncomingBundle] = useState<string>();
   const [restorePreview, setRestorePreview] = useState<RestoreReport>();
+  const [restoreError, setRestoreError] = useState<string>();
+  const restoreHeading = useRef<HTMLHeadingElement>(null);
   const [relinks, setRelinks] = useState<Record<string, string>>({});
   const [configuration, setConfiguration] = useState<ConfigurationPlan>();
   const [restored, setRestored] = useState<RestoreReport>();
   const [sessionCheck, setSessionCheck] = useState<SessionVerification>();
+  const [sessionCheckError, setSessionCheckError] = useState<{ report: RestoreReport; message: string }>();
   const [memoryCheck, setMemoryCheck] = useState<MemoryVerification>();
 
   const [syncDestination, setSyncDestination] = useState(
@@ -113,7 +116,13 @@ export function App() {
 
   useEffect(() => {
     syncHeading.current?.focus({ preventScroll: true });
+    syncHeading.current?.scrollIntoView?.({ block: "start" });
   }, [syncPreview, syncResult, syncError]);
+
+  useEffect(() => {
+    restoreHeading.current?.focus({ preventScroll: true });
+    restoreHeading.current?.scrollIntoView?.({ block: "start" });
+  }, [restorePreview, restored, restoreError]);
 
   useEffect(() => {
     let active = true;
@@ -158,6 +167,7 @@ export function App() {
     if (key === "bundle") setRelinks({});
     setConfiguration(undefined);
     setRestorePreview(undefined);
+    setRestoreError(undefined);
     setRestored(undefined);
     setSessionCheck(undefined);
     setMemoryCheck(undefined);
@@ -173,6 +183,7 @@ export function App() {
     setMemoryCheck(undefined);
     setConfiguration(undefined);
     setRestorePreview(undefined);
+    setRestoreError(undefined);
     const args = [paths.bundle, identity, paths.destination] as const;
     setRestorePreview(await (Object.keys(links).length
       ? desktop.restore(...args, undefined, links)
@@ -415,9 +426,12 @@ export function App() {
             paths={paths}
             bundleEncrypted={bundleEncrypted}
             restorePreview={restorePreview}
+            restoreError={restoreError}
+            restoreHeading={restoreHeading}
             restored={restored}
             configuration={configuration}
             sessionCheck={sessionCheck}
+            sessionCheckError={sessionCheckError?.report === restored ? sessionCheckError?.message : undefined}
             memoryCheck={memoryCheck}
             codexBin={codexBin}
             disabled={disabled}
@@ -431,13 +445,14 @@ export function App() {
               if (!folder) return;
               const report = await desktop.loadRestoreReport(folder);
               setRestorePreview(undefined);
+              setRestoreError(undefined);
               setSessionCheck(undefined);
               setMemoryCheck(undefined);
               setConfiguration(undefined);
               setRestored(report);
               rememberSyncDestination(report.destination);
             }, { isPicker: true })}
-            onPreview={() => void work(t("Checking the bundle…"), () => previewRestore(relinks))}
+            onPreview={() => void work(t("Checking the bundle…"), () => previewRestore(relinks), { onError: setRestoreError })}
             onRelink={source => void work(t("Waiting for a location…"), async () => {
               const path = await desktop.pick("reference");
               if (!path) return;
@@ -457,18 +472,7 @@ export function App() {
                 setSessionCheck(undefined);
                 setMemoryCheck(undefined);
                 rememberSyncDestination(result.destination);
-                const lines = [t("Restored to {0}", result.destination)];
-                if (result.native_candidates?.length) {
-                  lines.push(t("Sessions awaiting verification: {0}", result.native_candidates.length));
-                }
-                if (result.archive_only?.length) {
-                  lines.push(t("Archive-only sessions: {0}", result.archive_only.length));
-                }
-                if (result.skills_need_link?.length) {
-                  lines.push(t("Skills that need links: {0}", result.skills_need_link.join("、")));
-                }
-                setNotice({ text: lines.join("\n") });
-              })
+              }, { onError: setRestoreError })
             }
             onOpenProject={index =>
               void work(t("Opening the project folder…"), async () => {
@@ -481,10 +485,13 @@ export function App() {
               void work(t("Reading session history with Codex…"), async () => {
                 if (!restored) return;
                 setSessionCheck(undefined);
+                setSessionCheckError(undefined);
                 setSessionCheck(
                   await desktop.verifyRestoredSessions(restored.destination, codexBin),
                 );
-              })
+              }, { onError: message => {
+                if (restored) setSessionCheckError({ report: restored, message });
+              } })
             }
             onVerifyMemories={() =>
               void work(t("Checking memory summaries with Codex…"), async () => {
@@ -496,6 +503,7 @@ export function App() {
             onReset={() => {
               setConfiguration(undefined);
               setRestorePreview(undefined);
+              setRestoreError(undefined);
               setRestored(undefined);
               setSessionCheck(undefined);
               setMemoryCheck(undefined);

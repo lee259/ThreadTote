@@ -45,26 +45,24 @@ export function RouteCard({
 
   return (
     <div className="route-section">
-      <div className="route-grid" aria-label={t("Migration paths")}>
+      <div className="route-grid" role="group" aria-label={t("Migration paths")}>
         <section className="route-slot" data-filled={Boolean(bundlePath) || undefined}>
           <div className="route-slot-head">
             <div className="route-slot-title">
-              <span className="route-slot-icon" data-tone={bundleEncrypted ? "warning" : "accent"}>
+              <span className="route-slot-icon" data-tone="neutral">
                 {bundleEncrypted ? <IconLock size={16} /> : <IconPackage size={16} />}
               </span>
               <span className="route-slot-label">{t("Migration bundle")}</span>
-              {bundlePath && (
-                <span className="pill" data-tone={bundleEncrypted ? "warning" : "neutral"}>
-                  {bundleEncrypted ? t("Encrypted .age") : t("Plain .zip")}
-                </span>
-              )}
             </div>
             <Button size="xs" variant="default" disabled={disabled} onClick={onPickBundle}>{t("Choose file")}</Button>
           </div>
           <div className="route-slot-body">
             {bundlePath ? (
               <>
-                <strong className="route-slot-name">{pathName(bundlePath)}</strong>
+                <div className="route-slot-file">
+                  <strong className="route-slot-name">{pathName(bundlePath)}</strong>
+                  <span className="pill" data-tone="neutral">{bundleEncrypted ? t("Encrypted .age") : t("Plain .zip")}</span>
+                </div>
                 <span className="route-slot-path mono" title={bundlePath}>
                   {bundlePath}
                 </span>
@@ -107,13 +105,13 @@ export function RouteCard({
       {bundleEncrypted && (
         <div className="key-bar" data-ready={Boolean(identityPath) || undefined}>
           <div className="key-bar-info">
-            <span className="route-slot-icon" data-tone={identityPath ? "success" : "warning"}>
+            <span className="route-slot-icon" data-tone={identityPath ? "neutral" : "warning"}>
               <IconKey size={15} />
             </span>
             <div className="key-bar-text">
               <div className="key-bar-title-row">
                 <strong>{t("Local private key")}</strong>
-                <span className="pill" data-tone={identityPath ? "success" : "warning"}>
+                <span className="pill" data-tone={identityPath ? "neutral" : "warning"}>
                   {identityPath ? t("Key selected") : t("Required")}
                 </span>
               </div>

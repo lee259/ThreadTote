@@ -426,6 +426,11 @@ body,
   color: var(--warning-ink);
 }
 
+.pill[data-tone="danger"] {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
 /* Responsive adjustments down to 720x560 */
 @media (max-width: 900px) {
   .app-sidebar {

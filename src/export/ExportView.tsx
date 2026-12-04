@@ -13,7 +13,6 @@ import {
 import { formatSize, parentPath, parseSessionPath, pathName } from "../shared/format";
 import {
   IconAlertTriangle,
-  IconArrowLeft,
   IconChevronDown,
   IconChevronRight,
   IconClose,
@@ -219,7 +218,7 @@ export function ExportView({
       memories: inventory.memories.filter(file => file.toLowerCase().includes(search)),
       configuration: (inventory.configuration ?? []).filter(file => file.toLowerCase().includes(search)),
     }),
-    [inventory.skills, inventory.artifacts, inventory.guidance, sessionProjects, search],
+    [inventory.skills, inventory.artifacts, inventory.guidance, inventory.memories, inventory.configuration, sessionProjects, search],
   );
 
   const count = CATEGORIES.reduce(
@@ -272,21 +271,11 @@ export function ExportView({
             <h1>{t("Export workspace")}</h1>
             <p className="view-subtitle">{t("Review the files, Git history, and encryption settings.")}</p>
           </div>
-          <div className="view-head-actions">
-            <span className="pill" data-tone="accent" aria-live="polite">{t("{0} selected", count)}</span>
-            <Button
-              size="xs"
-              variant="default"
-              leftSection={<IconArrowLeft size={14} />}
-              disabled={disabled}
-              onClick={onBackToSelect}
-            >{t("Back to selection")}</Button>
-          </div>
         </header>
 
         <div className="export-review">
           <div className="review-banner">
-            <span className="route-slot-icon" data-tone={encrypt ? "warning" : "accent"}>
+            <span className="route-slot-icon" data-tone="neutral">
               {encrypt ? <IconLock size={17} /> : <IconPackage size={17} />}
             </span>
             <div className="review-banner-text">
@@ -295,7 +284,7 @@ export function ExportView({
                 {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
               </span>
             </div>
-            <span className="pill" data-tone="neutral">{t("Explicit files: {0}", exportPreview.plan.files.length)}</span>
+            <span className="pill" data-tone="neutral">{t("{0} selected", count)}</span>
           </div>
 
           <div className="review-body">
@@ -306,7 +295,7 @@ export function ExportView({
               </div>
             )}
             {archiveOnly.length > 0 && (
-              <section className="review-group">
+              <div className="review-attention">
                 <div className="inline-note" data-tone="warning">
                   <IconAlertTriangle size={15} />
                   <span>{t("Sessions without a matching work directory: {0}. Their originals will be archived.", archiveOnly.length)}</span>
@@ -321,12 +310,13 @@ export function ExportView({
                     disabled={disabled}
                     onClick={() => onIncludeProject(path)}
                   >
-                    {project ? t("Add Git project") : t("Include project")} {pathName(path)}
+                    <span className="project-action-label">
+                      {project ? t("Add Git project") : t("Include project")} {pathName(path)}
+                    </span>
                   </Button>
                 ))}
-              </section>
+              </div>
             )}
-            <PreviewFileGroup label={t("Explicitly selected files")} paths={exportPreview.plan.files} />
 
             {exportPreview.plan.project && (
               <section className="review-project-card">
@@ -352,6 +342,8 @@ export function ExportView({
                 <PreviewFileGroup label={t("Uncommitted tracked changes")} paths={workspace.changes} tone="warning" />
               </section>
             ))}
+
+            <PreviewFileGroup label={t("Explicitly selected files")} paths={exportPreview.plan.files} />
 
             <PreviewFileGroup
               label={t("Tracked project files")}
@@ -422,7 +414,6 @@ export function ExportView({
       <header className="view-head">
         <div className="view-head-copy">
           <h1>{t("Export workspace")}</h1>
-          <p className="view-subtitle">{t("Select what to move, then preview and save a .zip or .age bundle.")}</p>
         </div>
         <div className="view-head-actions">
           <Button
@@ -514,7 +505,7 @@ export function ExportView({
                     >{t("Clear category")}</Button>
                   )}
                   {activeFiles.length > 0 && !allVisibleSelected && (
-                    <Button size="compact-xs" variant="light" onClick={selectVisibleInCategory}>{t("Select visible")}</Button>
+                    <Button size="compact-xs" variant="subtle" onClick={selectVisibleInCategory}>{t("Select visible")}</Button>
                   )}
                 </div>
               </div>
@@ -558,7 +549,7 @@ export function ExportView({
                       ).length;
 
                       return (
-                        <section key={groupKey} className="session-group-card">
+                        <section key={groupKey} className="session-group">
                           <div className="session-group-head">
                             <button
                               type="button"
@@ -598,7 +589,9 @@ export function ExportView({
                               variant="subtle"
                               onClick={() => toggleGroupFiles(group.sessions, allGroupSelected)}
                             >
-                              {allGroupSelected ? t("Clear group") : t("Select group")}
+                              {search
+                                ? (allGroupSelected ? t("Clear group matches") : t("Select group matches"))
+                                : (allGroupSelected ? t("Clear group") : t("Select group"))}
                             </Button>
                           </div>
 
@@ -638,12 +631,12 @@ export function ExportView({
                                             {file}
                                           </span>
                                           {checked && location && !location.within_codex_home && location.git_root && !projects.includes(location.git_root) && (
-                                            <span className="item-subpath">
+                                            <span className="item-warning">
                                               {t("Project association needed")}
                                             </span>
                                           )}
                                           {checked && location && !location.within_codex_home && !location.git_root && (
-                                            <span className="item-subpath">{t("No Git workspace discovered")}</span>
+                                            <span className="item-warning">{t("No Git workspace discovered")}</span>
                                           )}
                                         </span>
                                       }
@@ -816,7 +809,6 @@ export function ExportView({
               <div className="inspector-empty">
                 <IconPackage size={24} />
                 <strong>{t("Nothing selected")}</strong>
-                <p>{t("Choose the projects or files you want to move.")}</p>
                 <Button
                   size="xs"
                   variant="subtle"
@@ -826,6 +818,25 @@ export function ExportView({
               </div>
             ) : (
               <div className="inspector-groups">
+                {selected.memories.length > 0 && !encrypt && (
+                  <div className="inline-note" data-tone="warning">
+                    <IconAlertTriangle size={15} />
+                    <span>{t("Memory files can contain private information. An encrypted bundle is recommended.")}</span>
+                  </div>
+                )}
+                {projectSuggestions.length > 0 && (
+                  <div className="inline-note" data-tone="warning">
+                    <div className="inspector-suggestions">
+                      <span>{t("Add the suggested projects to resume the selected sessions.")}</span>
+                      {projectSuggestions.map(path => (
+                        <Button key={path} size="compact-xs" variant="subtle" title={path} disabled={disabled}
+                          onClick={() => onIncludeProject(path)}>
+                          <span className="project-action-label">{t("Use {0}", pathName(path))}</span>
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {CATEGORIES.map(([key, title]) => {
                   const items = selected[key];
                   if (!items.length) return null;
@@ -905,25 +916,6 @@ export function ExportView({
           </div>
 
           <div className="inspector-footer">
-            {selected.memories.length > 0 && !encrypt && (
-              <div className="inline-note" data-tone="warning">
-                <IconAlertTriangle size={15} />
-                <span>{t("Memory files can contain private information. An encrypted bundle is recommended.")}</span>
-              </div>
-            )}
-            {projectSuggestions.length > 0 && (
-              <div className="inline-note" data-tone="warning">
-                <div>
-                  <div>{t("Add the suggested projects to resume the selected sessions.")}</div>
-                  {projectSuggestions.map(path => (
-                    <Button key={path} size="compact-xs" variant="subtle" title={path} disabled={disabled}
-                      onClick={() => onIncludeProject(path)}>
-                      {t("Use {0}", pathName(path))}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            )}
             {encryptionControls}
             <Button fullWidth disabled={!count || disabled || (encrypt && !isValidRecipient(recipient))} onClick={onPreview}>{t("Preview export")}</Button>
           </div>

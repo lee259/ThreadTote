@@ -1,4 +1,9 @@
 /* Sync Specific */
+.sync-stage-summary {
+  display: grid;
+  gap: 8px;
+}
+
 .sync-warning-box {
   padding: 12px 14px;
   border-radius: 9px;
@@ -41,7 +46,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 4px 12px;
-  padding: 9px 12px;
+  padding: 7px 10px;
 }
 
 .sync-change + .sync-change {
@@ -89,12 +94,13 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .sync-change-error {
   grid-column: 1 / -1;
   font-size: 12px;
-  color: var(--warning-ink);
+  color: var(--danger-ink);
   overflow-wrap: anywhere;
 }
 
@@ -118,4 +124,10 @@
 .backup-path-row code {
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 740px) {
+  .sync-change {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

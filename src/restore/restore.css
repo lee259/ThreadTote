@@ -20,11 +20,8 @@
 }
 
 .verify-panel {
-  margin-top: 4px;
-  padding: 14px 16px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  background: var(--bg-subtle);
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -38,7 +35,7 @@
   gap: 10px 14px;
 }
 
-.verify-panel-head h3 {
+.verify-panel h3 {
   margin: 0;
   font-size: 14px;
   font-weight: 650;
@@ -48,6 +45,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .cli-path-chip {
@@ -90,4 +88,34 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.restore-session-meta {
+  display: grid;
+  flex: 1 1 230px;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.restore-session-meta .mono {
+  color: var(--ink-muted);
+}
+
+.verify-group-note {
+  padding: 8px 12px;
+}
+
+.restore-error-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.restore-error-copy h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.restore-error-copy p {
+  margin: 4px 0 0;
 }

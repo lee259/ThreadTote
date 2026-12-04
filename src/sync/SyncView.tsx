@@ -59,6 +59,7 @@ function SyncChanges({ report, applied }: { report: SyncReport; applied: boolean
   const written = new Set(report.applied);
   const writeErrors = new Map(report.errors?.map(error => [error.id, error.reason]));
   const readErrors = new Map(report.verification?.failed.map(error => [error.id, error.reason]));
+  const readable = new Set(report.verification?.verified.map(item => item.id));
   const rows = SYNC_ORDER.flatMap(action =>
     report.sessions.filter(session => session.action === action),
   );
@@ -74,18 +75,15 @@ function SyncChanges({ report, applied }: { report: SyncReport; applied: boolean
         const writes = session.action === "new" || session.action === "fast_forward";
         const writeError = writeErrors.get(session.id);
         const readError = readErrors.get(session.id);
+        const didWrite = written.has(session.id);
         const label =
           applied && writes
-            ? written.has(session.id)
+            ? didWrite
               ? t("Written")
               : t("Write failed")
             : t(SYNC_LABELS[session.action]);
-        const attention = Boolean(
-          writeError ||
-            readError ||
-            session.action === "conflict" ||
-            session.action === "unmapped",
-        );
+        const attention = session.action === "conflict" || session.action === "unmapped" || session.action === "target_ahead";
+        const tone = applied && writes ? (didWrite ? "success" : "danger") : attention ? "warning" : "neutral";
 
         return (
           <li key={session.id} className="sync-change">
@@ -101,17 +99,15 @@ function SyncChanges({ report, applied }: { report: SyncReport; applied: boolean
             <div className="sync-change-status">
               <span
                 className="pill"
-                data-tone={attention ? "warning" : writes ? "accent" : "neutral"}
+                data-tone={tone}
               >
                 {label}
               </span>
-              {readError && (
-                <span className="pill" data-tone="warning">{t("Verification failed")}</span>
-              )}
+              {readable.has(session.id) && <span className="pill" data-tone="success">{t("Codex readable")}</span>}
+              {readError && <span className="pill" data-tone="danger">{t("Verification failed")}</span>}
             </div>
-            {(writeError || readError) && (
-              <span className="sync-change-error">{errorText(writeError || readError || "")}</span>
-            )}
+            {writeError && <span className="sync-change-error">{errorText(writeError)}</span>}
+            {readError && <span className="sync-change-error">{errorText(readError)}</span>}
           </li>
         );
       })}
@@ -158,6 +154,10 @@ export function SyncView({
     (!bundleEncrypted || Boolean(identityPath));
 
   const showConfirmAction = Boolean(syncPreview && (canWriteSync || syncUnchangedCount > 0));
+  const hasResultIssues = Boolean(syncResult && (
+    syncResult.verification_error || syncResult.verification?.failed.length || syncResult.errors?.length ||
+    syncResult.sessions.some(item => item.action === "conflict" || item.action === "unmapped" || item.action === "target_ahead")
+  ));
 
   return (
     <section className="view-shell" aria-label={t("Sync Codex sessions")}>
@@ -214,17 +214,17 @@ export function SyncView({
                 </div>
               ) : syncPreview ? (
                 <>
-                  <div className="stage-header-row">
+                  <div className="sync-stage-summary">
                     <div className="stage-title-group">
                       <h2 tabIndex={-1} ref={syncHeading}>{t("Session sync preview")}</h2>
                       <span className="view-subtitle tabular">{t("Sessions: {0} · To write: {1}", previewSessions.length, syncNewCount + syncUpdateCount)}</span>
                     </div>
                     <div className="metric-pills">
                       {syncNewCount > 0 && (
-                        <span className="pill" data-tone="accent">{t("New: {0}", syncNewCount)}</span>
+                        <span className="pill" data-tone="neutral">{t("New: {0}", syncNewCount)}</span>
                       )}
                       {syncUpdateCount > 0 && (
-                        <span className="pill" data-tone="accent">{t("Updates: {0}", syncUpdateCount)}</span>
+                        <span className="pill" data-tone="neutral">{t("Updates: {0}", syncUpdateCount)}</span>
                       )}
                       {syncAttentionCount > 0 && (
                         <span className="pill" data-tone="warning">{t("Needs attention: {0}", syncAttentionCount)}</span>
@@ -245,12 +245,12 @@ export function SyncView({
                 <>
                   <div className="stage-header-row">
                     <div className="stage-title-group">
-                      <span className="status-badge-icon" data-tone="success">
-                        <IconCheck size={15} />
+                      <span className="status-badge-icon" data-tone={hasResultIssues ? "warning" : "success"}>
+                        {hasResultIssues ? <IconAlertTriangle size={15} /> : <IconCheck size={15} />}
                       </span>
                       <h2 tabIndex={-1} ref={syncHeading}>{t("Session sync result")}</h2>
                     </div>
-                    <span className="pill" data-tone="success">{t("Sessions written: {0}.", syncResult.applied?.length ?? 0)}</span>
+                    <span className="pill" data-tone={syncResult.applied?.length ? "success" : "neutral"}>{t("Sessions written: {0}.", syncResult.applied?.length ?? 0)}</span>
                   </div>
 
                   {syncResult.verification_error && (
@@ -266,8 +266,6 @@ export function SyncView({
                   {syncResult.verification && (
                     <div className="verify-summary" role="status">{t("Codex readable: {0} · Verification failed: {1}", syncResult.verification.verified.length, syncResult.verification.failed.length)}</div>
                   )}
-
-                  <SyncChanges report={syncResult} applied />
 
                   {syncResult.backup_directory && (
                     <div className="backup-disclosure">
@@ -305,6 +303,7 @@ export function SyncView({
                       )}
                     </div>
                   )}
+                  <SyncChanges report={syncResult} applied />
                 </>
               ) : (
                 <div className="stage-empty-body">
@@ -318,36 +317,37 @@ export function SyncView({
                 </div>
               )}
             </div>
-
-            <footer className="stage-footer">
-              <span className="stage-footer-note">
-                {syncPreview && canWriteSync
-                  ? t("Close any Codex instance using this folder before confirming.")
-                  : t("Sync affects sessions in the bundle and backs up files before updating them.")}
-              </span>
-              <div className="stage-footer-actions">
-                {showConfirmAction ? (
-                  <>
-                    <Button
-                      variant="default"
-                      leftSection={<IconRefresh size={14} />}
-                      disabled={disabled}
-                      onClick={onPreview}
-                    >{t("Refresh preview")}</Button>
-                    <Button disabled={disabled} onClick={onApply}>
-                      {canWriteSync ? t("Confirm sync") : t("Verify existing sessions")}
-                    </Button>
-                  </>
-                ) : (
-                  <Button disabled={disabled || !canPreview} onClick={onPreview}>
-                    {syncError || syncResult || syncPreview ? t("Refresh preview") : t("Preview sync")}
-                  </Button>
-                )}
-              </div>
-            </footer>
           </div>
         </div>
       </div>
+      <footer className="stage-footer">
+        <div className="stage-footer-content">
+          {syncPreview && canWriteSync && (
+            <span className="stage-footer-note">
+              {t("Close any Codex instance using this folder before confirming.")}
+            </span>
+          )}
+          <div className="stage-footer-actions">
+            {showConfirmAction ? (
+              <>
+                <Button
+                  variant="subtle"
+                  leftSection={<IconRefresh size={14} />}
+                  disabled={disabled}
+                  onClick={onPreview}
+                >{t("Refresh preview")}</Button>
+                <Button disabled={disabled} onClick={onApply}>
+                  {canWriteSync ? t("Confirm sync") : t("Verify existing sessions")}
+                </Button>
+              </>
+            ) : (
+              <Button variant={syncResult ? "default" : "filled"} disabled={disabled || !canPreview} onClick={onPreview}>
+                {syncError || syncResult || syncPreview ? t("Refresh preview") : t("Preview sync")}
+              </Button>
+            )}
+          </div>
+        </div>
+      </footer>
     </section>
   );
 }

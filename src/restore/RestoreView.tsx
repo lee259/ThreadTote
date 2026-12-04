@@ -1,6 +1,7 @@
 import "./restore.css";
 import { useLanguage } from "../i18n/i18n";
 import { Button, CopyButton } from "@mantine/core";
+import { type RefObject, useEffect, useRef } from "react";
 import { RouteCard } from "../shared/RouteCard";
 import { formatSize, pathName } from "../shared/format";
 import {
@@ -17,9 +18,12 @@ export interface RestoreViewProps {
   paths: { bundle: string; identity: string; destination: string };
   bundleEncrypted: boolean;
   restorePreview?: RestoreReport;
+  restoreError?: string;
+  restoreHeading: RefObject<HTMLHeadingElement | null>;
   restored?: RestoreReport;
   configuration?: ConfigurationPlan;
   sessionCheck?: SessionVerification;
+  sessionCheckError?: string;
   memoryCheck?: MemoryVerification;
   codexBin?: string;
   disabled: boolean;
@@ -99,12 +103,17 @@ function MemoryPanel({ stores, check, onVerify, onPickCodex, codexBin, disabled 
   );
 }
 
-function CopyCommand({ command, label, ariaLabel }: { command: string; label: string; ariaLabel?: string }) {
+function CopyCommand({ command, label, ariaLabel, primary = false }: {
+  command: string;
+  label: string;
+  ariaLabel?: string;
+  primary?: boolean;
+}) {
   const { t } = useLanguage();
   return (
     <CopyButton value={command}>
       {({ copied, copy }) => (
-        <Button size="xs" variant="default" onClick={copy} aria-label={copied ? undefined : ariaLabel}>
+        <Button size="xs" variant={primary ? "light" : "default"} onClick={copy} aria-label={copied ? undefined : ariaLabel}>
           {copied ? t("Copied") : label}
         </Button>
       )}
@@ -228,9 +237,12 @@ export function RestoreView({
   paths,
   bundleEncrypted,
   restorePreview,
+  restoreError,
+  restoreHeading,
   restored,
   configuration,
   sessionCheck,
+  sessionCheckError,
   memoryCheck,
   codexBin,
   disabled,
@@ -250,10 +262,15 @@ export function RestoreView({
   onReset,
 }: RestoreViewProps) {
   const { t, errorText } = useLanguage();
+  const verificationSummary = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (sessionCheck || sessionCheckError) verificationSummary.current?.focus();
+  }, [sessionCheck, sessionCheckError]);
   const canPreview =
     Boolean(paths.bundle) &&
     Boolean(paths.destination) &&
     (!bundleEncrypted || Boolean(paths.identity));
+  const needsVerification = Boolean(restored?.native_candidates?.length && !sessionCheck);
 
   return (
     <section className="view-shell" aria-label={t("Restore bundle")}>
@@ -269,7 +286,7 @@ export function RestoreView({
 
       <div className="flow-scroll">
         <div className="flow-container">
-          <RouteCard
+          {!restored && <RouteCard
             bundlePath={paths.bundle}
             bundleEncrypted={bundleEncrypted}
             destinationLabel={t("New restore folder")}
@@ -282,21 +299,29 @@ export function RestoreView({
             onPickDestination={onPickDestination}
             onPickIdentity={onPickIdentity}
             onOpenKeyModal={onOpenKeyModal}
-          />
+          />}
 
           <div className="stage-card">
-            {restorePreview ? (
+            {restoreError ? (
+              <div className="stage-body" role="alert">
+                <div className="inline-note" data-tone="warning">
+                  <IconAlertTriangle size={17} />
+                  <div className="restore-error-copy">
+                    <h2 tabIndex={-1} ref={restoreHeading}>{t("Restore needs attention")}</h2>
+                    <p>{restoreError}</p>
+                  </div>
+                </div>
+              </div>
+            ) : restorePreview ? (
               <>
                 <div className="stage-body">
                   <div className="stage-header-row">
                     <div className="stage-title-group">
-                      <h2>{t("Restore preview")}</h2>
-                      <span className="pill" data-tone="accent">{t("Files: {0}", restorePreview.selected_files.length)}</span>
+                      <h2 tabIndex={-1} ref={restoreHeading}>{t("Restore preview")}</h2>
+                      <span className="pill" data-tone="neutral">{t("Files: {0}", restorePreview.selected_files.length)}</span>
                     </div>
-                    <span className="mono stage-dest-path" title={restorePreview.destination}>
-                      {restorePreview.destination}
-                    </span>
                   </div>
+                  <div className="mono stage-dest-banner">{restorePreview.destination}</div>
 
                   {(restorePreview.native_candidates?.length || restorePreview.archive_only?.length) ? (
                     <div className="verify-results">
@@ -341,18 +366,6 @@ export function RestoreView({
                   )}
                 </div>
 
-                <footer className="stage-footer">
-                  <span className="stage-footer-note">{t("Restore writes to a separate folder and keeps the bundle intact.")}</span>
-                  <div className="stage-footer-actions">
-                    <Button
-                      variant="default"
-                      leftSection={<IconRefresh size={14} />}
-                      disabled={disabled}
-                      onClick={onPreview}
-                    >{t("Refresh preview")}</Button>
-                    <Button disabled={disabled} onClick={onConfirm}>{t("Confirm restore")}</Button>
-                  </div>
-                </footer>
               </>
             ) : restored ? (
               <>
@@ -362,7 +375,7 @@ export function RestoreView({
                       <span className="status-badge-icon" data-tone="success">
                         <IconCheck size={15} />
                       </span>
-                      <h2>{t("Restore complete")}</h2>
+                      <h2 tabIndex={-1} ref={restoreHeading}>{t("Restore complete")}</h2>
                     </div>
                     <Button
                       size="xs"
@@ -378,8 +391,9 @@ export function RestoreView({
                   </div>
 
                   <div className="metric-pills">
+                    <span className="pill" data-tone="success">{t("Files restored: {0}", restored.selected_files.length)}</span>
                     {!sessionCheck && restored.native_candidates?.length ? (
-                      <span className="pill" data-tone="accent">{t("Awaiting verification: {0}", restored.native_candidates.length)}</span>
+                      <span className="pill" data-tone="neutral">{t("Awaiting verification: {0}", restored.native_candidates.length)}</span>
                     ) : null}
                     {restored.archive_only?.length ? (
                       <span className="pill" data-tone="neutral">{t("Archived originals: {0}", restored.archive_only.length)}</span>
@@ -415,7 +429,7 @@ export function RestoreView({
                             disabled={disabled}
                             onClick={onPickCodex}
                           >{t("Choose Codex CLI")}</Button>
-                          <Button size="xs" disabled={disabled} onClick={onVerify}>{t("Verify with Codex")}</Button>
+                          {sessionCheck && <Button size="xs" variant="default" disabled={disabled} onClick={onVerify}>{t("Verify with Codex")}</Button>}
                         </div>
                       </div>
 
@@ -425,22 +439,32 @@ export function RestoreView({
                         </div>
                       )}
 
+                      {sessionCheckError && (
+                        <div className="inline-note" data-tone="warning" role="alert" tabIndex={-1} ref={verificationSummary}>
+                          <IconAlertTriangle size={15} />
+                          <span className="item-preview-path">{sessionCheckError}</span>
+                        </div>
+                      )}
+
                       {sessionCheck && (
                         <div className="verify-results">
-                          <div className="verify-summary" role="status">{t("Codex verified: {0} · Failed: {1}", sessionCheck.verified.length, sessionCheck.failed.length)}</div>
+                          <div className="verify-summary" role="status" tabIndex={-1} ref={verificationSummary}>{t("Codex readable: {0} · Verification failed: {1}", sessionCheck.verified.length, sessionCheck.failed.length)}</div>
                           {sessionCheck.codex_client && (
                             <div className="cli-path-chip mono">{sessionCheck.codex_client}</div>
                           )}
                           {sessionCheck.verified.length > 0 && (
                             <div className="verify-group">
                               <div className="verify-group-head">{t("Verified sessions")}</div>
-                              <p className="view-subtitle">{t("History is readable. Run a resume command to continue, and sign in or configure your provider if prompted.")}</p>
+                              <p className="view-subtitle verify-group-note">{t("History is readable. Run a resume command to continue, and sign in or configure your provider if prompted.")}</p>
                               <ul className="mono-file-list" aria-label={t("Verified sessions")}>
                                 {sessionCheck.verified.map(item => (
                                   <li key={item.id} className="restore-resume-item">
-                                    <span className="mono" title={item.id}>{t("{0} · Turns: {1}", item.name || item.id, item.turns_truncated ? `${item.turns}+` : item.turns)}</span>
+                                    <div className="restore-session-meta">
+                                      {item.name && <strong>{item.name}</strong>}
+                                      <span className="mono">{t("{0} · Turns: {1}", item.id, item.turns_truncated ? `${item.turns}+` : item.turns)}</span>
+                                    </div>
                                     {item.resume_command && (
-                                      <CopyCommand command={item.resume_command} label={t("Copy resume command")} ariaLabel={t("Copy resume command for {0}", item.id)} />
+                                      <CopyCommand primary command={item.resume_command} label={t("Copy resume command")} ariaLabel={t("Copy resume command for {0}", item.id)} />
                                     )}
                                   </li>
                                 ))}
@@ -512,28 +536,35 @@ export function RestoreView({
                   </span>
                   <div className="stage-empty-copy">
                     <h2>{t("Prepare to restore")}</h2>
-                    <p> {t("Restored files are stored under")}{" "}
-                      <code className="mono">project/</code>、<code className="mono">codex/</code>、
-                      <code className="mono">original/</code> {t("and")}{" "}
-                      <code className="mono">shared/skills/</code>。
-                    </p>
+                    <p>{canPreview
+                      ? t("Paths are ready. Preview to check the bundle.")
+                      : t("Choose a bundle and a new restore folder above.")}</p>
                   </div>
                 </div>
-                <footer className="stage-footer">
-                  <span className="stage-footer-note">
-                    {canPreview
-                      ? t("Paths are ready. Preview to check the bundle.")
-                      : t("Choose a bundle and a new restore folder above.")}
-                  </span>
-                  <div className="stage-footer-actions">
-                    <Button disabled={!canPreview || disabled} onClick={onPreview}>{t("Preview restore")}</Button>
-                  </div>
-                </footer>
               </>
             )}
           </div>
         </div>
       </div>
+      {(!restored || needsVerification) && (
+        <footer className="stage-footer">
+          <div className="stage-footer-content">
+            {restorePreview && <span className="stage-footer-note">{t("Restore writes to a separate folder and keeps the bundle intact.")}</span>}
+            <div className="stage-footer-actions">
+              {restorePreview ? (
+                <>
+                  <Button variant="subtle" leftSection={<IconRefresh size={14} />} disabled={disabled} onClick={onPreview}>{t("Refresh preview")}</Button>
+                  <Button disabled={disabled} onClick={onConfirm}>{t("Confirm restore")}</Button>
+                </>
+              ) : needsVerification ? (
+                <Button disabled={disabled} onClick={onVerify}>{t("Verify with Codex")}</Button>
+              ) : (
+                <Button disabled={!canPreview || disabled} onClick={onPreview}>{restoreError && canPreview ? t("Refresh preview") : t("Preview restore")}</Button>
+              )}
+            </div>
+          </div>
+        </footer>
+      )}
     </section>
   );
 }

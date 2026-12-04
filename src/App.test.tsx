@@ -562,7 +562,7 @@ describe("桌面迁移", () => {
       continue_command: "CODEX_HOME=/tmp/restored/codex codex -C /tmp/restored/project",
     });
     api.openRestoredProject.mockResolvedValue(undefined);
-    api.verifyRestoredSessions.mockResolvedValue({
+    api.verifyRestoredSessions.mockRejectedValueOnce("Codex CLI unavailable").mockResolvedValue({
       verified: [{ id: "example-id", turns: 1, resume_command: resume }],
       failed: [],
       archive_only: ["archive-id"],
@@ -577,13 +577,17 @@ describe("桌面迁移", () => {
     await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
     await screen.findByRole("list", { name: "恢复后仅保留原档" });
     await user.click(await screen.findByRole("button", { name: "确认恢复" }));
-    await screen.findByText(/已恢复到 \/tmp\/restored/);
+    await screen.findByRole("heading", { name: "恢复完成" });
+    expect(screen.getByText("/tmp/restored")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "打开项目" }));
     await waitFor(() => expect(api.openRestoredProject).toHaveBeenCalledWith("/tmp/restored"));
     await user.click(screen.getByRole("button", { name: "复制启动命令" }));
     expect(await navigator.clipboard.readText()).toBe("CODEX_HOME=/tmp/restored/codex codex -C /tmp/restored/project");
     await user.click(screen.getByRole("button", { name: "用 Codex 验证" }));
-    await screen.findByText("Codex 可读取 1 个会话，失败 0 个。");
+    const verificationError = await screen.findByRole("alert");
+    expect(within(verificationError).getByText("Codex CLI unavailable")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "用 Codex 验证" }));
+    await screen.findByText("Codex 可读取 1 个会话，验证失败 0 个。");
     await user.click(screen.getByRole("button", { name: "复制续用命令 example-id" }));
     expect(await navigator.clipboard.readText()).toBe(resume);
     expect(api.verifyRestoredSessions).toHaveBeenCalledWith(
@@ -594,6 +598,29 @@ describe("桌面迁移", () => {
       ["/tmp/move.zip", undefined, "/tmp/restored"],
       ["/tmp/move.zip", undefined, "/tmp/restored", "restore-plan"],
     ]);
+  });
+
+  it("恢复预览失效后显示原因，重新预览并确认新计划", async () => {
+    const user = userEvent.setup();
+    api.bundleEncrypted.mockResolvedValue(false);
+    api.pick.mockResolvedValueOnce("/tmp/move.zip").mockResolvedValueOnce("/tmp/restored");
+    const report = { destination: "/tmp/restored", selected_files: [], plan_id: "new-plan" };
+    api.restore.mockResolvedValueOnce({ ...report, plan_id: "old-plan" })
+      .mockRejectedValueOnce("迁移包已变化，请重新预览")
+      .mockResolvedValue(report);
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: "导入并恢复" }));
+    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await user.click(screen.getByRole("button", { name: "设置位置" }));
+    await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
+    await user.click(await screen.findByRole("button", { name: "确认恢复" }));
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("迁移包已变化，请重新预览")).toBeTruthy();
+    expect(document.activeElement).toBe(within(alert).getByRole("heading"));
+    expect(screen.queryByRole("button", { name: "确认恢复" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "重新预览" }));
+    await user.click(await screen.findByRole("button", { name: "确认恢复" }));
+    expect(api.restore.mock.calls.map(call => call[3])).toEqual([undefined, "old-plan", undefined, "new-plan"]);
   });
 
   it("错误私钥阻止导入，改选后仅在预览完成时可恢复", async () => {
@@ -635,7 +662,8 @@ describe("桌面迁移", () => {
     await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
     await screen.findByText("shared/skills/keep-skill/SKILL.md");
     await user.click(screen.getByRole("button", { name: "确认恢复" }));
-    await screen.findByText("已恢复到 /tmp/restored");
+    await screen.findByRole("heading", { name: "恢复完成" });
+    expect(screen.getByText("/tmp/restored")).toBeTruthy();
     expect(api.restore.mock.calls.map(call => call[3])).toEqual([
       undefined,
       undefined,
@@ -664,6 +692,30 @@ describe("桌面迁移", () => {
     expect(keep.checked).toBe(false);
     expect(skip.checked).toBe(false);
     expect(screen.getByText("已选 0 项")).toBeTruthy();
+  });
+
+  it("搜索结果中的会话批选只影响本组匹配项", async () => {
+    const user = userEvent.setup();
+    const inventory = await api.inventory();
+    const matching = "sessions/matching.jsonl";
+    const other = "sessions/other.jsonl";
+    api.inventory.mockResolvedValue({
+      ...inventory,
+      sessions: [matching, other],
+      session_projects: [{ project: "/work/example-project", sessions: [matching, other] }],
+    });
+    render(<DesktopApp />);
+
+    await user.click(await screen.findByRole("tab", { name: /^Codex 会话/ }));
+    await user.click(screen.getByRole("checkbox", { name: other }));
+    const filter = screen.getByRole("textbox", { name: "筛选候选项" });
+    await user.type(filter, "matching");
+    await user.click(screen.getByRole("button", { name: "全选本组匹配项" }));
+    expect(screen.getByRole("checkbox", { name: matching })).toHaveProperty("checked", true);
+    await user.click(screen.getByRole("button", { name: "取消本组匹配项" }));
+    expect(screen.getByRole("checkbox", { name: matching })).toHaveProperty("checked", false);
+    await user.clear(filter);
+    expect(screen.getByRole("checkbox", { name: other })).toHaveProperty("checked", true);
   });
 
   it("加密公钥格式不合法时显示实时行内校验提示", async () => {
