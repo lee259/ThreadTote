@@ -1,4 +1,12 @@
 export const zhCN: Readonly<Record<string, string>> = {
+  "Linked Git checkout": "已关联的 Git 仓库",
+  "Matching commit {0} on {1}": "分支 {1} 与迁移包的基准提交一致：{0}",
+  "Incoming project files and changes are saved in {0}.": "来源项目的文件和改动保存在 {0}。",
+  "Local changes kept in the checkout": "目标仓库保留的本地改动",
+  "Sessions can resume in a checkout at the bundled commit.": "可关联与迁移包基准提交一致的仓库，在该仓库中续接会话。",
+  "Remove link": "取消关联",
+  "Change checkout": "更换仓库",
+  "Link existing checkout": "关联已有 Git 仓库",
   "Include Codex reconnect checklist": "包含 Codex 重连清单",
   "Codex reconnect checklist": "Codex 重连清单",
   "Use the isolated Codex home to reinstall plugins, reconnect MCP, and review hooks.": "在隔离的 Codex 目录中重新安装插件、重连 MCP 并审查 Hooks。",

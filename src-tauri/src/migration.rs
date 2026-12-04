@@ -19,6 +19,7 @@ mod configuration;
 mod continuation;
 mod history;
 mod item_preview;
+mod linked_project;
 mod memory;
 mod reconnect;
 mod references;
@@ -100,6 +101,8 @@ struct Entry {
 #[derive(Serialize, Deserialize)]
 struct Manifest {
     format: u32,
+    #[serde(default)]
+    source_os: String,
     codex_home: String,
     project: Option<Project>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -805,7 +808,8 @@ fn export_plan_id(
         .map(|(name, entry)| (name, &entry.sha256, entry.bytes, entry.mode))
         .collect::<Vec<_>>();
     plan_id(json!([
-        "export-v1",
+        "export-v2",
+        env::consts::OS,
         selected.codex,
         project,
         workspaces,
@@ -847,6 +851,7 @@ pub fn export(
     };
     let mut manifest = Manifest {
         format,
+        source_os: env::consts::OS.into(),
         codex_home: path_name(&selected.codex)?,
         project,
         workspaces,
@@ -1124,14 +1129,34 @@ fn rebase_path(value: &str, old: &str, new: &Path) -> Option<String> {
     path_name(&dest).ok()
 }
 
+fn rebase_source_path(value: &str, old: &str, new: &Path, source_os: &str) -> Option<String> {
+    fn macos_private_alias(path: &str) -> &str {
+        if let Some(alias) = path.strip_prefix("/private") {
+            if matches!(
+                alias.strip_prefix('/').and_then(|path| path.split('/').next()),
+                Some("tmp" | "var" | "etc")
+            ) {
+                return alias;
+            }
+        }
+        path
+    }
+
+    if source_os == "macos" {
+        // Resolve the source OS's system aliases without consulting the receiving filesystem.
+        return rebase_path(macos_private_alias(value), macos_private_alias(old), new);
+    }
+    rebase_path(value, old, new)
+}
+
 fn restore_sessions(
     stage: &Path,
     dest: &Path,
     manifest: &Manifest,
     references: &references::Targets,
+    projects: &continuation::ProjectPaths,
 ) -> Result<()> {
     let codex = dest.join("codex");
-    let projects = continuation::project_paths(manifest, dest);
     let original = stage.join("original");
     for relative in discover(&original, &SESSION_ROOTS, true)? {
         let source = original.join(&relative);
@@ -1139,7 +1164,15 @@ fn restore_sessions(
         rewrite_session(
             &source,
             &target,
-            |path| continuation::map_session_cwd(path, &manifest.codex_home, &codex, &projects),
+            |path| {
+                continuation::map_session_cwd(
+                    path,
+                    &manifest.codex_home,
+                    &codex,
+                    projects,
+                    &manifest.source_os,
+                )
+            },
             true,
             Some(references),
         )?;
@@ -1325,7 +1358,7 @@ pub fn restore(
     dest: PathBuf,
     approved_plan: Option<&str>,
 ) -> Result<Value> {
-    restore_with_relinks(bundle, key, dest, approved_plan, BTreeMap::new())
+    restore_with_relinks(bundle, key, dest, approved_plan, BTreeMap::new(), None)
 }
 
 pub fn load_restore_report(dest: &Path) -> Result<Value> {
@@ -1352,9 +1385,15 @@ pub fn load_restore_report(dest: &Path) -> Result<Value> {
         return Err("The restore folder moved or does not match its restore report".into());
     }
     let project = continuation::restored_project_directory(&dest, 0).ok();
-    let cwd = project.as_deref().unwrap_or(&dest);
     report["project_directory"] = json!(project);
-    report["continue_command"] = json!(continuation::codex_command(&codex_home, cwd, None, None)?);
+    let cwd = project.as_deref().unwrap_or(&dest);
+    if project.is_none() && report["linked_checkout"].is_object() {
+        if let Some(fields) = report.as_object_mut() {
+            fields.remove("continue_command");
+        }
+    } else {
+        report["continue_command"] = json!(continuation::codex_command(&codex_home, cwd, None, None)?);
+    }
     memory::refresh_launch_commands(&mut report, &dest, cwd)?;
     Ok(report)
 }
@@ -1365,6 +1404,7 @@ pub fn restore_with_relinks(
     dest: PathBuf,
     approved_plan: Option<&str>,
     relinks: BTreeMap<String, PathBuf>,
+    existing_project: Option<PathBuf>,
 ) -> Result<Value> {
     let relinks = references::resolve_relinks(&relinks)?;
     let leaf = dest
@@ -1378,9 +1418,21 @@ pub fn restore_with_relinks(
     let bundle = bundle.canonicalize()?;
     let mut snapshot = tempfile()?;
     let (digest, _) = hash_copy(&mut fs::File::open(&bundle)?, &mut snapshot)?;
-    let plan_id = plan_id(json!(["restore-v2", bundle, dest, digest, relinks]))?;
+    let linked = existing_project
+        .as_deref()
+        .map(|path| linked_project::inspect(path, &dest))
+        .transpose()?;
+    let plan_id = if let Some(project) = &linked {
+        plan_id(json!(["restore-linked-v1", bundle, dest, digest, relinks, project]))?
+    } else {
+        plan_id(json!(["restore-v2", bundle, dest, digest, relinks]))?
+    };
     if approved_plan.is_some_and(|approved| approved != plan_id) {
-        return Err("The bundle or restore destination changed. Refresh the preview.".into());
+        return Err(if linked.is_some() {
+            "The bundle, restore destination, or linked checkout changed. Refresh the preview."
+        } else {
+            "The bundle or restore destination changed. Refresh the preview."
+        }.into());
     }
     snapshot.rewind()?;
     let mut archive = open_bundle_file(snapshot, key)?;
@@ -1389,10 +1441,20 @@ pub fn restore_with_relinks(
         .then(|| tempdir_in(&base))
         .transpose()?;
     let manifest = verify(&mut archive, stage.as_ref().map(TempDir::path))?;
+    if let Some(linked) = &linked {
+        let primary = manifest.project.as_ref()
+            .ok_or("The bundle has no primary Git workspace to link")?;
+        if linked.head != primary.head {
+            return Err("The existing checkout must be at the same commit as the bundled workspace.".into());
+        }
+    }
+    let projects = continuation::project_paths(&manifest, &dest, linked.as_ref().map(|item| item.path.as_path()));
     let (native_candidates, archive_only) =
-        continuation::bundle_sessions(&mut archive, &manifest, &dest)?;
+        continuation::bundle_sessions(&mut archive, &manifest, &dest, &projects)?;
     let codex_home = dest.join("codex");
-    let project_directory = manifest.project.as_ref().map(|_| dest.join("project"));
+    let project_directory = manifest.project.as_ref().map(|_| {
+        linked.as_ref().map(|item| item.path.clone()).unwrap_or_else(|| dest.join("project"))
+    });
     let memory_stores = memory::bundle_report(
         &mut archive,
         &manifest.files,
@@ -1415,7 +1477,8 @@ pub fn restore_with_relinks(
         .map(|(index, project)| {
             json!({
                 "source": project.cwd, "branch": project.branch, "head": project.head,
-                "destination": dest.join(workspace_prefix(index)).join("project"),
+                "destination": if index == 0 { project_directory.clone() }
+                    else { Some(dest.join(workspace_prefix(index)).join("project")) },
             })
         })
         .collect::<Vec<_>>();
@@ -1433,10 +1496,15 @@ pub fn restore_with_relinks(
         "source_project": manifest.project.as_ref().map(|repo| &repo.cwd),
         "session_rewrite_version": 2,
         "workspaces": workspaces,
+        "linked_checkout": linked.as_ref().map(|item| json!({
+            "path": item.path, "head": item.head, "branch": item.branch,
+            "changes": item.changes, "snapshot_directory": dest.join("project"),
+        })),
         "configuration": configuration,
         "dependencies": dependencies,
         "references": reference_plan,
         "reference_source_home": manifest.codex_home,
+        "reference_source_os": manifest.source_os,
         "reference_files": references.files(),
         "session_status": if !native_candidates.is_empty() { "pending_native_verification" }
             else if !archive_only.is_empty() { "archive_only" }
@@ -1461,15 +1529,10 @@ pub fn restore_with_relinks(
                 Some(project),
             )?;
         }
-        let command = continuation::codex_command(
-            &codex_home,
-            project_directory.as_deref().unwrap_or(&dest),
-            None,
-            None,
-        )?;
-        report["continue_command"] = json!(command);
+        let cwd = project_directory.as_deref().unwrap_or(&dest);
+        report["continue_command"] = json!(continuation::codex_command(&codex_home, cwd, None, None)?);
         fs::create_dir_all(stage.path().join("codex"))?;
-        restore_sessions(stage.path(), &dest, &manifest, &references)?;
+        restore_sessions(stage.path(), &dest, &manifest, &references, &projects)?;
         references.restore_documents(stage.path(), &manifest)?;
         restore_skills(stage.path(), &mut report)?;
         memory::archive_inactive(stage.path(), &memory_stores)?;
@@ -1477,6 +1540,11 @@ pub fn restore_with_relinks(
             stage.path().join("restore-report.json"),
             serde_json::to_vec_pretty(&report)?,
         )?;
+        if let Some(linked) = &linked {
+            if linked_project::inspect(&linked.path, &dest)? != *linked {
+                return Err("The bundle, restore destination, or linked checkout changed. Refresh the preview.".into());
+            }
+        }
         #[cfg(unix)]
         fs::create_dir(&dest)?;
         if let Err(error) = fs::rename(stage.path(), &dest) {

@@ -1,4 +1,6 @@
-use super::{disk_file, parts, rebase_path, session_meta_record, split_absolute, Manifest, Result};
+use super::{
+    disk_file, parts, rebase_source_path, session_meta_record, split_absolute, Manifest, Result,
+};
 use regex::{Captures, Regex};
 use serde_json::{json, Value};
 use std::{
@@ -59,6 +61,7 @@ pub(super) struct Targets {
     files: BTreeMap<String, PathBuf>,
     artifacts: BTreeSet<String>,
     codex: String,
+    source_os: String,
     destination: PathBuf,
 }
 
@@ -88,6 +91,7 @@ impl Targets {
             files,
             artifacts,
             codex: manifest.codex_home.clone(),
+            source_os: manifest.source_os.clone(),
             destination: destination.to_path_buf(),
         }
     }
@@ -116,6 +120,7 @@ impl Targets {
             files,
             artifacts,
             codex: codex.into(),
+            source_os: report["reference_source_os"].as_str().unwrap_or_default().into(),
             destination: dest.to_path_buf(),
         })
     }
@@ -126,7 +131,9 @@ impl Targets {
 
     fn destination(&self, path: &str) -> Option<PathBuf> {
         self.files.get(path).cloned().or_else(|| {
-            let relative = rebase_path(path, &self.codex, Path::new(""))?.replace('\\', "/");
+            let relative =
+                rebase_source_path(path, &self.codex, Path::new(""), &self.source_os)?
+                    .replace('\\', "/");
             self.artifacts
                 .get(&relative)
                 .map(|name| self.destination.join("codex").join(name))

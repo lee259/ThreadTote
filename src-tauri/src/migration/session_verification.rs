@@ -49,6 +49,8 @@ pub(super) fn verify_sessions(
     let mut failed = Vec::new();
     let mut codex_client = None;
     if !native_candidates.is_empty() {
+        let report: Value = serde_json::from_reader(fs::File::open(disk_file(dest, "restore-report.json")?)?)?;
+        let linked = super::linked_project::from_report(&report, dest);
         let codex = dest.join("codex");
         let mut files = BTreeMap::<_, Vec<_>>::new();
         for path in discover(&codex, &SESSION_ROOTS, true)? {
@@ -66,7 +68,9 @@ pub(super) fn verify_sessions(
             match files.remove(&id).as_deref() {
                 Some([(relative, file, cwd)]) => {
                     let cwd = Path::new(cwd);
-                    if !cwd.is_dir() || !cwd.canonicalize().is_ok_and(|path| path.starts_with(dest))
+                    if !cwd.is_dir() || !cwd.canonicalize().is_ok_and(|path| {
+                        path.starts_with(dest) || linked.as_ref().is_some_and(|root| path.starts_with(root))
+                    })
                     {
                         failed.push(json!({ "id": id, "reason": "The session working directory was not restored or has moved", "cwd": cwd }));
                         continue;

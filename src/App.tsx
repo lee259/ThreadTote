@@ -58,7 +58,7 @@ export function App() {
   const [generatedRecipient, setGeneratedRecipient] = useState("");
   const [generatedIdentity, setGeneratedIdentity] = useState("");
 
-  const [paths, setPaths] = useState({ bundle: "", identity: "", destination: "" });
+  const [paths, setPaths] = useState({ bundle: "", identity: "", destination: "", project: "" });
   const [bundleEncrypted, setBundleEncrypted] = useState(false);
   const [incomingBundle, setIncomingBundle] = useState<string>();
   const [restorePreview, setRestorePreview] = useState<RestoreReport>();
@@ -167,12 +167,12 @@ export function App() {
     setView("restore");
     setSettingsOpen(false);
     setKeyModalOpen(false);
-    setPaths({ bundle: "", identity: "", destination: "" });
+    setPaths({ bundle: "", identity: "", destination: "", project: "" });
     void work(t("Checking the bundle…"), () => loadBundle(incomingBundle));
   }, [incomingBundle, disabled]);
 
   function setRestorePath(key: keyof typeof paths, value: string) {
-    setPaths(previous => ({ ...previous, [key]: value }));
+    setPaths(previous => ({ ...previous, ...(key === "bundle" ? { project: "" } : {}), [key]: value }));
     if (key === "bundle") setRelinks({});
     setConfiguration(undefined);
     setRestorePreview(undefined);
@@ -196,8 +196,9 @@ export function App() {
     setRestorePreview(undefined);
     setRestoreError(undefined);
     const args = [paths.bundle, identity, paths.destination] as const;
-    setRestorePreview(await (Object.keys(links).length
-      ? desktop.restore(...args, undefined, links)
+    setRestorePreview(await (paths.project
+      ? desktop.restore(...args, undefined, links, paths.project)
+      : Object.keys(links).length ? desktop.restore(...args, undefined, links)
       : desktop.restore(...args)));
   }
 
@@ -483,6 +484,8 @@ export function App() {
             disabled={disabled}
             onPickBundle={() => void pickRestorePath("bundle", "restore")}
             onPickDestination={() => void pickRestorePath("destination", "restore")}
+            onPickProject={() => void pickRestorePath("project", "restore")}
+            onClearProject={() => setRestorePath("project", "")}
             onPickIdentity={() => void pickRestorePath("identity", "restore")}
             onPickCodex={() => void pickCodexCli()}
             onOpenKeyModal={() => setKeyModalOpen(true)}
@@ -513,7 +516,9 @@ export function App() {
                 if (!restorePreview) return;
                 setRestorePreview(undefined);
                 const args = [paths.bundle, bundleEncrypted ? paths.identity : undefined, paths.destination, restorePreview.plan_id] as const;
-                const result = await (Object.keys(relinks).length ? desktop.restore(...args, relinks) : desktop.restore(...args));
+                const result = await (paths.project
+                  ? desktop.restore(...args, relinks, paths.project)
+                  : Object.keys(relinks).length ? desktop.restore(...args, relinks) : desktop.restore(...args));
                 setConfiguration(undefined);
                 setRestored(result);
                 setSessionCheck(undefined);

@@ -152,9 +152,10 @@ async fn restore(
     dest: PathBuf,
     approved_plan: Option<String>,
     relinks: Option<std::collections::BTreeMap<String, PathBuf>>,
+    existing_project: Option<PathBuf>,
 ) -> Result<Value, String> {
     work(move || migration::restore_with_relinks(
-        bundle, identity, dest, approved_plan.as_deref(), relinks.unwrap_or_default(),
+        bundle, identity, dest, approved_plan.as_deref(), relinks.unwrap_or_default(), existing_project,
     )).await
 }
 

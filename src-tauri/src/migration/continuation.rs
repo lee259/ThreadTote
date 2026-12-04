@@ -1,4 +1,4 @@
-use super::{disk_file, rebase_path, session_meta_record, Manifest, Result, Selected};
+use super::{disk_file, rebase_source_path, session_meta_record, Manifest, Result, Selected};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -18,7 +18,7 @@ pub(super) fn git_root(cwd: &str) -> Option<PathBuf> {
 
 pub(super) type ProjectPaths = BTreeMap<String, PathBuf>;
 
-pub(super) fn project_paths(manifest: &Manifest, dest: &Path) -> ProjectPaths {
+pub(super) fn project_paths(manifest: &Manifest, dest: &Path, linked: Option<&Path>) -> ProjectPaths {
     manifest
         .project
         .iter()
@@ -27,7 +27,10 @@ pub(super) fn project_paths(manifest: &Manifest, dest: &Path) -> ProjectPaths {
         .map(|(index, project)| {
             (
                 project.cwd.clone(),
-                dest.join(super::workspace_prefix(index)).join("project"),
+                linked
+                    .filter(|_| index == 0)
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| dest.join(super::workspace_prefix(index)).join("project")),
             )
         })
         .collect()
@@ -38,15 +41,16 @@ pub(super) fn map_session_cwd(
     source_codex: &str,
     codex: &Path,
     projects: &ProjectPaths,
+    source_os: &str,
 ) -> Option<String> {
     projects
         .iter()
         .filter_map(|(root, target)| {
-            rebase_path(path, root, target).map(|value| (root.len(), value))
+            rebase_source_path(path, root, target, source_os).map(|value| (root.len(), value))
         })
         .max_by_key(|(length, _)| *length)
         .map(|(_, value)| value)
-        .or_else(|| rebase_path(path, source_codex, codex))
+        .or_else(|| rebase_source_path(path, source_codex, codex, source_os))
 }
 
 pub(super) fn export_sessions(
@@ -68,7 +72,14 @@ pub(super) fn export_sessions(
     let mut git_roots = BTreeMap::new();
     let mut sessions = Vec::new();
     for (path, id, cwd) in records {
-        let mapped = map_session_cwd(&cwd, &source_codex, Path::new("codex"), &projects).is_some();
+        let mapped = map_session_cwd(
+            &cwd,
+            &source_codex,
+            Path::new("codex"),
+            &projects,
+            std::env::consts::OS,
+        )
+        .is_some();
         let suggested_project = if mapped {
             None
         } else {
@@ -96,9 +107,9 @@ pub(super) fn bundle_sessions(
     archive: &mut ZipArchive<fs::File>,
     manifest: &Manifest,
     destination: &Path,
+    projects: &ProjectPaths,
 ) -> Result<(Vec<String>, Vec<String>)> {
     let codex = destination.join("codex");
-    let projects = project_paths(manifest, destination);
     let mut native = Vec::new();
     let mut archived = Vec::new();
     for (name, entry) in &manifest.files {
@@ -110,7 +121,14 @@ pub(super) fn bundle_sessions(
         let mut line = Vec::new();
         reader.read_until(b'\n', &mut line)?;
         let (id, cwd) = session_meta_record(Path::new(path), &serde_json::from_slice(&line)?)?;
-        let mapped = map_session_cwd(&cwd, &manifest.codex_home, &codex, &projects).is_some();
+        let mapped = map_session_cwd(
+            &cwd,
+            &manifest.codex_home,
+            &codex,
+            projects,
+            &manifest.source_os,
+        )
+        .is_some();
         if mapped {
             native.push(id);
         } else {
@@ -124,6 +142,10 @@ pub fn restored_project_directory(destination: &Path, index: usize) -> Result<Pa
     let destination = destination.canonicalize()?;
     let report = disk_file(&destination, "restore-report.json")?;
     let report: Value = serde_json::from_reader(fs::File::open(report)?)?;
+    if index == 0 && report["linked_checkout"].is_object() {
+        return super::linked_project::from_report(&report, &destination)
+            .ok_or_else(|| "The linked Git checkout has moved or is no longer available.".into());
+    }
     let project = destination
         .join(super::workspace_prefix(index))
         .join("project");

@@ -46,7 +46,7 @@ export const desktop: Desktop = {
     const identity = await save({ title: t("Save the receiving private key"), defaultPath: "threadtote.key" });
     return identity ? invoke<{ identity: string; recipient: string }>("generate_key", { identity }) : null;
   },
-  restore: (bundle, identity, dest, approvedPlan, relinks) => invoke<RestoreReport>("restore", { bundle, identity, dest, approvedPlan, relinks }),
+  restore: (bundle, identity, dest, approvedPlan, relinks, existingProject) => invoke<RestoreReport>("restore", { bundle, identity, dest, approvedPlan, relinks, existingProject }),
   openRestoredProject: (dest, index) => invoke<void>("open_restored_project", { dest, index }),
   loadRestoreReport: dest => invoke<RestoreReport>("load_restore_report", { dest }),
   manageConfiguration: (dest, action, approvedPlan) => invoke<ConfigurationPlan>("manage_configuration", { dest, action, approvedPlan }),

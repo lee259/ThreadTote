@@ -1,4 +1,10 @@
 export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
+  "Choose the root of an existing Git checkout.": "请选择已有 Git 仓库的根目录。",
+  "Choose a restore folder outside the existing Git checkout.": "请选择已有 Git 仓库之外的恢复目录。",
+  "The bundle, restore destination, or linked checkout changed. Refresh the preview.": "迁移包、恢复目录或关联仓库已变化，请重新预览。",
+  "The bundle has no primary Git workspace to link": "迁移包没有可关联的首个 Git 工作区。",
+  "The existing checkout must be at the same commit as the bundled workspace.": "已有 Git 仓库的当前提交必须与迁移包的基准提交一致。",
+  "The linked Git checkout has moved or is no longer available.": "关联的 Git 仓库已移动或不可用。",
   "Invalid Codex dependency checklist": "Codex 重连清单无效",
   "Invalid merge target": "无效的合并目标",
   "A merge target must be a regular file": "合并目标必须是常规文件",

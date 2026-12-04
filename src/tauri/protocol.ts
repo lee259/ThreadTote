@@ -101,6 +101,13 @@ export interface RestoreReport {
   skills_need_link?: string[];
   codex_home?: string;
   project_directory?: string | null;
+  linked_checkout?: {
+    path: string;
+    head: string;
+    branch: string;
+    changes: string[];
+    snapshot_directory: string;
+  } | null;
   continue_command?: string;
   command_shell?: "posix" | "powershell";
   memory_stores?: MemoryStore[];
@@ -181,7 +188,7 @@ export interface Desktop {
   saveExport(selection: Selection, approvedPlan: string, recipient?: string): Promise<{ bundle: string } | null>;
   generateKey(): Promise<{ identity: string; recipient: string } | null>;
   bundleEncrypted(bundle: string): Promise<boolean>;
-  restore(bundle: string, identity: string | undefined, dest: string, approvedPlan?: string, relinks?: Record<string, string>): Promise<RestoreReport>;
+  restore(bundle: string, identity: string | undefined, dest: string, approvedPlan?: string, relinks?: Record<string, string>, existingProject?: string): Promise<RestoreReport>;
   openRestoredProject(dest: string, index?: number): Promise<void>;
   loadRestoreReport(dest: string): Promise<RestoreReport>;
   manageConfiguration(dest: string, action: ConfigurationAction, plan?: string): Promise<ConfigurationPlan>;

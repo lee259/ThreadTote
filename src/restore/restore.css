@@ -4,6 +4,10 @@
   overflow: hidden;
 }
 
+.restore-open-folder {
+  flex-shrink: 0;
+}
+
 .restore-file-head {
   padding: 8px 12px;
   background: var(--bg-subtle);
@@ -118,4 +122,7 @@
 
 .restore-error-copy p {
   margin: 4px 0 0;
+}
+.linked-checkout .mono-file-list li {
+  white-space: pre-wrap;
 }

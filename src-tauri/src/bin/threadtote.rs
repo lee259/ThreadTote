@@ -83,6 +83,9 @@ enum Action {
         /// Relink an absolute source reference to a file already on this device.
         #[arg(long, value_name = "SOURCE=FILE")]
         relink: Vec<String>,
+        /// Resume in an existing checkout at the bundled commit. Incoming changes stay in the restore folder.
+        #[arg(long, value_name = "GIT_ROOT")]
+        existing_project: Option<PathBuf>,
     },
     /// Preview, activate, or roll back settings in an isolated restore folder.
     Configuration {
@@ -221,12 +224,13 @@ fn run(cli: Cli) -> migration::Result<Value> {
             dest,
             apply,
             relink,
+            existing_project,
         } => {
             let relinks = relink.into_iter().map(|mapping| {
                 let (source, target) = mapping.split_once('=').ok_or("Use SOURCE=FILE for each reference")?;
                 Ok((source.to_owned(), PathBuf::from(target)))
             }).collect::<migration::Result<_>>()?;
-            migration::restore_with_relinks(bundle, identity, dest, apply.as_deref(), relinks)
+            migration::restore_with_relinks(bundle, identity, dest, apply.as_deref(), relinks, existing_project)
         }
         Action::Configuration { dest, action, apply } => migration::manage_configuration(dest, action, apply.as_deref()),
         Action::Sync {

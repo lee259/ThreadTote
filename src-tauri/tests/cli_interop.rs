@@ -17,7 +17,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> migration::Result<Self> {
-        let temp = tempfile::tempdir()?;
+        Self::from_temp(tempfile::tempdir()?)
+    }
+
+    fn from_temp(temp: tempfile::TempDir) -> migration::Result<Self> {
         let home = temp.path().canonicalize()?;
         let skills = home.join(".agents/skills");
         let codex = home.join(".codex");
@@ -576,6 +579,148 @@ fn git_fixture(root: &Path, commands: &[&[&str]]) -> migration::Result<()> {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+    Ok(())
+}
+
+#[test]
+fn links_checkout_without_overwriting_either_worktree() -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    let project = fixture.home.join("source");
+    fs::create_dir(&project)?;
+    fs::write(project.join("tracked.txt"), "base\n")?;
+    git_fixture(&project, &[
+        &["init", "-b", "source"],
+        &["add", "."],
+        &["-c", "user.name=QA", "-c", "user.email=qa@example.test", "commit", "-m", "base"],
+    ])?;
+    git_fixture(&fixture.home, &[&["clone", "source", "existing"]])?;
+    let existing = fixture.home.join("existing");
+    fs::write(project.join("tracked.txt"), "source edits\n")?;
+    fs::write(project.join("local.txt"), "incoming\n")?;
+    fs::write(existing.join("tracked.txt"), "target edits\n")?;
+    git_fixture(&existing, &[&["add", "tracked.txt"]])?;
+    fs::write(existing.join("local.txt"), "target\n")?;
+    let id = "0bc5d32f-3aed-4b5e-affe-b9791385c835";
+    let session = format!("sessions/rollout-2026-12-04T00-00-00-{id}.jsonl");
+    fs::create_dir(fixture.codex.join("sessions"))?;
+    let meta = json!({"type":"session_meta","payload":{"id":id,"cwd":project}});
+    fs::write(fixture.codex.join(&session), format!("{meta}\n"))?;
+    fixture.export(&[
+        "--session", &session, "--project", project.to_str().unwrap(), "--project-file", "local.txt",
+    ], "move.zip");
+    let args = ["restore", "move.zip", "--dest", "restored", "--existing-project", "existing"];
+    let preview = fixture.ok(&args);
+    let restored = fixture.home.join("restored");
+    assert!(!restored.exists());
+    assert_eq!(preview["linked_checkout"]["path"], json!(existing));
+    assert_eq!(preview["linked_checkout"]["head"], preview["project"]);
+    assert_eq!(preview["linked_checkout"]["changes"], json!(["M  tracked.txt", "?? local.txt"]));
+    fs::write(existing.join("local.txt"), "changed since preview\n")?;
+    let approve = |plan| [args.as_slice(), &["--apply", plan]].concat();
+    let stale = fixture.cli(&approve(plan_id(&preview)));
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("Refresh the preview"));
+    assert!(!restored.exists());
+    let report = fixture.ok(&approve(plan_id(&fixture.ok(&args))));
+    assert_eq!(report["native_candidates"], json!([id]));
+    assert_eq!(report["project_directory"], json!(existing));
+    assert_eq!(fs::read_to_string(existing.join("tracked.txt"))?, "target edits\n");
+    assert_eq!(fs::read_to_string(existing.join("local.txt"))?, "changed since preview\n");
+    assert_eq!(fs::read_to_string(restored.join("project/tracked.txt"))?, "source edits\n");
+    assert_eq!(fs::read_to_string(restored.join("project/local.txt"))?, "incoming\n");
+    assert_eq!(migration::restored_project_directory(&restored, 0)?, existing);
+    let record: Value = serde_json::from_str(&fs::read_to_string(restored.join("codex").join(session))?)?;
+    assert_eq!(record["payload"]["cwd"], json!(existing));
+    let synced = fixture.ok(&["sync", "move.zip", "--dest", "restored", "--workspace", "0"]);
+    assert_eq!(synced["sessions"][0]["action"], "unchanged");
+    git_fixture(&existing, &[
+        &["-c", "user.name=QA", "-c", "user.email=qa@example.test", "commit", "-m", "different head"],
+    ])?;
+    let wrong_commit = fixture.cli(&["restore", "move.zip", "--dest", "another", "--existing-project", "existing"]);
+    assert!(!wrong_commit.status.success());
+    assert!(String::from_utf8_lossy(&wrong_commit.stderr).contains("same commit"));
+    assert!(!fixture.home.join("another").exists());
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn restores_sessions_recorded_with_the_macos_tmp_alias() -> migration::Result<()> {
+    let fixture = Fixture::from_temp(tempfile::tempdir_in("/tmp")?)?;
+    let project = fixture.home.join("project");
+    let subdirectory = project.join("nested");
+    fs::create_dir_all(&subdirectory)?;
+    fs::write(subdirectory.join("tracked.txt"), "base\n")?;
+    git_fixture(
+        &project,
+        &[
+            &["init", "-b", "test"],
+            &["add", "."],
+            &[
+                "-c",
+                "user.name=QA",
+                "-c",
+                "user.email=qa@example.test",
+                "commit",
+                "-m",
+                "base",
+            ],
+        ],
+    )?;
+    let attachment = fixture.codex.join("attachments/example.png");
+    fs::create_dir_all(attachment.parent().unwrap())?;
+    fs::write(&attachment, "fixture")?;
+    fs::create_dir_all(fixture.codex.join("sessions"))?;
+    let id = "0bc5d32f-3aed-4b5e-affe-b9791385c835";
+    let session = format!("sessions/rollout-2026-12-04T00-00-00-{id}.jsonl");
+    let cwd = Path::new("/").join(subdirectory.strip_prefix("/private")?);
+    let linked_file = Path::new("/").join(attachment.strip_prefix("/private")?);
+    let original = [
+        json!({"type":"session_meta","payload":{"id":id,"cwd":cwd}}),
+        json!({"type":"turn_context","payload":{"cwd":cwd}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"user","content":[
+            {"type":"input_text","text":format!("[attachment]({})", linked_file.display())}
+        ]}}),
+    ]
+    .iter()
+    .map(|record| format!("{record}\n"))
+    .collect::<String>();
+    fs::write(fixture.codex.join(&session), &original)?;
+    let selection = [
+        "--session",
+        &session,
+        "--artifact",
+        "attachments/example.png",
+        "--project",
+        project.to_str().unwrap(),
+    ];
+    let mut args = vec!["export"];
+    args.extend(selection);
+    let preview = fixture.ok(&args);
+    assert_eq!(
+        preview["session_plan"][0]["status"],
+        "pending_native_verification"
+    );
+    fixture.export(&selection, "alias.zip");
+    fs::rename(&project, fixture.home.join("offline-project"))?;
+    let preview = fixture.ok(&["restore", "alias.zip", "--dest", "restored"]);
+    assert_eq!(preview["native_candidates"], json!([id]));
+    let report = fixture.restore("alias.zip", "restored");
+    assert_eq!(report["native_candidates"], json!([id]));
+    assert_eq!(report["references"][0]["status"], "linked");
+    let restored = fixture.home.join("restored");
+    assert_eq!(
+        fs::read_to_string(restored.join("original").join(&session))?,
+        original
+    );
+    let rewritten = fs::read_to_string(restored.join("codex").join(&session))?;
+    let mut records = rewritten.lines().map(serde_json::from_str::<Value>);
+    let expected_cwd = json!(restored.join("project/nested"));
+    assert_eq!(records.next().unwrap()?["payload"]["cwd"], expected_cwd);
+    assert_eq!(records.next().unwrap()?["payload"]["cwd"], expected_cwd);
+    assert!(rewritten.contains(&*restored.join("codex/attachments/example.png").to_string_lossy()));
+    let sync = fixture.ok(&["sync", "alias.zip", "--dest", "restored"]);
+    assert_eq!(sync["sessions"][0]["action"], "unchanged");
     Ok(())
 }
 

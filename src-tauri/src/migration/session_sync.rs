@@ -107,7 +107,6 @@ pub fn sync_with_options(
     }
 
     let codex = dest.join("codex");
-    let project = dest.join("project");
     // Match the normalization used when this folder was originally restored.
     let portable_history = report["session_rewrite_version"] == 2;
     let source_project = match report.get("source_project") {
@@ -118,9 +117,8 @@ pub fn sync_with_options(
         None => None,
     };
     let mut mappings = super::continuation::ProjectPaths::new();
-    if let Some(root) = source_project {
-        if project.canonicalize().is_ok_and(|path| path == project)
-            && manifest.project.as_ref().is_none_or(|entry| {
+    if let (Some(root), Ok(project)) = (source_project, super::restored_project_directory(&dest, 0)) {
+        if manifest.project.as_ref().is_none_or(|entry| {
                 entry.cwd == root || manifest.workspaces.iter().any(|entry| entry.cwd == root)
             })
         {
@@ -194,6 +192,7 @@ pub fn sync_with_options(
             &manifest.codex_home,
             &codex,
             &mappings,
+            &manifest.source_os,
         )
     };
     for relative in incoming {

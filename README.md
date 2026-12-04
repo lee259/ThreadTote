@@ -27,6 +27,8 @@ Install ThreadTote on both devices. For this walkthrough, use a Codex session th
 
 If ThreadTote can't find Codex, click **Choose Codex CLI** and select the executable. If your session is under **Archive-only sessions** in the export preview, go back and include its Git project. A session needs a mapped working directory to be resumable.
 
+If the receiving device already has the repository, choose **Link existing checkout** in the restore view, or pass `--existing-project /path/to/checkout` on both CLI restore commands. This links the primary workspace when the existing checkout's HEAD matches the bundled commit. Resume commands open the existing checkout. Incoming project files and uncommitted changes stay in `project/` under the new restore folder, and the existing worktree and index are preserved.
+
 Anyone with the ZIP can read its contents. For sensitive data, generate a key pair in **Receiving keys** on the new device, send the public key to the old device, and export an encrypted `.age` bundle. On the new device, select the matching private key when restoring.
 
 ## Install

@@ -153,6 +153,37 @@ describe("桌面迁移", () => {
     expect(await navigator.clipboard.readText()).toBe(command);
   });
 
+  it("关联已有仓库后，预览和确认使用同一个目标", async () => {
+    const user = userEvent.setup();
+    api.bundleEncrypted.mockResolvedValue(false);
+    api.pick.mockImplementation(async kind => {
+      if (kind === "bundle") return "/tmp/move.zip";
+      if (kind === "destination") return "/tmp/restored";
+      if (kind === "project") return "/work/existing";
+      return null;
+    });
+    api.restore.mockResolvedValue({
+      destination: "/tmp/restored",
+      selected_files: [],
+      plan_id: "linked-plan",
+      linked_checkout: {
+        path: "/work/existing", head: "matching-head", branch: "work",
+        changes: ["M  tracked.txt"], snapshot_directory: "/tmp/restored/project",
+      },
+    });
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: "导入并恢复" }));
+    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await user.click(await screen.findByRole("button", { name: "关联已有 Git 仓库" }));
+    await user.click(screen.getByRole("button", { name: "设置位置" }));
+    await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
+    expect(await screen.findByText("来源项目的文件和改动保存在 /tmp/restored/project。")).toBeTruthy();
+    expect(screen.getByRole("list", { name: "目标仓库保留的本地改动" }).textContent).toContain("M  tracked.txt");
+    expect(api.restore).toHaveBeenLastCalledWith("/tmp/move.zip", undefined, "/tmp/restored", undefined, {}, "/work/existing");
+    await user.click(screen.getByRole("button", { name: "确认恢复" }));
+    expect(api.restore).toHaveBeenLastCalledWith("/tmp/move.zip", undefined, "/tmp/restored", "linked-plan", {}, "/work/existing");
+  });
+
   it("重绑缺失文件后携带新计划恢复，再单独确认配置启用", async () => {
     const user = userEvent.setup();
     const source = "/old/guide.pdf";

@@ -16,7 +16,7 @@ import {
 import type { ReconnectionCheck, ConfigurationAction, ConfigurationPlan, FileReference, MemoryStore, MemoryVerification, RestoreReport, SessionVerification } from "../tauri/protocol";
 
 export interface RestoreViewProps {
-  paths: { bundle: string; identity: string; destination: string };
+  paths: { bundle: string; identity: string; destination: string; project: string };
   bundleEncrypted: boolean;
   restorePreview?: RestoreReport;
   restoreError?: string;
@@ -32,6 +32,8 @@ export interface RestoreViewProps {
   disabled: boolean;
   onPickBundle: () => void;
   onPickDestination: () => void;
+  onPickProject: () => void;
+  onClearProject: () => void;
   onPickIdentity: () => void;
   onPickCodex: () => void;
   onOpenKeyModal: () => void;
@@ -236,6 +238,23 @@ function ConfigurationPanel({ files, plan, onPlan, disabled }: {
   );
 }
 
+function LinkedCheckout({ checkout }: { checkout: NonNullable<RestoreReport["linked_checkout"]> }) {
+  const { t } = useLanguage();
+  return (
+    <section className="verify-panel linked-checkout" aria-label={t("Linked Git checkout")}>
+      <div className="verify-panel-head">
+        <div>
+          <h3>{t("Linked Git checkout")}</h3>
+          <p className="view-subtitle item-preview-path">{checkout.path}</p>
+          <p className="view-subtitle">{t("Matching commit {0} on {1}", checkout.head, checkout.branch)}</p>
+        </div>
+      </div>
+      <p className="view-subtitle item-preview-path">{t("Incoming project files and changes are saved in {0}.", checkout.snapshot_directory)}</p>
+      <VerificationList label={t("Local changes kept in the checkout")} values={checkout.changes} />
+    </section>
+  );
+}
+
 export function RestoreView({
   paths,
   bundleEncrypted,
@@ -253,6 +272,8 @@ export function RestoreView({
   disabled,
   onPickBundle,
   onPickDestination,
+  onPickProject,
+  onClearProject,
   onPickIdentity,
   onPickCodex,
   onOpenKeyModal,
@@ -284,7 +305,7 @@ export function RestoreView({
           <h1>{t("Restore bundle")}</h1>
           <p className="view-subtitle">{t("Restore to a separate folder and keep your current setup intact.")}</p>
         </div>
-        <Button size="xs" variant="default" disabled={disabled} onClick={onOpenRestoreFolder}>
+        <Button className="restore-open-folder" size="xs" variant="default" disabled={disabled} onClick={onOpenRestoreFolder}>
           {t("Open existing restore folder")}
         </Button>
       </header>
@@ -305,6 +326,24 @@ export function RestoreView({
             onPickIdentity={onPickIdentity}
             onOpenKeyModal={onOpenKeyModal}
           />}
+          {!restored && paths.bundle && (
+            <div className="key-bar" data-ready>
+              <div className="key-bar-text">
+                {paths.project ? (
+                  <>
+                    <strong>{t("Linked Git checkout")}</strong>
+                    <span className="key-bar-path mono" title={paths.project}>{paths.project}</span>
+                  </>
+                ) : <span className="key-bar-hint">{t("Sessions can resume in a checkout at the bundled commit.")}</span>}
+              </div>
+              <div className="key-bar-actions">
+                {paths.project && <Button size="xs" variant="subtle" disabled={disabled} onClick={onClearProject}>{t("Remove link")}</Button>}
+                <Button size="xs" variant="default" disabled={disabled} onClick={onPickProject}>
+                  {paths.project ? t("Change checkout") : t("Link existing checkout")}
+                </Button>
+              </div>
+            </div>
+          )}
 
           <div className="stage-card">
             {restoreError ? (
@@ -327,6 +366,7 @@ export function RestoreView({
                     </div>
                   </div>
                   <div className="mono stage-dest-banner">{restorePreview.destination}</div>
+                  {restorePreview.linked_checkout && <LinkedCheckout checkout={restorePreview.linked_checkout} />}
 
                   {(restorePreview.native_candidates?.length || restorePreview.archive_only?.length) ? (
                     <div className="verify-results">
@@ -395,6 +435,7 @@ export function RestoreView({
                   <div className="mono stage-dest-banner" title={restored.destination}>
                     {restored.destination}
                   </div>
+                  {restored.linked_checkout && <LinkedCheckout checkout={restored.linked_checkout} />}
 
                   <div className="metric-pills">
                     <span className="pill" data-tone="success">{t("Files restored: {0}", restored.selected_files.length)}</span>
