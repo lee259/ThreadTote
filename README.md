@@ -4,12 +4,20 @@ Agent 搬家用于把选定的 Codex 会话、Skill、附件和一个 Git 工作
 
 ## 安装
 
-首发支持 **macOS Apple Silicon（arm64）**。在 Release 页面选择桌面端或 CLI，两者可以互读迁移包。
+首发预览支持 **macOS Apple Silicon（arm64）**。在 [GitHub Release](https://github.com/lee259/agent-move/releases) 下载桌面端或 CLI，两者可以互读迁移包。
 
 - **桌面端**下载 `AgentMove-0.1.0-macos-arm64.dmg`，打开后将「Agent 搬家」拖入「应用程序」。
 - **CLI** 下载 `agent-move-0.1.0-macos-arm64.tar.gz`，解压后运行 `./agent-move --version`。也可以把 `agent-move` 移到 `PATH` 中使用。
 
 下载安装包无需 Node.js 或 Rust。迁移 Git 项目时需要本机 Git。验证和续接会话时需要 Codex CLI。Release 同时提供 `SHA256SUMS`，可用 `shasum -a 256` 计算下载文件的摘要，与清单核对。
+
+### macOS 首次打开
+
+本预览版的桌面端和 CLI 使用临时签名，尚未使用 Developer ID 签名或经过 Apple 公证。
+
+1. 从本仓库的 Release 下载并核对 SHA-256，再尝试启动。
+2. 如果 macOS 仅提示无法验证开发者，且你确认信任来源，可按 [Apple 的单次允许说明](https://support.apple.com/zh-cn/102445) 在「系统设置 → 隐私与安全性」中选择「仍要打开」。如果系统报告文件已损坏或含有恶意软件，请停止安装。
+3. 如果下载的二进制无法运行，可以按下文从源码构建。
 
 许可证为 [MIT](LICENSE)。
 
@@ -23,7 +31,7 @@ pnpm start
 pnpm run build:desktop
 ```
 
-前端依赖锁定在 `pnpm-lock.yaml`，Rust 依赖锁定在 `src-tauri/Cargo.lock`。本地开发构建用于调试。发给用户的 macOS 安装包应使用发行签名并完成公证。
+前端依赖锁定在 `pnpm-lock.yaml`，Rust 依赖锁定在 `src-tauri/Cargo.lock`。运行 `pnpm start` 可以本地调试，运行 `pnpm run build:desktop` 可以生成本地安装包。
 
 CLI 可单独构建，仅需要 Rust 工具链，无需构建桌面界面。
 
