@@ -6,9 +6,9 @@
 
 [安装](#安装) · [桌面端快速上手](#桌面端快速上手) · [CLI 快速上手](#cli-快速上手) · [Claude Code](#续接-claude-code-会话)
 
-![ThreadTote 桌面端展示 Claude Code 会话、自动记忆和建议关联的 Git 工作区](docs/screenshots/claude-export-zh.png)
+![ThreadTote 桌面端演示选择 Claude Code 会话、关联 Git 工作区并预览导出](docs/brand/threadtote-preview-zh.gif)
 
-截图使用演示数据。本文介绍当前源码版，含 Claude Code 支持。下载 v0.2.0 Codex 预览版后，请参阅 [v0.2.0 使用说明](https://github.com/lee259/threadtote/blob/v0.2.0/README.zh-CN.md)。
+动图使用演示数据。本文介绍当前源码版，含 Claude Code 支持。下载 v0.2.0 Codex 预览版后，请参阅 [v0.2.0 使用说明](https://github.com/lee259/threadtote/blob/v0.2.0/README.zh-CN.md)。
 
 ## 桌面端快速上手
 
