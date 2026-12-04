@@ -1,7 +1,7 @@
 *.age
 *.key
 /dist/
+/release-artifacts/
 node_modules/
-desktop/dist/
 src-tauri/target/
 src-tauri/gen/
