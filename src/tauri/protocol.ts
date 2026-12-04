@@ -72,6 +72,8 @@ export type UpdateStatus =
 
 export interface Desktop {
   inventory(): Promise<Inventory>;
+  onBundleOpened(notify: () => void): Promise<() => void>;
+  takeOpenedBundle(): Promise<string | null>;
   checkUpdate(): Promise<UpdateStatus>;
   downloadUpdate(offer: Extract<UpdateStatus, { status: "available" }>): Promise<boolean>;
   pick(kind: Pick): Promise<string | null>;

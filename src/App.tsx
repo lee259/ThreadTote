@@ -18,7 +18,6 @@ import {
   IconRestore,
   IconSettings,
   IconSync,
-  IconTransfer,
 } from "./shared/icons";
 import { desktop } from "./tauri/native";
 import type {
@@ -28,6 +27,7 @@ import type {
 } from "./tauri/protocol";
 
 const SYNC_DESTINATION_KEY = "agent-move.last-sync-destination";
+const brandMark = new URL("../docs/brand/threadtote-mark.png", import.meta.url).href;
 
 const theme = createTheme({
   primaryColor: "blue",
@@ -53,6 +53,7 @@ export function App() {
 
   const [paths, setPaths] = useState({ bundle: "", identity: "", destination: "" });
   const [bundleEncrypted, setBundleEncrypted] = useState(false);
+  const [incomingBundle, setIncomingBundle] = useState<string>();
   const [restorePreview, setRestorePreview] = useState<RestoreReport>();
   const [restored, setRestored] = useState<RestoreReport>();
   const [sessionCheck, setSessionCheck] = useState<SessionVerification>();
@@ -108,6 +109,44 @@ export function App() {
     syncHeading.current?.focus({ preventScroll: true });
   }, [syncPreview, syncResult, syncError]);
 
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+
+    async function receiveBundle() {
+      if (!active) return;
+      try {
+        const path = await desktop.takeOpenedBundle();
+        if (path && active) setIncomingBundle(path);
+      } catch (error) {
+        if (active) setNotice({ text: errorText(String(error)), error: true });
+      }
+    }
+
+    void desktop.onBundleOpened(() => void receiveBundle()).then(stop => {
+      if (!active) return stop();
+      unlisten = stop;
+      // Read the pending path after subscribing to cover launches before the webview is ready.
+      void receiveBundle();
+    }).catch(error => {
+      if (active) setNotice({ text: errorText(String(error)), error: true });
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!incomingBundle || disabled) return;
+    setIncomingBundle(undefined);
+    setView("restore");
+    setSettingsOpen(false);
+    setKeyModalOpen(false);
+    setPaths({ bundle: "", identity: "", destination: "" });
+    void work(t("Checking the bundle…"), () => loadBundle(incomingBundle));
+  }, [incomingBundle, disabled]);
+
   function setRestorePath(key: keyof typeof paths, value: string) {
     setPaths(previous => ({ ...previous, [key]: value }));
     setRestorePreview(undefined);
@@ -121,6 +160,13 @@ export function App() {
   function rememberSyncDestination(path: string) {
     setSyncDestination(path);
     window.localStorage.setItem(SYNC_DESTINATION_KEY, path);
+  }
+
+  async function loadBundle(path: string) {
+    setRestorePath("bundle", "");
+    setBundleEncrypted(false);
+    setBundleEncrypted(await desktop.bundleEncrypted(path));
+    setRestorePath("bundle", path);
   }
 
   function pickRestorePath(
@@ -143,9 +189,8 @@ export function App() {
           return;
         }
         if (key === "bundle") {
-          setRestorePath("bundle", "");
-          setBundleEncrypted(false);
-          setBundleEncrypted(await desktop.bundleEncrypted(path));
+          await loadBundle(path);
+          return;
         }
         setRestorePath(key, path);
       },
@@ -211,9 +256,7 @@ export function App() {
     <div className="app-shell">
       <aside className="app-sidebar" aria-label={t("Main navigation")}>
         <div className="sidebar-brand">
-          <span className="brand-badge">
-            <IconTransfer size={16} />
-          </span>
+          <img className="brand-mark" src={brandMark} alt="" width={36} height={36} />
           <div className="brand-copy">
             <span className="brand-title">ThreadTote</span>
             <span className="brand-sub">{t("Workspace & session migration")}</span>

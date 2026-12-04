@@ -9,6 +9,8 @@ import { desktop } from "./tauri/native";
 vi.mock("./tauri/native", () => ({
   desktop: {
     inventory: vi.fn(),
+    onBundleOpened: vi.fn(),
+    takeOpenedBundle: vi.fn(),
     checkUpdate: vi.fn(),
     downloadUpdate: vi.fn(),
     pick: vi.fn(),
@@ -27,6 +29,8 @@ const api = vi.mocked(desktop);
 
 beforeEach(() => {
   vi.resetAllMocks();
+  api.onBundleOpened.mockResolvedValue(() => {});
+  api.takeOpenedBundle.mockResolvedValue(null);
   window.localStorage.clear();
   window.localStorage.setItem("agent-move.language", "zh-CN");
   document.documentElement.removeAttribute("data-mantine-color-scheme");
@@ -380,6 +384,40 @@ describe("桌面迁移", () => {
     expect(api.previewExport).toHaveBeenCalledTimes(1);
     expect(api.saveExport).toHaveBeenCalledWith(api.previewExport.mock.calls[0]![0], undefined);
     await screen.findByText(/已保存迁移包/);
+  });
+
+  it("冷启动交接的加密包自动进入恢复页，仍需选择私钥和恢复目录", async () => {
+    api.takeOpenedBundle.mockResolvedValueOnce("/tmp/接收 #1.age");
+    api.bundleEncrypted.mockResolvedValueOnce(true);
+    render(<DesktopApp />);
+
+    await screen.findByRole("heading", { name: "导入并恢复" });
+    await screen.findByText("接收 #1.age");
+    expect(screen.getByRole("button", { name: "预览恢复内容" })).toHaveProperty("disabled", true);
+    expect(api.bundleEncrypted).toHaveBeenCalledWith("/tmp/接收 #1.age");
+    expect(api.restore).not.toHaveBeenCalled();
+  });
+
+  it("运行中接收新包时清除上一个恢复目录", async () => {
+    const user = userEvent.setup();
+    const unopened = "/tmp/second.zip";
+    api.bundleEncrypted.mockResolvedValue(false);
+    api.pick.mockResolvedValueOnce("/tmp/first.zip").mockResolvedValueOnce("/tmp/old-folder");
+    render(<DesktopApp />);
+
+    await screen.findByRole("checkbox", { name: "keep-skill" });
+    await user.click(screen.getByRole("button", { name: "导入并恢复" }));
+    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await screen.findByText("first.zip");
+    await user.click(screen.getByRole("button", { name: "设置位置" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "预览恢复内容" })).toHaveProperty("disabled", false));
+    api.takeOpenedBundle.mockResolvedValueOnce(unopened);
+    api.onBundleOpened.mock.calls[0]![0]();
+
+    await screen.findByText("second.zip");
+    expect(screen.queryByText("old-folder")).toBeNull();
+    expect(screen.getByRole("button", { name: "预览恢复内容" })).toHaveProperty("disabled", true);
+    expect(api.restore).not.toHaveBeenCalled();
   });
 
   it("普通迁移包直接预览并恢复，无需私钥", async () => {

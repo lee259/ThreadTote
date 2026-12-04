@@ -966,6 +966,9 @@ fn read_bundle_header(file: &mut fs::File) -> Result<bool> {
 }
 
 pub fn bundle_encrypted(bundle: PathBuf) -> Result<bool> {
+    if !fs::metadata(&bundle)?.is_file() {
+        return Err("Choose a regular migration bundle file.".into());
+    }
     read_bundle_header(&mut fs::File::open(bundle)?)
 }
 

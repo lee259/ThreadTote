@@ -1,5 +1,6 @@
 import { currentLanguage, translate } from "../i18n/i18n";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { Desktop, ExportPreview, Inventory, ItemPreview, Pick, RestoreReport, SessionVerification, SyncReport, UpdateStatus } from "./protocol";
 
@@ -15,6 +16,8 @@ const pickers: Record<Pick, () => Promise<string | null>> = {
 
 export const desktop: Desktop = {
   inventory: () => invoke<Inventory>("inventory"),
+  onBundleOpened: notify => listen("bundle-opened", notify),
+  takeOpenedBundle: () => invoke<string | null>("take_opened_bundle"),
   checkUpdate: () => invoke<UpdateStatus>("check_update"),
   async downloadUpdate({ version, asset_name }) {
     const path = await save({

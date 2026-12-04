@@ -1,5 +1,6 @@
 use threadtote_desktop::migration::{self, Roots, Selection};
 use threadtote_desktop::update;
+use threadtote_desktop::handoff;
 use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
 use std::{io, path::PathBuf, process::ExitCode};
@@ -25,6 +26,8 @@ struct Cli {
 enum Action {
     /// List items available for export without writing files.
     Inventory,
+    /// Open a local migration bundle in ThreadTote Desktop on macOS.
+    Open { bundle: PathBuf },
     /// Check for a newer release. Use --apply to replace a standalone installation.
     Update {
         #[arg(long)]
@@ -121,6 +124,7 @@ fn run(cli: Cli) -> migration::Result<Value> {
     };
     match cli.command {
         Action::Inventory => migration::inventory(roots()?),
+        Action::Open { bundle } => handoff::open_bundle(bundle),
         Action::Update { apply: true } => update::apply_cli(),
         Action::Update { apply: false } => Ok(serde_json::to_value(update::check(update::Product::Cli)?)?),
         Action::Keygen { identity } => migration::generate_key(identity),

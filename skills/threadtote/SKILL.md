@@ -17,6 +17,8 @@ A normal ZIP exposes its contents to whoever receives it. For an encrypted expor
 
 ## Restore and resume on the receiving device
 
+If the user wants to continue in ThreadTote Desktop on the current Mac, run `threadtote open BUNDLE`. The app opens Restore bundle with the local file loaded. Let the user choose the restore folder and confirm in the app. If `open` is unavailable or the desktop app cannot be opened, give the user the exact local path to select in the app. Continue with the CLI workflow below when the user has chosen to restore through the CLI.
+
 1. Run `threadtote restore BUNDLE --dest NEW_FOLDER` to preview. For an encrypted bundle, pass `--identity LOCAL_KEY_PATH` in both preview and apply. Summarize the selected files, resumable candidates, and archive-only sessions.
 2. When authorized to restore, repeat the preview command with `--apply`. Keep the restored project and Codex environment in that new folder.
 3. Run `threadtote verify NEW_FOLDER`. Add `--codex-bin PATH` if the user has specified a Codex executable. Find the requested session in `verified` and return its exact `resume_command` for the user to run in a terminal. A session listed in `archive_only` or `failed` has no verified resume command. Exit code 3 can include a usable JSON report, so inspect it before summarizing the result.

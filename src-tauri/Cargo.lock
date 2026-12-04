@@ -4205,6 +4205,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tempfile",
  "unicode-normalization",
+ "url",
  "uuid",
  "walkdir",
  "zip",

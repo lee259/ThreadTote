@@ -5,7 +5,13 @@ use threadtote_desktop::update;
 use migration::{PreviewCategory, Roots, Selection};
 use serde_json::Value;
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager, State};
+#[cfg(target_os = "macos")]
+use tauri::Emitter;
+
+#[derive(Default)]
+struct PendingBundle(Mutex<Option<PathBuf>>);
 
 async fn work(
     task: impl FnOnce() -> migration::Result<Value> + Send + 'static,
@@ -151,9 +157,15 @@ async fn download_update(version: String, path: PathBuf) -> Result<Value, String
     .await
 }
 
+#[tauri::command]
+fn take_opened_bundle(pending: State<'_, PendingBundle>) -> Option<PathBuf> {
+    pending.0.lock().ok()?.take()
+}
+
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(PendingBundle::default())
         .invoke_handler(tauri::generate_handler![
             inventory,
             preview_item,
@@ -166,8 +178,26 @@ fn main() {
             open_restored_project,
             check_update,
             download_update,
+            take_opened_bundle,
             restore
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("Could not start ThreadTote");
+    app.run(|_app, _event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = _event {
+            let Some(path) = urls.iter().rev().find_map(threadtote_desktop::handoff::bundle_path) else {
+                return;
+            };
+            let pending = _app.state::<PendingBundle>();
+            if let Ok(mut bundle) = pending.0.lock() {
+                bundle.replace(path);
+            }
+            let _ = _app.emit_to("main", "bundle-opened", ());
+            if let Some(window) = _app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }
+    });
 }

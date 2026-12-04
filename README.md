@@ -1,5 +1,7 @@
 # ThreadTote
 
+<img src="docs/brand/threadtote-mark.png" width="88" height="88" alt="ThreadTote logo">
+
 English · [简体中文](README.zh-CN.md)
 
 **Resume your Codex session on another device.** ThreadTote bundles the session with your Git workspace, skills, and attachments. It runs locally as a desktop app or a scriptable CLI.
@@ -80,6 +82,8 @@ gh skill install /path/to/threadtote threadtote --from-local --agent codex --sco
 ```
 
 In Codex, try `$threadtote Export the Codex session for this Git project. Show me the preview first.`
+
+On macOS, with a CLI and desktop build that both support bundle handoff, use `threadtote open move.zip` to open **Restore bundle** with the local file selected. The skill can run this when you ask to continue in the desktop app. Choose a new restore folder, preview, and confirm in the app.
 
 ## What moves
 

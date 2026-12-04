@@ -1,5 +1,7 @@
 # ThreadTote
 
+<img src="docs/brand/threadtote-mark.png" width="88" height="88" alt="ThreadTote 标志">
+
 [English](README.md) · 简体中文
 
 **跨设备续接 Codex 会话。** ThreadTote 将会话、Git 工作区、Skill 和附件打包，在另一台设备上恢复后，可以接着原来的会话继续工作。
@@ -96,6 +98,8 @@ gh skill install /path/to/threadtote threadtote --from-local --agent codex --sco
 ```
 
 在 Codex 里试一句：`$threadtote 帮我导出这个 Git 项目的 Codex 会话，先给我看预览。`
+
+在 macOS 上，如果 CLI 和桌面端版本都支持交接，运行 `threadtote open move.zip` 会打开「导入并恢复」并选好本机的迁移包。你也可以让 Skill 执行这一步，接着在 App 里选恢复目录、预览并确认。
 
 ## 手动单向同步会话
 

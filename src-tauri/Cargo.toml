@@ -38,5 +38,6 @@ sha2 = "0.10"
 tempfile = "3"
 unicode-normalization = "0.1"
 uuid = "1"
+url = "2"
 walkdir = "2"
 zip = { version = "4", default-features = false, features = ["deflate"] }

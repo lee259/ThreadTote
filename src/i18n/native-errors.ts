@@ -1,4 +1,5 @@
 export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
+  "Choose a regular migration bundle file.": "请选择一个常规迁移包文件。",
   "Could not read ThreadTote release information from GitHub.": "无法从 GitHub 获取 ThreadTote 的发布信息。",
   "The update checksum is missing or invalid.": "更新包的校验和缺失或无效。",
   "Could not download the update from GitHub.": "无法从 GitHub 下载更新。",
