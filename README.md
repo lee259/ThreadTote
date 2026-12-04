@@ -29,7 +29,14 @@ Anyone with the ZIP can read its contents. For sensitive data, generate a key pa
 
 ## Install
 
-Download the [macOS preview](https://github.com/lee259/threadtote/releases) for **macOS on Apple Silicon (arm64)**. The desktop app and CLI use the same bundle format and can open each other's bundles.
+On **Apple Silicon Macs (arm64)**, install the CLI with Homebrew:
+
+```sh
+brew install lee259/threadtote/threadtote
+threadtote --version
+```
+
+Download the desktop app or the standalone CLI from the [macOS preview release](https://github.com/lee259/threadtote/releases). The desktop app and CLI use the same bundle format.
 
 | Download | Install |
 | --- | --- |
@@ -86,7 +93,7 @@ Use the `plan_id` from the preview and close any Codex instance using the destin
 ## Update ThreadTote
 
 - **Desktop:** Open **Settings → Updates → Check for updates**. Choose **Download update** to save the verified DMG. Open it, quit ThreadTote, and replace the copy in Applications.
-- **CLI:** Run `threadtote update` to check. For a standalone CLI installed from the release archive, run `threadtote update --apply` to verify the download and replace that executable. Use your package manager for installations it manages.
+- **CLI:** For Homebrew installations, run `brew upgrade lee259/threadtote/threadtote`. For a standalone CLI installed from the release archive, run `threadtote update` to check or `threadtote update --apply` to install.
 
 Both check published releases on GitHub when you request it. Downloads are available for macOS Apple Silicon and are checked against the release's `SHA256SUMS`.
 

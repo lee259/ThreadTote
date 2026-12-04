@@ -31,7 +31,14 @@
 
 ## 安装
 
-预览版支持 **macOS Apple Silicon（arm64）**。在 [GitHub Release](https://github.com/lee259/threadtote/releases) 下载桌面端或 CLI，两者可以互读迁移包。
+**Apple Silicon Mac（arm64）** 可通过 Homebrew 安装 CLI：
+
+```sh
+brew install lee259/threadtote/threadtote
+threadtote --version
+```
+
+桌面端和独立 CLI 可从 [GitHub Release](https://github.com/lee259/threadtote/releases) 下载，两者可以互读迁移包。
 
 - **桌面端**下载 `ThreadTote-0.2.0-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
 - **CLI** 下载 `threadtote-0.2.0-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`。也可以把 `threadtote` 移到 `PATH` 中使用。
@@ -110,7 +117,7 @@ threadtote sync next.zip --dest restored --apply PLAN_ID
 ## 更新 ThreadTote
 
 - **桌面端**打开「设置 → 更新 → 检查更新」。点「下载更新」保存校验过的 DMG，打开磁盘映像，退出 ThreadTote，再替换「应用程序」中的 App。
-- **CLI** 运行 `threadtote update` 检查版本。通过发行压缩包单独安装的 CLI，可以运行 `threadtote update --apply` 校验下载并替换当前可执行文件。通过包管理器安装的版本请用原包管理器更新。
+- **CLI** 通过 Homebrew 安装的版本运行 `brew upgrade lee259/threadtote/threadtote`。通过发行压缩包独立安装的版本运行 `threadtote update` 检查更新，或运行 `threadtote update --apply` 安装更新。
 
 两端均在你主动检查时读取 GitHub 已公开的发行版。在线更新包适用于 Apple Silicon Mac，下载会核对发行版中的 `SHA256SUMS`。
 
