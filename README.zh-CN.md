@@ -6,7 +6,7 @@
 
 [安装](#安装) · [桌面端快速上手](#桌面端快速上手) · [CLI 快速上手](#cli-快速上手) · [Claude Code](#续接-claude-code-会话)
 
-![动画示意如何选择会话，并在新设备上复制续接命令](docs/brand/threadtote-preview-zh.gif)
+![动画示意如何选择会话，并在新设备上复制续接命令](docs/brand/threadtote-session-handoff-zh.gif)
 
 [v0.3.0](https://github.com/lee259/threadtote/releases/tag/v0.3.0) 已支持迁移 Claude Code 会话、自动记忆和可移植偏好。
 

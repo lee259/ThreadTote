@@ -6,7 +6,7 @@ English · [简体中文](README.zh-CN.md)
 
 [Install](#install) · [Desktop quick start](#desktop-quick-start) · [CLI quick start](#cli-quick-start) · [Claude Code](#resume-a-claude-code-session) · [Report an issue](https://github.com/lee259/threadtote/issues)
 
-![Animated overview of choosing a session and copying its resume command on the new device](docs/brand/threadtote-preview-en.gif)
+![Animated overview of choosing a session and copying its resume command on the new device](docs/brand/threadtote-session-handoff-en.gif)
 
 Claude Code session migration, auto memory, and portable preferences are available in [v0.3.0](https://github.com/lee259/threadtote/releases/tag/v0.3.0).
 
