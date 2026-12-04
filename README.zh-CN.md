@@ -4,34 +4,39 @@
 
 **换设备，接着上次的 Codex 会话工作。** ThreadTote 可以打包选定的 Codex 会话、Skill、附件和一个 Git 工作区。在接收设备上恢复到独立目录后，可以验证并续接原会话，也可以手动同步后续的会话改动。
 
-## macOS 实机截图
+[安装](#安装) · [桌面端快速上手](#桌面端快速上手) · [CLI 快速上手](#cli-快速上手)
 
-截图使用演示数据。导出页面按项目分组展示 Codex 会话。
+## 桌面端快速上手
+
+两台设备都安装 ThreadTote。下面以迁移一条在 Git 项目里工作的 Codex 会话为例。新设备需要安装 Codex CLI，才能验证并续接会话。
+
+首次打开默认是英文界面，可在 **Settings → Language** 选择「简体中文」。
+
+1. **在旧设备导出。** 打开「导出工作环境 → Codex 会话」，勾选要继续的会话。再切到「Git 项目」，点「选择 Git 项目」，选中该会话对应的 Git 仓库根目录。点「预览导出内容」，核对后点「保存迁移包」。
+2. **在新设备恢复。** 把保存的 `.zip` 传到新设备。打开「导入并恢复」，点「选择文件」选中 ZIP，再点「设置位置」指定一个新的恢复目录。点「预览恢复内容」，然后点「确认恢复」。
+3. **在终端接着工作。** 恢复完成后点「用 Codex 验证」。在已验证的会话旁点「复制续用命令」，把命令粘贴到新设备的终端并运行。
+
+![恢复完成页面显示已验证会话及复制续用命令按钮](docs/screenshots/resume.png)
+
+<details>
+<summary>查看旧设备上在哪里勾选会话</summary>
 
 ![导出页面按项目分组展示 Codex 会话](docs/screenshots/sessions.png)
 
-<details>
-<summary>恢复并续接会话</summary>
-
-![恢复结果展示已验证的 Codex 会话和续用命令](docs/screenshots/resume.png)
-
 </details>
 
-<details>
-<summary>语言和外观设置</summary>
+如果 App 找不到 Codex，点「选择 Codex CLI」手动指定可执行文件。若预览标记会话为「仅保留原档」，回到导出页补选它对应的 Git 项目。会话需要能映射到恢复后的工作目录，才能生成续用命令。
 
-![设置窗口中的语言和外观选项](docs/screenshots/settings.png)
-
-</details>
+普通 ZIP 中的会话和 Git 历史可直接读取。迁移敏感内容时，在新设备打开「接收密钥」生成密钥，把公钥交给旧设备并导出加密的 `.age` 包。恢复时在新设备选对应的私钥。
 
 ## 安装
 
-当前源码默认使用英文，可在「设置 → 语言」切换简体中文。现有 `v0.1.0` 预览安装包使用旧应用名和 `agent-move` 命令。下文的 `threadtote` 命令需从源码构建。
+[原版 v0.1.0 预览](https://github.com/lee259/threadtote/releases/tag/v0.1.0) 使用「Agent 搬家」应用名和 `agent-move` 命令。
 
 首发预览支持 **macOS Apple Silicon（arm64）**。在 [GitHub Release](https://github.com/lee259/threadtote/releases) 下载桌面端或 CLI，两者可以互读迁移包。
 
-- **桌面端**下载 `AgentMove-0.1.0-macos-arm64.dmg`，打开后将「Agent 搬家」拖入「应用程序」。
-- **CLI** 下载 `agent-move-0.1.0-macos-arm64.tar.gz`，解压后运行 `./agent-move --version`。也可以把 `agent-move` 移到 `PATH` 中使用。
+- **桌面端**下载 `ThreadTote-0.2.0-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
+- **CLI** 下载 `threadtote-0.2.0-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`。也可以把 `threadtote` 移到 `PATH` 中使用。
 
 下载安装包无需 Node.js 或 Rust。迁移 Git 项目时需要本机 Git。验证和续接会话时需要 Codex CLI。Release 同时提供 `SHA256SUMS`，可用 `shasum -a 256` 计算下载文件的摘要，与清单核对。
 
@@ -43,60 +48,25 @@
 2. 如果 macOS 仅提示无法验证开发者，且你确认信任来源，可按 [Apple 的单次允许说明](https://support.apple.com/zh-cn/102445) 在「系统设置 → 隐私与安全性」中选择「仍要打开」。如果系统报告文件已损坏或含有恶意软件，请停止安装。
 3. 如果下载的二进制无法运行，可以按下文从源码构建。
 
-许可证为 [MIT](LICENSE)。
+## CLI 快速上手
 
-## 开发与构建
+在旧设备运行 `threadtote inventory`，从输出的 `sessions` 复制要搬的路径。把下面的示例路径换成你的会话路径和 Git 仓库根目录。
 
-需要 Node.js、pnpm、Rust 和 [Tauri 平台构建依赖](https://v2.tauri.app/start/prerequisites/)。
-
-```text
-pnpm install --frozen-lockfile
-pnpm start
-pnpm run build:desktop
-```
-
-前端依赖锁定在 `pnpm-lock.yaml`，Rust 依赖锁定在 `src-tauri/Cargo.lock`。运行 `pnpm start` 可以本地调试，运行 `pnpm run build:desktop` 可以生成本地安装包。
-
-CLI 可单独构建，仅需要 Rust 工具链，无需构建桌面界面。
-
-```text
-cargo build --release --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli --bin threadtote
-```
-
-产物为 `src-tauri/target/release/threadtote`。
-
-## 桌面搬家
-
-1. 旧设备打开「导出工作环境」，勾选要搬的项目、Skill、会话或附件。每项默认未选中，选中会话不会自动选中它的项目、附件或其他会话。
-2. 预览选中的内容，保存普通迁移包（`.zip`）。
-3. 接收设备选择迁移包和一个新的恢复目录。预览校验通过后，再确认恢复。
-4. 从结果页打开恢复后的项目目录，或复制启动命令，在终端打开独立的 Codex 环境。若要续接会话，点「用 Codex 验证」，再复制对应会话的续用命令。如果桌面端找不到本机的 Codex CLI，可手动选择可执行文件后重试。
-
-「Codex 会话」优先使用 Codex 记录的本机项目归属，其次按会话工作目录查找 Git 根目录，其余按工作目录分组。筛选支持项目路径或会话文件名，展开项目后逐条选择会话。
-
-会话工作目录无法映射时，导出和恢复预览会标出仅保留原档的会话。导出预览找到对应 Git 根目录时，可以一并选中项目，再重新预览。
-
-需要加密时，在接收设备打开「加密接收设置」，生成密钥并把公钥交给旧设备。旧设备勾选「使用接收设备公钥加密」，填写公钥后保存 `.age` 包。接收设备选择加密包后，界面会要求提供对应私钥。
-
-选中 Git 项目时，包内会带当前提交可达的历史、当前分支名、暂存和未暂存改动。未跟踪文件需要单独指定。预览会列出所选文件和 Git 项目范围。普通 ZIP 中的会话和 Git 历史可直接读取，迁移敏感内容时请选用加密包，并通过独立渠道传递接收设备公钥。
-
-## 命令行搬家
-
-在旧设备盘点，选一项预览，加 `--apply` 保存普通迁移包。
-
-```text
+```sh
 threadtote inventory
-threadtote export --skill my-skill
-threadtote export --skill my-skill --apply --output move.zip
+threadtote export --session 'sessions/rollout-…jsonl' \
+  --project '/path/to/git-project' --apply --output move.zip
 ```
 
-在接收设备预览恢复，加 `--apply` 确认写入新的目录。
+把 `move.zip` 传到新设备。第一条命令只预览恢复范围，第二条才写入新的恢复目录。
 
-```text
+```sh
 threadtote restore move.zip --dest restored
 threadtote restore move.zip --dest restored --apply
 threadtote verify restored
 ```
+
+从验证结果的 `verified[].resume_command` 复制对应会话的命令，在新设备的终端运行。
 
 需要加密时，运行 `keygen` 并把输出的 `recipient` 值传给导出设备。
 
@@ -139,6 +109,33 @@ threadtote sync next.zip --dest restored --apply PLAN_ID
 
 当前版针对新的独立恢复目录。已有 Codex 用户目录合并、附件引用重绑、SF Harness 和多宿主运行时恢复仍待验收。Git 子模块、其它本地分支及工作树不在当前项目快照范围内。
 
+## 更新 ThreadTote
+
+- **桌面端**打开「设置 → 更新 → 检查更新」。点「下载更新」保存校验过的 DMG，打开磁盘映像，退出 ThreadTote，再替换「应用程序」中的 App。
+- **CLI** 运行 `threadtote update` 检查版本。通过发行压缩包单独安装的 CLI，可以运行 `threadtote update --apply` 校验下载并替换当前可执行文件。通过包管理器安装的版本请用原包管理器更新。
+
+两端均在你主动检查时读取 GitHub 已公开的发行版。在线更新包适用于 Apple Silicon Mac，下载会核对发行版中的 `SHA256SUMS`。
+
+## 开发与构建
+
+需要 Node.js、pnpm、Rust 和 [Tauri 平台构建依赖](https://v2.tauri.app/start/prerequisites/)。
+
+```text
+pnpm install --frozen-lockfile
+pnpm start
+pnpm run build:desktop
+```
+
+前端依赖锁定在 `pnpm-lock.yaml`，Rust 依赖锁定在 `src-tauri/Cargo.lock`。运行 `pnpm start` 可以本地调试，运行 `pnpm run build:desktop` 可以生成本地安装包。
+
+CLI 可单独构建，仅需要 Rust 工具链，无需构建桌面界面。
+
+```text
+cargo build --release --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli --bin threadtote
+```
+
+产物为 `src-tauri/target/release/threadtote`。
+
 ## 验证
 
 ```text
@@ -149,3 +146,5 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --no-default-features -
 ```
 
 回归测试覆盖默认空选、显式选取、错误私钥、损坏的迁移包、路径碰撞、跨系统路径映射、Git 暂存区、工作区、Codex 原会话保留，以及 CLI 和桌面迁移核心双向互读。
+
+[MIT 许可证](LICENSE)

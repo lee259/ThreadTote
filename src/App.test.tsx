@@ -9,6 +9,8 @@ import { desktop } from "./tauri/native";
 vi.mock("./tauri/native", () => ({
   desktop: {
     inventory: vi.fn(),
+    checkUpdate: vi.fn(),
+    downloadUpdate: vi.fn(),
     pick: vi.fn(),
     previewItem: vi.fn(),
     previewExport: vi.fn(),
@@ -533,6 +535,33 @@ describe("桌面迁移", () => {
     expect(pubInput.value).toBe("age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqq");
     await user.click(within(dialog).getByRole("button", { name: "复制" }));
     await within(dialog).findByRole("button", { name: "已复制" });
+  });
+
+  it("仅在用户确认保存位置后提示更新安装包已校验", async () => {
+    const user = userEvent.setup();
+    const offer = {
+      status: "available",
+      current_version: "0.2.0",
+      version: "0.3.0",
+      asset_name: "ThreadTote-0.3.0-macos-arm64.dmg",
+    } as const;
+    api.checkUpdate.mockResolvedValue(offer);
+    api.downloadUpdate.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    render(<DesktopApp />);
+    await screen.findByRole("checkbox", { name: "keep-skill" });
+    await user.click(screen.getByRole("button", { name: "设置" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "设置" }));
+    expect(api.checkUpdate).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole("button", { name: "检查更新" }));
+    await dialog.findByText("发现新版 0.3.0，当前版本为 0.2.0。");
+    expect(api.downloadUpdate).not.toHaveBeenCalled();
+    const download = dialog.getByRole("button", { name: "下载更新" });
+    await user.click(download);
+    await waitFor(() => expect(download).toHaveProperty("disabled", false));
+    expect(dialog.queryByText(/安装包已校验并保存/)).toBeNull();
+    await user.click(download);
+    await dialog.findByText(/安装包已校验并保存/);
+    expect(api.downloadUpdate).toHaveBeenLastCalledWith(offer);
   });
 
   it("在设置中切换浅色、深色和系统外观", async () => {

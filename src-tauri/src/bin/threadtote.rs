@@ -1,4 +1,5 @@
 use threadtote_desktop::migration::{self, Roots, Selection};
+use threadtote_desktop::update;
 use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
 use std::{io, path::PathBuf, process::ExitCode};
@@ -24,6 +25,11 @@ struct Cli {
 enum Action {
     /// List items available for export without writing files.
     Inventory,
+    /// Check for a newer release. Use --apply to replace a standalone installation.
+    Update {
+        #[arg(long)]
+        apply: bool,
+    },
     /// Generate an age key pair and return the public key and private key path.
     Keygen {
         #[arg(long)]
@@ -115,6 +121,8 @@ fn run(cli: Cli) -> migration::Result<Value> {
     };
     match cli.command {
         Action::Inventory => migration::inventory(roots()?),
+        Action::Update { apply: true } => update::apply_cli(),
+        Action::Update { apply: false } => Ok(serde_json::to_value(update::check(update::Product::Cli)?)?),
         Action::Keygen { identity } => migration::generate_key(identity),
         Action::Export {
             selection,

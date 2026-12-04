@@ -65,8 +65,15 @@ export interface SyncReport {
 }
 
 export type Pick = "bundle" | "identity" | "project" | "destination" | "syncDestination" | "codex";
+export type UpdateStatus =
+  | { status: "current" | "unsupported"; current_version: string }
+  | { status: "unavailable"; current_version: string; version: string }
+  | { status: "available"; current_version: string; version: string; asset_name: string };
+
 export interface Desktop {
   inventory(): Promise<Inventory>;
+  checkUpdate(): Promise<UpdateStatus>;
+  downloadUpdate(offer: Extract<UpdateStatus, { status: "available" }>): Promise<boolean>;
   pick(kind: Pick): Promise<string | null>;
   previewItem(category: keyof Omit<Inventory, "session_projects">, name: string): Promise<ItemPreview>;
   previewExport(selection: Selection): Promise<ExportPreview>;

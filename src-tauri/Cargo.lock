@@ -3012,6 +3012,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
  "memchr",
+ "serde",
 ]
 
 [[package]]
@@ -4188,12 +4189,14 @@ dependencies = [
 
 [[package]]
 name = "threadtote-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "age",
  "base64 0.23.1",
  "clap",
  "dirs",
+ "quick-xml",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",

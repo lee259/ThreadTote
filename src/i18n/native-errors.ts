@@ -1,4 +1,12 @@
 export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
+  "Could not read ThreadTote release information from GitHub.": "无法从 GitHub 获取 ThreadTote 的发布信息。",
+  "The update checksum is missing or invalid.": "更新包的校验和缺失或无效。",
+  "Could not download the update from GitHub.": "无法从 GitHub 下载更新。",
+  "The update package size is invalid.": "更新包大小无效。",
+  "The update checksum did not match.": "更新包校验失败。",
+  "This update is no longer available. Check again.": "此更新已不可用，请重新检查。",
+  "Could not locate the download folder.": "找不到下载目录。",
+  "A file already exists at the update download location.": "保存位置已有同名文件，请换一个位置。",
   "Could not locate the home directory": "无法定位本机用户目录",
   "Export path is required": "缺少导出路径",
   "Could not open the restored Git project": "无法打开已恢复的 Git 项目",

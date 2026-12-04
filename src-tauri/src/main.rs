@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use threadtote_desktop::migration;
+use threadtote_desktop::update;
 use migration::{PreviewCategory, Roots, Selection};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -136,6 +137,20 @@ async fn open_restored_project(dest: PathBuf) -> Result<Value, String> {
     .await
 }
 
+#[tauri::command]
+async fn check_update() -> Result<Value, String> {
+    work(|| Ok(serde_json::to_value(update::check(update::Product::Desktop)?)?)).await
+}
+
+#[tauri::command]
+async fn download_update(version: String, path: PathBuf) -> Result<Value, String> {
+    work(move || {
+        update::download_desktop(&version, &path)?;
+        Ok(Value::Null)
+    })
+    .await
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -149,6 +164,8 @@ fn main() {
             verify_restored_sessions,
             sync_sessions,
             open_restored_project,
+            check_update,
+            download_update,
             restore
         ])
         .run(tauri::generate_context!())

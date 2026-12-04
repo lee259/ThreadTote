@@ -1,7 +1,7 @@
 import { currentLanguage, translate } from "../i18n/i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { Desktop, ExportPreview, Inventory, ItemPreview, Pick, RestoreReport, SessionVerification, SyncReport } from "./protocol";
+import type { Desktop, ExportPreview, Inventory, ItemPreview, Pick, RestoreReport, SessionVerification, SyncReport, UpdateStatus } from "./protocol";
 
 const t = (message: string) => translate(currentLanguage(), message);
 const pickers: Record<Pick, () => Promise<string | null>> = {
@@ -15,6 +15,17 @@ const pickers: Record<Pick, () => Promise<string | null>> = {
 
 export const desktop: Desktop = {
   inventory: () => invoke<Inventory>("inventory"),
+  checkUpdate: () => invoke<UpdateStatus>("check_update"),
+  async downloadUpdate({ version, asset_name }) {
+    const path = await save({
+      title: t("Save update installer"),
+      defaultPath: asset_name,
+      filters: [{ name: t("Disk image"), extensions: ["dmg"] }],
+    });
+    if (!path) return false;
+    await invoke("download_update", { version, path });
+    return true;
+  },
   pick: (kind) => pickers[kind](),
   previewItem: (category, name) => invoke<ItemPreview>("preview_item", { category, name }),
   previewExport: (selection) => invoke<ExportPreview>("preview_export", { selection }),

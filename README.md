@@ -4,71 +4,75 @@ English · [简体中文](README.zh-CN.md)
 
 **Move your Codex session and Git workspace to another device, then pick up where you left off.** ThreadTote bundles selected sessions, skills, attachments, and one Git workspace. It runs locally as a desktop app or a scriptable CLI.
 
-[Download the macOS preview](https://github.com/lee259/threadtote/releases) · [Report an issue](https://github.com/lee259/threadtote/issues)
+[Install](#install) · [Desktop quick start](#desktop-quick-start) · [CLI quick start](#cli-quick-start) · [Report an issue](https://github.com/lee259/threadtote/issues)
 
-## macOS screenshots
+## Desktop quick start
 
-The desktop app is shown with demo data. Sessions are grouped by project on the export screen.
+Install ThreadTote on both devices. For this walkthrough, use a Codex session that worked in a Git project. The destination needs Codex CLI to verify and resume it.
+
+1. **Export on the old device.** Open **Export workspace → Sessions** and check the session you want. Then open the **Git project** tab, click **Choose Git project**, and select the root folder of that session's Git repository. Click **Preview export**, check the contents, then click **Save bundle**.
+2. **Restore on the new device.** Transfer the saved `.zip` to the new device. Open **Restore bundle**, use **Choose file** to select the ZIP, and use **Choose location** to set a new restore folder. Click **Preview restore**, then **Confirm restore**.
+3. **Resume in a terminal.** Under **Restore complete**, click **Verify with Codex**. For the verified session, click **Copy resume command**, paste the command into a terminal on the new device, and run it.
+
+![Restore complete showing a verified Codex session and the Copy resume command button](docs/screenshots/resume.png)
+
+<details>
+<summary>See where to select a session on the old device</summary>
 
 ![Export workspace showing Codex sessions grouped by project](docs/screenshots/sessions.png)
 
-<details>
-<summary>Restore and resume a session</summary>
-
-![Restore results showing a verified Codex session and its resume command](docs/screenshots/resume.png)
-
 </details>
 
-<details>
-<summary>Language and appearance settings</summary>
+If ThreadTote can't find Codex, click **Choose Codex CLI** and select the executable. If your session is under **Archive-only sessions** in the export preview, go back and include its Git project. A session needs a mapped working directory to be resumable.
 
-![Settings showing language and appearance controls](docs/screenshots/settings.png)
+Anyone with the ZIP can read its contents. For sensitive data, generate a key pair in **Receiving keys** on the new device, send the public key to the old device, and export an encrypted `.age` bundle. On the new device, select the matching private key when restoring.
 
-</details>
+## Install
+
+Download the [macOS preview](https://github.com/lee259/threadtote/releases) for **macOS on Apple Silicon (arm64)**. The desktop app and CLI use the same bundle format and can open each other's bundles.
+
+| Download | Install |
+| --- | --- |
+| `ThreadTote-0.2.0-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
+| `threadtote-0.2.0-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable somewhere on your `PATH`. |
+
+ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**. The [original v0.1.0 preview](https://github.com/lee259/threadtote/releases/tag/v0.1.0) uses the app name **Agent 搬家** and the `agent-move` command.
+
+Download from this repository and compare each file's `shasum -a 256` output with `SHA256SUMS`. The preview binaries have ad hoc signatures and are not notarized. If macOS blocks a trusted, checksum-matched download because it cannot verify the developer, see [Apple's first-launch instructions](https://support.apple.com/en-us/102445) or build from source. Desktop binaries do not require Node.js or Rust. Git is needed to move a repository, and Codex CLI is needed to verify and resume a session.
+
+## CLI quick start
+
+On the old device, run `threadtote inventory` and copy a path from `sessions`. Replace the example session path and Git project folder below with your own values.
+
+```sh
+threadtote inventory
+threadtote export --session 'sessions/rollout-…jsonl' \
+  --project '/path/to/git-project' --apply --output move.zip
+```
+
+Transfer `move.zip` to the new device. Run the first command to preview the restore and the second to write it to a new folder.
+
+```sh
+threadtote restore move.zip --dest restored
+threadtote restore move.zip --dest restored --apply
+threadtote verify restored
+```
+
+Copy the matching `verified[].resume_command` from the verification output and run it in your terminal.
+
+Use repeatable `--session`, `--artifact`, or `--skill` flags to select items. `--project` takes a Git workspace root. `--project-file` takes a relative path to an untracked file in that workspace. Use `--guidance` to include the user-level `AGENTS.md`. For encryption, use `keygen --identity migration.key`, pass its public key with `export --recipient`, and use `restore --identity` on the receiving device.
+
+Commands produce JSON. Export previews include `session_plan` with archive-only items and suggested project paths where available. Restore returns the project location and `continue_command`. Exit code 3 means a verification or sync step reported a failure while still returning a JSON report.
 
 ## What moves
 
 - **Codex sessions.** Preview the first message before selecting a session. If the destination can map the working directory, you can verify the restored history with Codex and copy a resume command. Sessions without a mapping are preserved as originals.
 - **Git workspace.** Bring the current commit and its reachable history, branch name, staged and unstaged changes, and explicitly selected untracked files.
 - **Skills and files.** Select shared skills, user-level `AGENTS.md`, attachments, and generated files. Use a ZIP bundle or encrypt it with the receiving device's age public key.
-- **Follow-up sessions.** Update an existing restore folder manually. The tool backs up a session before advancing it and keeps the destination's history when both sides have diverged.
 
-## Install
+Restores use a separate `CODEX_HOME`. Follow any Codex sign-in prompts in that environment, and configure a Git remote if you need to push. Existing Codex homes are not merged. Attachment references are not rewritten. Extra branches, worktrees, submodules, and other agent runtimes are outside the current scope.
 
-The preview download supports **macOS on Apple Silicon (arm64)**. The desktop app and CLI use the same bundle format and can open each other's bundles.
-
-| Download | Install |
-| --- | --- |
-| `AgentMove-0.1.0-macos-arm64.dmg` | Open the image and drag the app into Applications. In the original preview, the app is named **Agent 搬家**. |
-| `agent-move-0.1.0-macos-arm64.tar.gz` | Extract it and run `./agent-move --version`, or move the executable somewhere on your `PATH`. |
-
-The current source defaults to English and offers Simplified Chinese under **Settings → Language**. The original `v0.1.0` preview uses the old app name and the `agent-move` command. Build from source to use the `threadtote` commands below.
-
-Download from this repository and compare each file's `shasum -a 256` output with `SHA256SUMS`. The preview binaries have ad hoc signatures and are not notarized. If macOS blocks a trusted, checksum-matched download because it cannot verify the developer, see [Apple's first-launch instructions](https://support.apple.com/en-us/102445) or build from source. Desktop binaries do not require Node.js or Rust. Git is needed to move a repository, and Codex CLI is needed to verify and resume a session.
-
-## Move your workspace
-
-1. On the source device, open **Export workspace**, select the items, and choose **Preview export**. Include the Git project if you want to resume sessions that worked inside it.
-2. Save the migration bundle. ZIP contents, including conversation text and Git history, can be read by anyone with the file. For sensitive data, generate a receiving key on the destination, give its public key to the source, and export an encrypted `.age` bundle.
-3. On the destination device, choose the bundle and a new folder under **Restore bundle**. Review the preview, then confirm the restore.
-4. Open the restored project or choose **Verify with Codex**, then copy the resume command for the session you want.
-
-The restore uses a separate `CODEX_HOME`. Follow any sign-in prompts in that environment and configure a Git remote if you need to push. Existing Codex homes are not merged. Attachment references are not rewritten. Extra branches, worktrees, submodules, and other agent runtimes are outside the current scope.
-
-## Use the CLI
-
-```sh
-threadtote inventory
-threadtote export --skill my-skill
-threadtote export --skill my-skill --apply --output move.zip
-threadtote restore move.zip --dest restored
-threadtote restore move.zip --dest restored --apply
-threadtote verify restored
-```
-
-Use repeatable `--session`, `--artifact`, or `--skill` flags to select items. `--project` takes a Git workspace root. `--project-file` takes a relative path to an untracked file in that workspace. Use `--guidance` to include the user-level `AGENTS.md`. For encryption, use `keygen --identity migration.key`, pass its public key with `export --recipient`, and use `restore --identity` on the receiving device.
-
-Commands produce JSON. Export previews include `session_plan` with archive-only items and suggested project paths where available. Restore returns the project location and `continue_command`. Successful verification returns `verified[].resume_command`. Exit code 3 means a verification or sync step reported a failure while still returning a JSON report.
+## Sync later sessions
 
 To bring later history to an existing restore, export the relevant sessions again. In the app, open **Sync sessions** and preview the change, or run:
 
@@ -78,6 +82,13 @@ threadtote sync next.zip --dest restored --apply PLAN_ID
 ```
 
 Use the `plan_id` from the preview and close any Codex instance using the destination before applying. For an encrypted bundle, pass `--identity`.
+
+## Update ThreadTote
+
+- **Desktop:** Open **Settings → Updates → Check for updates**. Choose **Download update** to save the verified DMG. Open it, quit ThreadTote, and replace the copy in Applications.
+- **CLI:** Run `threadtote update` to check. For a standalone CLI installed from the release archive, run `threadtote update --apply` to verify the download and replace that executable. Use your package manager for installations it manages.
+
+Both check published releases on GitHub when you request it. Downloads are available for macOS Apple Silicon and are checked against the release's `SHA256SUMS`.
 
 ## Build from source
 
