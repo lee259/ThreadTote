@@ -1,0 +1,283 @@
+use super::{
+    claude::project_key, configuration, continuation::ProjectPaths, disk_file, parent, parts,
+    path_name, relative_name, Manifest, Result,
+};
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File},
+    io::{self, Read},
+    path::{Path, PathBuf},
+};
+use walkdir::WalkDir;
+use zip::ZipArchive;
+
+pub(super) const SETTINGS: &str = "claude/settings.json";
+pub(super) const MEMORY: &str = "original/claude-memory/";
+const INDEX: &str = "MEMORY.md";
+
+pub(super) fn workspace_key(workspace: &Path) -> Result<String> {
+    let listing = super::git(workspace, &["worktree", "list", "--porcelain", "-z"])?;
+    let root = listing
+        .split(|byte| *byte == 0)
+        .next()
+        .and_then(|entry| entry.strip_prefix(b"worktree "))
+        .and_then(|path| std::str::from_utf8(path).ok())
+        .filter(|path| Path::new(path).is_absolute())
+        .ok_or("Could not locate the primary Git worktree for Claude Code memory")?;
+    let root = Path::new(root).canonicalize()?;
+    Ok(project_key(&path_name(&root)?))
+}
+
+fn key_supported(key: &str) -> bool {
+    !key.is_empty()
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+pub(super) fn memory_file(path: &[&str]) -> bool {
+    matches!(path, ["projects", key, "memory", rest @ ..]
+        if key_supported(key) && rest.last().is_some_and(|file| file.ends_with(".md")))
+}
+
+pub(super) fn bundle_memory(path: &[&str]) -> bool {
+    matches!(path, ["original", "claude-memory", rest @ ..] if memory_file(rest))
+}
+
+fn settings(input: &str) -> Result<Map<String, Value>> {
+    let mut parsed: Map<String, Value> =
+        serde_json::from_str(input).map_err(|_| "Invalid Claude Code settings object")?;
+    parsed.retain(|key, value| match key.as_str() {
+        "model" => value.as_str().is_some_and(|model| {
+            matches!(
+                model,
+                "opus" | "sonnet" | "haiku" | "fable" | "opusplan" | "sonnet[1m]" | "opus[1m]"
+            ) || (model.starts_with("claude-")
+                && model.len() <= 100
+                && model
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.')))
+        }),
+        "effortLevel" => matches!(
+            value.as_str(),
+            Some("low" | "medium" | "high" | "xhigh" | "max")
+        ),
+        "alwaysThinkingEnabled"
+        | "autoMemoryEnabled"
+        | "spinnerTipsEnabled"
+        | "showTurnDuration" => value.is_boolean(),
+        _ => false,
+    });
+    Ok(parsed)
+}
+
+fn settings_text(home: &Path) -> Result<String> {
+    let raw = configuration::read_text(&disk_file(home, "settings.json")?)?;
+    Ok(format!(
+        "{}\n",
+        serde_json::to_string_pretty(&settings(&raw)?)?
+    ))
+}
+
+pub(super) fn preview_settings(home: &Path, name: &str) -> Result<Value> {
+    if name != "settings.json" {
+        return Err("Only Claude Code user settings.json is supported".into());
+    }
+    Ok(json!({"kind": "text", "text": settings_text(&home.canonicalize()?)?, "truncated": false}))
+}
+
+fn memory_files(home: &Path, root: &Path) -> Result<BTreeMap<String, u64>> {
+    let mut files = BTreeMap::new();
+    if !fs::symlink_metadata(root).is_ok_and(|meta| meta.is_dir()) || root.canonicalize()? != root {
+        return Ok(files);
+    }
+    for entry in WalkDir::new(root)
+        .follow_links(false)
+        .follow_root_links(false)
+    {
+        let entry = entry?;
+        if entry.file_type().is_file() {
+            let name = relative_name(entry.path(), home)?;
+            if parts(&name).is_ok_and(|path| memory_file(&path)) {
+                files.insert(name, entry.metadata()?.len());
+            }
+        }
+    }
+    Ok(files)
+}
+
+pub(super) fn inventory(home: &Path) -> Result<(BTreeMap<String, u64>, Vec<&'static str>)> {
+    if !home.is_dir() {
+        return Ok((BTreeMap::new(), Vec::new()));
+    }
+    let home = home.canonicalize()?;
+    let projects = home.join("projects");
+    let mut files = BTreeMap::new();
+    if projects.is_dir() && projects.canonicalize()? == projects {
+        for entry in fs::read_dir(projects)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                files.extend(memory_files(&home, &entry.path().join("memory"))?);
+            }
+        }
+    }
+    let config = if disk_file(&home, "settings.json").is_ok() {
+        vec!["settings.json"]
+    } else {
+        vec![]
+    };
+    Ok((files, config))
+}
+
+pub(super) fn collect(
+    home: &Path,
+    memories: Vec<String>,
+    config: Vec<String>,
+    cache: &Path,
+    files: &mut BTreeMap<String, PathBuf>,
+) -> Result<()> {
+    for name in memories {
+        let path = parts(&name)?;
+        if memory_file(&path) {
+            files.insert(format!("{MEMORY}{name}"), disk_file(home, &name)?);
+        } else if matches!(path.as_slice(), ["projects", key, "memory"] if key_supported(key)) {
+            let selected = memory_files(home, &home.join(&name))?;
+            if selected.is_empty() {
+                return Err("No Claude Code Markdown memory files were found".into());
+            }
+            for item in selected.into_keys() {
+                files.insert(format!("{MEMORY}{item}"), disk_file(home, &item)?);
+            }
+        } else {
+            return Err("Unsupported Claude Code memory path".into());
+        }
+    }
+    if !config.is_empty() {
+        if config.iter().any(|name| name != "settings.json") {
+            return Err("Only Claude Code user settings.json is supported".into());
+        }
+        let target = cache.join("claude-settings.json");
+        fs::write(&target, settings_text(home)?)?;
+        files.insert(SETTINGS.to_owned(), target);
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub(super) struct ProfilePlan {
+    memories: Vec<MemoryPlan>,
+    settings: Option<PathBuf>,
+}
+
+#[derive(Serialize)]
+struct MemoryPlan {
+    source: String,
+    destination: Option<PathBuf>,
+    files: Vec<String>,
+    index_included: bool,
+}
+
+impl ProfilePlan {
+    pub(super) fn restore(&self, stage: &Path, dest: &Path) -> Result<()> {
+        for memory in &self.memories {
+            let Some(directory) = &memory.destination else {
+                continue;
+            };
+            let directory = stage.join(directory.strip_prefix(dest)?);
+            for name in &memory.files {
+                let source = disk_file(stage, &format!("{MEMORY}{}/{name}", memory.source))?;
+                let target = directory.join(name);
+                fs::create_dir_all(parent(&target))?;
+                let mut output = fs::File::options()
+                    .write(true)
+                    .create_new(true)
+                    .open(target)?;
+                io::copy(&mut File::open(source)?, &mut output)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn plan(
+    archive: &mut ZipArchive<File>,
+    manifest: &Manifest,
+    projects: &ProjectPaths,
+    dest: &Path,
+) -> Result<ProfilePlan> {
+    let settings_path = if let Some(entry) = manifest.files.get(SETTINGS) {
+        let mut raw = String::new();
+        archive
+            .by_name(&entry.member)?
+            .take(64 * 1024 + 1)
+            .read_to_string(&mut raw)?;
+        if raw.len() > 64 * 1024
+            || settings(&raw)? != serde_json::from_str::<Map<String, Value>>(&raw)?
+        {
+            return Err("The bundle contains nonportable Claude Code settings".into());
+        }
+        Some(dest.join(SETTINGS))
+    } else {
+        None
+    };
+
+    let mut stores = BTreeMap::<_, Vec<_>>::new();
+    for name in manifest
+        .files
+        .keys()
+        .filter_map(|name| name.strip_prefix(MEMORY))
+    {
+        let (key, file) = name
+            .strip_prefix("projects/")
+            .and_then(|name| name.split_once("/memory/"))
+            .ok_or("Unsupported Claude Code memory path")?;
+        stores.entry(key).or_default().push(file.to_owned());
+    }
+    let mut targets = BTreeSet::new();
+    let mut memories = Vec::new();
+    for (key, files) in stores {
+        let mut candidates =
+            manifest
+                .project
+                .iter()
+                .chain(&manifest.workspaces)
+                .filter(|workspace| {
+                    workspace
+                        .claude_memory_key
+                        .as_deref()
+                        .map_or_else(|| project_key(&workspace.cwd) == key, |name| name == key)
+                });
+        let target = candidates
+            .next()
+            .and_then(|workspace| projects.get(&workspace.cwd));
+        if candidates.next().is_some() {
+            return Err("The Claude Code memory store matches more than one workspace".into());
+        }
+        let destination = if let Some(target) = target {
+            let key = if target.starts_with(dest) {
+                project_key(&path_name(target)?)
+            } else {
+                workspace_key(target)?
+            };
+            let path = dest.join("claude/projects").join(key).join("memory");
+            if !targets.insert(path.clone()) {
+                return Err("Claude Code memory workspace destinations overlap".into());
+            }
+            Some(path)
+        } else {
+            None
+        };
+        memories.push(MemoryPlan {
+            source: format!("projects/{key}/memory"),
+            destination,
+            index_included: files.iter().any(|name| name == INDEX),
+            files,
+        });
+    }
+    Ok(ProfilePlan {
+        memories,
+        settings: settings_path,
+    })
+}

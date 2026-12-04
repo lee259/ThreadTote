@@ -103,11 +103,14 @@ describe("桌面迁移", () => {
     const user = userEvent.setup();
     const id = "7c2f98d0-7c84-4d26-8bc4-274236d7619e";
     const file = `projects/work/${id}.jsonl`;
+    const memory = "projects/work/memory/MEMORY.md";
+    const settings = "settings.json";
     const command = `CLAUDE_CONFIG_DIR=/tmp/received/claude claude --resume '${id}'`;
     api.inventory.mockResolvedValueOnce(await api.inventory()).mockResolvedValueOnce({
       agent: "claude-code", sessions: [file], skills: [], artifacts: [], guidance: ["CLAUDE.md"],
       session_root: "/tmp/.claude/projects",
-      memories: [], configuration: [], session_projects: [{ project: "/tmp/.codex/worktrees/example", sessions: [file] }],
+      memories: [memory], configuration: [settings],
+      session_projects: [{ project: "/tmp/.codex/worktrees/example", sessions: [file] }],
     });
     api.previewExport.mockResolvedValue({
       agent: "claude-code", plan_id: "claude-export", files: [file], project: null,
@@ -118,6 +121,11 @@ describe("桌面迁移", () => {
     const report = {
       agent: "claude-code" as const, plan_id: "claude-restore", destination: "/tmp/received",
       selected_files: [file], native_candidates: [id],
+      claude_profile: {
+        memories: [{ source: "projects/work/memory", destination: "/tmp/received/claude/projects/received/memory",
+          files: ["MEMORY.md"], index_included: true }],
+        settings: "/tmp/received/claude/settings.json",
+      },
     };
     api.restore.mockResolvedValueOnce(report).mockResolvedValueOnce({
       ...report, claude_sessions: [{ id, source: file, cwd: "/tmp/received/project", resume_command: command }],
@@ -135,9 +143,15 @@ describe("桌面迁移", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await user.click(await screen.findByRole("checkbox", { name: file }));
+    await user.click(screen.getByRole("tab", { name: /自动记忆/ }));
+    await user.click(screen.getByRole("checkbox", { name: memory }));
+    await user.click(screen.getByRole("tab", { name: /配置/ }));
+    await user.click(screen.getByRole("checkbox", { name: settings }));
     await user.click(screen.getByRole("button", { name: "预览导出内容" }));
     await screen.findByRole("heading", { name: "导出预览" });
-    expect(api.previewExport).toHaveBeenCalledWith(expect.objectContaining({ agent: "claude-code", sessions: [file], skills: [] }), undefined);
+    expect(api.previewExport).toHaveBeenCalledWith(expect.objectContaining({
+      agent: "claude-code", sessions: [file], memories: [memory], configuration: [settings], skills: [],
+    }), undefined);
 
     await user.click(screen.getByRole("button", { name: "导入并恢复" }));
     await user.click(screen.getByRole("button", { name: "选择文件" }));
@@ -145,6 +159,9 @@ describe("桌面迁移", () => {
     await user.click(screen.getByRole("button", { name: "设置位置" }));
     await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
     await user.click(await screen.findByRole("button", { name: "确认恢复" }));
+    const profile = await screen.findByRole("region", { name: "Claude Code 配置目录" });
+    expect(within(profile).getByText("包含 MEMORY.md。")).toBeTruthy();
+    expect(within(profile).getByText("已将可移植偏好恢复到隔离配置目录。")).toBeTruthy();
     const panel = await screen.findByRole("region", { name: "在 Claude Code 中续接" });
     await user.click(within(panel).getByRole("button", { name: new RegExp(id) }));
     expect(await navigator.clipboard.readText()).toBe(command);
@@ -560,6 +577,7 @@ describe("桌面迁移", () => {
     expect(screen.queryByText(/已保存迁移包/)).toBeNull();
 
     await user.click(screen.getAllByRole("button", { name: "返回选择" })[0]!);
+    await user.click(screen.getByText("迁移包选项"));
     await user.click(screen.getByRole("checkbox", { name: "使用接收设备公钥加密" }));
     expect(screen.getByRole("button", { name: "预览导出内容" })).toHaveProperty("disabled", true);
     await user.type(screen.getByLabelText("接收设备公钥"), "age1test");
@@ -836,6 +854,7 @@ describe("桌面迁移", () => {
     const user = userEvent.setup();
     render(<DesktopApp />);
     await screen.findByRole("checkbox", { name: "keep-skill" });
+    await user.click(screen.getByText("迁移包选项"));
     await user.click(
       screen.getByRole("checkbox", { name: "使用接收设备公钥加密" }),
     );
@@ -843,6 +862,8 @@ describe("桌面迁移", () => {
     expect(
       screen.getByText("公钥格式无效，需以 age1 开头且仅含小写字母和数字"),
     ).toBeTruthy();
+    await user.click(screen.getByText("迁移包选项"));
+    expect(screen.getByText("需要接收设备公钥")).toBeTruthy();
   });
 
   it("侧边栏接收密钥弹窗可生成并展示接收公钥与私钥路径", async () => {

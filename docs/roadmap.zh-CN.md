@@ -95,7 +95,7 @@ Codex 重连和已有恢复目录的更新已支持依赖清单、按工作区�
 
 | 顺序 | Agent | 首批范围 | 验收条件 |
 | --- | --- | --- | --- |
-| 已支持本地会话 | Claude Code | 恢复选中的本地会话、Git 工作区、指令和 Skill。后续评估自定义 Agent 和可移植配置。 | 验证接收设备的首次登录，并使用该设备的模型服务续写原会话。[Claude Code 会话文档](https://code.claude.com/docs/en/how-claude-code-works) |
+| 已支持本地会话 | Claude Code | 恢复选中的本地会话、Git 工作区、指令、Skill、项目自动记忆和可移植用户偏好。后续评估自定义 Agent。 | 验证接收设备的首次登录，并使用该设备的模型服务续写原会话。[Claude Code 会话文档](https://code.claude.com/docs/en/how-claude-code-works) |
 | 后续评估 | OpenCode | 用官方会话 JSON 导出和导入迁移选中的会话，导入时关联目标项目。会话闭环通过后再评估配置、自定义 Agent 和 Skills。 | 导入隔离的 OpenCode 实例，核对历史、导入返回的会话 ID 和目标项目，再用原生客户端追加一轮。[OpenCode CLI 命令](https://opencode.ai/docs/cli/commands/) |
 | 后续评估 | Gemini CLI | 先评估本地会话记录和项目关联，再看 `GEMINI.md` 与可移植配置。 | 迁入的本地会话在目标项目下可见，接收设备能用 `gemini --resume` 继续一轮。[Gemini CLI 会话文档](https://geminicli.com/docs/cli/session-management/) |
 | 后续评估 | Cursor | CLI 和 IDE 分开验证。盘点各端可导出的工作区资料，确认是否有受支持的会话导出和导入路径。 | 迁入后能在目标设备原生打开并续写，才列为支持原生续接。只有可读资料时，评估用于跨 Agent 任务交接。[Cursor CLI 文档](https://cursor.com/docs/cli/using) |

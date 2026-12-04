@@ -100,6 +100,10 @@ export type ItemPreview =
 
 export interface RestoreReport {
   agent?: Agent;
+  claude_profile?: {
+    settings: string | null;
+    memories: { source: string; destination: string | null; files: string[]; index_included: boolean }[];
+  };
   claude_sessions?: { id: string; source: string; cwd: string | null; resume_command?: string }[];
   dependencies?: DependencyChecklist | null;
   plan_id: string;

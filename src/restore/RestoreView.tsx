@@ -10,7 +10,6 @@ import {
   IconCheck,
   IconInfo,
   IconRefresh,
-  IconRestore,
   IconTerminal,
 } from "../shared/icons";
 import type { ReconnectionCheck, ConfigurationAction, ConfigurationPlan, FileReference, MemoryStore, MemoryVerification, RestoreReport, SessionVerification } from "../tauri/protocol";
@@ -189,6 +188,38 @@ function ReferenceList({ references, onRelink, disabled }: {
   );
 }
 
+function ClaudeProfile({ profile, restored }: {
+  profile?: RestoreReport["claude_profile"];
+  restored: boolean;
+}) {
+  const { t } = useLanguage();
+  if (!profile || (!profile.settings && !profile.memories.length)) return null;
+  return (
+    <section className="verify-panel" aria-label={t("Claude Code profile")}>
+      <div className="verify-panel-head"><h3>{t("Claude Code profile")}</h3></div>
+      {profile.settings && (
+        <p className="view-subtitle">{t(restored
+          ? "Portable preferences restored to the isolated profile."
+          : "Restore portable preferences to the isolated profile.")}</p>
+      )}
+      {profile.memories.map(memory => (
+        <div key={memory.source} className="view-subtitle">
+          <strong>{t("Auto memory · {0} files", memory.files.length)}</strong>
+          {memory.destination ? (
+            <p>{t(memory.index_included
+              ? "Includes MEMORY.md."
+              : "MEMORY.md was not selected. Claude Code may need the index to load these notes.")}</p>
+          ) : <p>{t("Archive only. Include the matching Git workspace to restore auto memory.")}</p>}
+          <details className="restore-path-details">
+            <summary>{t("Show path")}</summary>
+            <p className="mono item-preview-path">{memory.destination ?? memory.source}</p>
+          </details>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function ConfigurationPanel({ files, plan, onPlan, disabled }: {
   files: string[];
   plan?: ConfigurationPlan;
@@ -305,9 +336,8 @@ export function RestoreView({
       <header className="view-head">
         <div className="view-head-copy">
           <h1>{t("Restore bundle")}</h1>
-          <p className="view-subtitle">{t("Restore to a separate folder and keep your current setup intact.")}</p>
         </div>
-        <Button className="restore-open-folder" size="xs" variant="default" disabled={disabled} onClick={onOpenRestoreFolder}>
+        <Button className="restore-open-folder" size="xs" variant="subtle" disabled={disabled} onClick={onOpenRestoreFolder}>
           {t("Open existing restore folder")}
         </Button>
       </header>
@@ -328,26 +358,24 @@ export function RestoreView({
             onPickIdentity={onPickIdentity}
             onOpenKeyModal={onOpenKeyModal}
           />}
-          {!restored && paths.bundle && (
+          {!restored && paths.bundle && (paths.project ? (
             <div className="key-bar" data-ready>
               <div className="key-bar-text">
-                {paths.project ? (
-                  <>
-                    <strong>{t("Linked Git checkout")}</strong>
-                    <span className="key-bar-path mono" title={paths.project}>{paths.project}</span>
-                  </>
-                ) : <span className="key-bar-hint">{t("Sessions can resume in a checkout at the bundled commit.")}</span>}
+                <strong>{t("Linked Git checkout")}</strong>
+                <span className="key-bar-path mono" title={paths.project}>{paths.project}</span>
               </div>
               <div className="key-bar-actions">
-                {paths.project && <Button size="xs" variant="subtle" disabled={disabled} onClick={onClearProject}>{t("Remove link")}</Button>}
-                <Button size="xs" variant="default" disabled={disabled} onClick={onPickProject}>
-                  {paths.project ? t("Change checkout") : t("Link existing checkout")}
-                </Button>
+                <Button size="xs" variant="subtle" disabled={disabled} onClick={onClearProject}>{t("Remove link")}</Button>
+                <Button size="xs" variant="default" disabled={disabled} onClick={onPickProject}>{t("Change checkout")}</Button>
               </div>
             </div>
-          )}
+          ) : (
+            <div className="restore-secondary">
+              <Button size="xs" variant="subtle" disabled={disabled} onClick={onPickProject}>{t("Link existing checkout")}</Button>
+            </div>
+          ))}
 
-          <div className="stage-card">
+          {(restoreError || restorePreview || restored) && <div className="stage-card">
             {restoreError ? (
               <div className="stage-body" role="alert">
                 <div className="inline-note" data-tone="warning">
@@ -370,6 +398,7 @@ export function RestoreView({
                   </div>
                   <div className="mono stage-dest-banner">{restorePreview.destination}</div>
                   {restorePreview.linked_checkout && <LinkedCheckout checkout={restorePreview.linked_checkout} />}
+                  <ClaudeProfile profile={restorePreview.claude_profile} restored={false} />
 
                   {(restorePreview.native_candidates?.length || restorePreview.archive_only?.length) ? (
                     <div className="verify-results">
@@ -437,11 +466,6 @@ export function RestoreView({
                     >{t("Restore another bundle")}</Button>
                   </div>
 
-                  <div className="mono stage-dest-banner" title={restored.destination}>
-                    {restored.destination}
-                  </div>
-                  {restored.linked_checkout && <LinkedCheckout checkout={restored.linked_checkout} />}
-
                   <div className="metric-pills">
                     <span className="pill" data-tone="neutral">{isClaude ? "Claude Code" : "Codex"}</span>
                     <span className="pill" data-tone="success">{t("Files restored: {0}", restored.selected_files.length)}</span>
@@ -455,10 +479,6 @@ export function RestoreView({
                       <span className="pill" data-tone="warning">{t("Skill links needed: {0}", restored.skills_need_link.length)}</span>
                     ) : null}
                   </div>
-
-                  {!sessionCheck && (
-                    <VerificationList label={t("Archived only")} tone="neutral" values={restored.archive_only ?? []} />
-                  )}
 
                   {restored.skills_need_link?.length ? (
                     <div className="inline-note" data-tone="warning">
@@ -488,6 +508,15 @@ export function RestoreView({
                         ))}
                       </ul>
                     </section>
+                  )}
+                  <details className="restore-path-details">
+                    <summary>{t("Restore folder")} · {pathName(restored.destination)}</summary>
+                    <p className="mono item-preview-path">{restored.destination}</p>
+                  </details>
+                  {restored.linked_checkout && <LinkedCheckout checkout={restored.linked_checkout} />}
+                  <ClaudeProfile profile={restored.claude_profile} restored />
+                  {!sessionCheck && (
+                    <VerificationList label={t("Archived only")} tone="neutral" values={restored.archive_only ?? []} />
                   )}
                   {!isClaude && restored.native_candidates?.length ? (
                     <section className="verify-panel" aria-label={t("Verify restored sessions")}>
@@ -604,22 +633,8 @@ export function RestoreView({
                   )}
                 </div>
               </>
-            ) : (
-              <>
-                <div className="stage-empty-body">
-                  <span className="stage-empty-icon">
-                    <IconRestore size={22} />
-                  </span>
-                  <div className="stage-empty-copy">
-                    <h2>{t("Prepare to restore")}</h2>
-                    <p>{canPreview
-                      ? t("Paths are ready. Preview to check the bundle.")
-                      : t("Choose a bundle and a new restore folder above.")}</p>
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
+            ) : null}
+          </div>}
         </div>
       </div>
       {(!restored || needsVerification) && (

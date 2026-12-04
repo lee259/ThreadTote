@@ -126,3 +126,21 @@
 .linked-checkout .mono-file-list li {
   white-space: pre-wrap;
 }
+.restore-secondary {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.restore-path-details {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.restore-path-details summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.restore-path-details p {
+  margin: 6px 0 0;
+}

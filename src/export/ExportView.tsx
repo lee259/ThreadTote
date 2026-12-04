@@ -24,7 +24,6 @@ import {
   IconLock,
   IconMessageSquare,
   IconPackage,
-  IconPlus,
   IconRefresh,
   IconSearch,
   IconSparkles,
@@ -177,12 +176,13 @@ export function ExportView({
   }>();
   const isClaude = agent === "claude-code";
   const categories = isClaude
-    ? CATEGORIES.filter(([key]) => key === "skills" || key === "sessions" || key === "guidance")
+    ? CATEGORIES.filter(([key]) => key !== "artifacts")
     : CATEGORIES;
   function categoryLabel(key: CategoryKey, title: string) {
     if (isClaude && key === "sessions") return t("Claude Code sessions");
     if (isClaude && key === "skills") return t("Claude Code skills");
     if (isClaude && key === "guidance") return "CLAUDE.md";
+    if (isClaude && key === "memories") return t("Auto memory");
     return t(title);
   }
   function displaySession(file: string, id?: string) {
@@ -305,7 +305,6 @@ export function ExportView({
         <header className="view-head">
           <div className="view-head-copy">
             <h1>{t("Export workspace")}</h1>
-            <p className="view-subtitle">{t("Review the files, Git history, and encryption settings.")}</p>
           </div>
         </header>
 
@@ -380,7 +379,8 @@ export function ExportView({
               </section>
             ))}
 
-            <PreviewFileGroup label={t("Explicitly selected files")} paths={exportPreview.plan.files} />
+            <PreviewFileGroup label={t("Explicitly selected files")} paths={exportPreview.plan.files}
+              collapsible={exportPreview.plan.files.length > 4} />
 
             <PreviewFileGroup
               label={t("Tracked project files")}
@@ -707,6 +707,9 @@ export function ExportView({
                   </div>
                 ) : (
                   <div className="flat-items-list">
+                    {isClaude && activeCategory === "memories" && (
+                      <p className="view-subtitle">{t("Include the matching Git workspace and MEMORY.md to restore auto memory.")}</p>
+                    )}
                     {activeFiles.map(file => {
                       const checked = activeSelectedSet.has(file);
                       const dir = parentPath(file);
@@ -840,7 +843,6 @@ export function ExportView({
           <div className="inspector-head">
             <div className="inspector-head-title">
               <h2>{t("Selected items")}</h2>
-              <span className="pill" data-tone={count > 0 ? "accent" : "neutral"} aria-live="polite">{t("{0} selected", count)}</span>
             </div>
             {count > 0 && (
               <Button
@@ -855,16 +857,7 @@ export function ExportView({
 
           <div className="inspector-list">
             {count === 0 ? (
-              <div className="inspector-empty">
-                <IconPackage size={24} />
-                <strong>{t("Nothing selected")}</strong>
-                <Button
-                  size="xs"
-                  variant="subtle"
-                  leftSection={<IconPlus size={13} />}
-                  onClick={() => setActiveTab("project")}
-                >{t("Choose Git project")}</Button>
-              </div>
+              <p className="view-subtitle">{t("Nothing selected")}</p>
             ) : (
               <div className="inspector-groups">
                 {selected.memories.length > 0 && !encrypt && (
@@ -935,15 +928,7 @@ export function ExportView({
                       </div>
                     ))}
                   </div>
-                ) : (
-                  <Button
-                    size="xs"
-                    variant="subtle"
-                    justify="flex-start"
-                    leftSection={<IconPlus size={13} />}
-                    onClick={() => setActiveTab("project")}
-                  >{t("Add Git project")}</Button>
-                )}
+                ) : null}
                 {knowledge.length > 0 && (
                   <div className="inspector-group">
                     <div className="inspector-group-title">
@@ -962,16 +947,29 @@ export function ExportView({
                 )}
               </div>
             )}
-          </div>
-
-          <div className="inspector-footer">
-            {!isClaude && <Checkbox label={t("Include Codex reconnect checklist")} checked={includeDependencies}
-              disabled={disabled} onChange={event => onDependenciesChange(event.currentTarget.checked)} />}
-            {encryptionControls}
-            <Button fullWidth disabled={!count || disabled || (encrypt && !isValidRecipient(recipient))} onClick={onPreview}>{t("Preview export")}</Button>
+            <details className="export-options">
+              <summary>
+                {t("Bundle options")}<span className="view-subtitle">{encrypt && !isValidRecipient(recipient)
+                  ? t("Recipient key needed")
+                  : encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}</span>
+              </summary>
+              <div className="export-options-body">
+                {encryptionControls}
+                {!isClaude && <Checkbox label={t("Include Codex reconnect checklist")} checked={includeDependencies}
+                  disabled={disabled} onChange={event => onDependenciesChange(event.currentTarget.checked)} />}
+              </div>
+            </details>
           </div>
         </aside>
       </div>
+      <footer className="stage-footer">
+        <div className="stage-footer-content">
+          <span className="stage-footer-note" aria-live="polite">{t("{0} selected", count)}</span>
+          <div className="stage-footer-actions">
+            <Button disabled={!count || disabled || (encrypt && !isValidRecipient(recipient))} onClick={onPreview}>{t("Preview export")}</Button>
+          </div>
+        </div>
+      </footer>
       <ItemPreviewModal preview={itemPreview} onClose={() => setItemPreview(undefined)} />
     </section>
   );

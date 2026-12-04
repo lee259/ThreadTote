@@ -34,6 +34,12 @@ pub fn preview_item(roots: Roots, category: PreviewCategory, name: &str) -> Resu
 pub fn preview_item_for(roots: Roots, agent: Agent, category: PreviewCategory, name: &str) -> Result<Value> {
     if agent == Agent::ClaudeCode {
         let path = match category {
+            PreviewCategory::Configuration => {
+                return super::claude_profile::preview_settings(&roots.claude, name)
+            }
+            PreviewCategory::Memories if super::claude_profile::memory_file(&parts(name)?) => {
+                disk_file(&roots.claude.canonicalize()?, name)?
+            }
             PreviewCategory::Sessions => {
                 super::claude::session_id(name)?;
                 let file = disk_file(&roots.claude.canonicalize()?, name)?;

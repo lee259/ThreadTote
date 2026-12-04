@@ -48,9 +48,9 @@ enum Action {
         #[arg(long, value_name = "PLAN_ID")]
         apply: Option<String>,
     },
-    /// Read a selected Codex memory file. Output contains private text.
+    /// Read a selected memory file. Output contains private text.
     PreviewMemory { path: String },
-    /// Preview the portable contents of a Codex configuration file before export.
+    /// Preview the portable contents of a configuration file before export.
     PreviewConfiguration { path: String },
     /// Open a local migration bundle in ThreadTote Desktop on macOS.
     Open { bundle: PathBuf },
@@ -148,7 +148,7 @@ struct Pick {
     /// Include the user-level AGENTS.md or CLAUDE.md for the selected agent.
     #[arg(long)]
     guidance: bool,
-    /// Select a memory file or an entire store (memories or memories_v2). Repeat to select more.
+    /// Select a memory file or store directory reported by inventory. Repeat to select more.
     #[arg(long = "memory")]
     memories: Vec<String>,
     /// Include the Git workspace and history reachable from its current commit.
@@ -160,7 +160,7 @@ struct Pick {
     /// Include an external knowledge file. Repeat to add more.
     #[arg(long = "knowledge")]
     knowledge: Vec<PathBuf>,
-    /// Include a portable configuration file, custom agent, or rules file from Codex home.
+    /// Include a portable configuration file reported by inventory.
     #[arg(long = "configuration")]
     configuration: Vec<String>,
     /// Include a sanitized checklist of dependencies to reconnect.
@@ -201,9 +201,23 @@ fn run(cli: Cli) -> migration::Result<Value> {
         Action::Dependencies { projects } => migration::dependency_inventory(roots()?, projects),
         Action::Reconnect { dest } => migration::check_reconnection(dest),
         Action::History { dest } => migration::restore_history(dest),
-        Action::RollbackSync { dest, operation, apply } => migration::rollback_sync(dest, &operation, apply.as_deref()),
-        Action::PreviewMemory { path } => migration::preview_item(roots()?, migration::PreviewCategory::Memories, &path),
-        Action::PreviewConfiguration { path } => migration::preview_item(roots()?, migration::PreviewCategory::Configuration, &path),
+        Action::RollbackSync {
+            dest,
+            operation,
+            apply,
+        } => migration::rollback_sync(dest, &operation, apply.as_deref()),
+        Action::PreviewMemory { path } => migration::preview_item_for(
+            roots()?,
+            cli.agent,
+            migration::PreviewCategory::Memories,
+            &path,
+        ),
+        Action::PreviewConfiguration { path } => migration::preview_item_for(
+            roots()?,
+            cli.agent,
+            migration::PreviewCategory::Configuration,
+            &path,
+        ),
         Action::Open { bundle } => handoff::open_bundle(bundle),
         Action::Update { apply: true } => update::apply_cli(),
         Action::Update { apply: false } => Ok(serde_json::to_value(update::check(update::Product::Cli)?)?),

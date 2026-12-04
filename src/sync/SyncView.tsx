@@ -11,7 +11,6 @@ import {
   IconChevronRight,
   IconCopy,
   IconRefresh,
-  IconSync,
   IconTerminal,
 } from "../shared/icons";
 import { HistoryPanel } from "./HistoryPanel";
@@ -174,7 +173,6 @@ export function SyncView({
       <header className="view-head">
         <div className="view-head-copy">
           <h1>{t("Sync Codex sessions")}</h1>
-          <p className="view-subtitle">{t("Apply newer sessions to an existing restore folder. Updated files are backed up and can be verified.")}</p>
         </div>
       </header>
 
@@ -232,7 +230,7 @@ export function SyncView({
             </div>
           )}
 
-          <div className="stage-card">
+          {(syncPreview || syncResult || syncError) && <div className="stage-card">
             <div className="stage-body">
               {syncError ? (
                 <div className="sync-warning-box" role="alert">
@@ -335,17 +333,7 @@ export function SyncView({
                   )}
                   <SyncChanges report={syncResult} applied />
                 </>
-              ) : (
-                <div className="stage-empty-body">
-                  <span className="stage-empty-icon">
-                    <IconSync size={22} />
-                  </span>
-                  <div className="stage-empty-copy">
-                    <h2>{t("Session changes")}</h2>
-                    <p>{t("Choose a bundle and an existing restore folder to preview changes.")}</p>
-                  </div>
-                </div>
-              )}
+              ) : null}
               {!!configuration?.length && (
                 <section className="verify-panel">
                   <h3>{t("Configuration merge")}</h3>
@@ -371,7 +359,7 @@ export function SyncView({
                 </section>
               )}
             </div>
-          </div>
+          </div>}
           {syncDestination && <HistoryPanel history={history} rollback={rollback} onHistory={onHistory}
             onRollback={onRollback} disabled={disabled} />}
         </div>

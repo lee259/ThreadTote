@@ -1441,3 +1441,151 @@ fn migrates_claude_code_with_original_session_identity_and_selected_profile_file
     assert!(String::from_utf8_lossy(&output.stderr).contains("Session sync currently supports Codex"));
     Ok(())
 }
+
+#[test]
+fn restores_claude_memory_by_workspace_and_filters_preferences() -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    let project = fixture.home.join("project");
+    fs::create_dir(&project)?;
+    fs::write(project.join("tracked"), "fixture")?;
+    git_fixture(
+        &project,
+        &[
+            &["init", "-b", "main"],
+            &["add", "."],
+            &[
+                "-c",
+                "user.name=QA",
+                "-c",
+                "user.email=qa@example.test",
+                "commit",
+                "-m",
+                "base",
+            ],
+        ],
+    )?;
+    let worktree = fixture.home.join("feature checkout");
+    git_fixture(
+        &project,
+        &[&[
+            "worktree",
+            "add",
+            "-b",
+            "feature",
+            worktree.to_str().unwrap(),
+        ]],
+    )?;
+    let key: String = project
+        .to_str()
+        .unwrap()
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+        .collect();
+    let profile = fixture.home.join("claude-profile");
+    let store = format!("projects/{key}/memory");
+    let memory = profile.join(&store);
+    fs::create_dir_all(&memory)?;
+    let summary = "- [Fixture](notes.md) — keep the project ritual\n";
+    fs::write(memory.join("MEMORY.md"), summary)?;
+    fs::write(memory.join("notes.md"), "fixture ritual")?;
+    fs::write(memory.join("credentials.json"), "ignore this file")?;
+    fs::write(
+        profile.join("settings.json"),
+        r#"{"model":"sonnet","effortLevel":"low","autoMemoryEnabled":true,"env":{"API_KEY":"fixture-secret"},"hooks":{"SessionStart":[]},"permissions":{"allow":["Bash(*)"]},"autoMemoryDirectory":"/other"}"#,
+    )?;
+    let profile = profile.to_str().unwrap();
+    let inventory = fixture.ok(&[
+        "inventory",
+        "--agent",
+        "claude-code",
+        "--claude-home",
+        profile,
+    ]);
+    assert_eq!(inventory["memories"].as_array().unwrap().len(), 2);
+    assert_eq!(inventory["configuration"], json!(["settings.json"]));
+    let safe = json!({"autoMemoryEnabled":true,"effortLevel":"low","model":"sonnet"});
+    let config = fixture.ok(&[
+        "preview-configuration",
+        "settings.json",
+        "--agent",
+        "claude-code",
+        "--claude-home",
+        profile,
+    ]);
+    assert_eq!(
+        serde_json::from_str::<Value>(config["text"].as_str().unwrap())?,
+        safe
+    );
+    let note = fixture.ok(&[
+        "preview-memory",
+        &format!("{store}/MEMORY.md"),
+        "--agent",
+        "claude-code",
+        "--claude-home",
+        profile,
+    ]);
+    assert_eq!(note["text"], summary);
+
+    fixture.export(
+        &[
+            "--agent",
+            "claude-code",
+            "--claude-home",
+            profile,
+            "--memory",
+            &store,
+            "--configuration",
+            "settings.json",
+            "--project",
+            worktree.to_str().unwrap(),
+        ],
+        "with-profile.zip",
+    );
+    let preview = fixture.ok(&["restore", "with-profile.zip", "--dest", "restored"]);
+    let memory = &preview["claude_profile"]["memories"][0];
+    assert_eq!(memory["source"], store);
+    assert_eq!(memory["index_included"], true);
+    let mapped = PathBuf::from(memory["destination"].as_str().unwrap());
+    assert!(!mapped.exists());
+    fixture.restore("with-profile.zip", "restored");
+    assert_eq!(fs::read_to_string(mapped.join("MEMORY.md"))?, summary);
+    assert_eq!(
+        fs::read_to_string(mapped.join("notes.md"))?,
+        "fixture ritual"
+    );
+    assert!(!mapped.join("credentials.json").exists());
+    let restored = fixture.home.join("restored");
+    let settings: Value =
+        serde_json::from_slice(&fs::read(restored.join("claude/settings.json"))?)?;
+    assert_eq!(settings, safe);
+    assert_eq!(
+        fixture.ok(&["verify", "restored"])["claude_profile"],
+        preview["claude_profile"]
+    );
+
+    fixture.export(
+        &[
+            "--agent",
+            "claude-code",
+            "--claude-home",
+            profile,
+            "--memory",
+            &store,
+        ],
+        "unmapped.zip",
+    );
+    let archive = fixture.restore("unmapped.zip", "archive");
+    assert!(archive["claude_profile"]["memories"][0]["destination"].is_null());
+    assert_eq!(
+        fs::read_to_string(
+            fixture
+                .home
+                .join("archive/original/claude-memory")
+                .join(store)
+                .join("MEMORY.md")
+        )?,
+        summary
+    );
+    assert!(!fixture.home.join("archive/claude/projects").exists());
+    Ok(())
+}

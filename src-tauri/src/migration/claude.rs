@@ -161,21 +161,23 @@ pub(super) fn inventory(home: &Path) -> Result<Value> {
             json!({"project": project, "sessions": sessions})
         })
         .collect::<Vec<_>>();
+    let (memories, settings) = super::claude_profile::inventory(home)?;
     Ok(json!({
         "agent": "claude-code", "sessions": sessions, "session_projects": session_projects,
         "session_root": home.join("projects"),
         "session_locations": locations, "session_dates": dates,
         "skills": super::available_skills(&home.join("skills"))?,
         "guidance": if home.join("CLAUDE.md").is_file() { vec!["CLAUDE.md"] } else { vec![] },
-        "memories": [], "configuration": [], "artifacts": [],
+        "memories": memories.keys().collect::<Vec<_>>(), "memory_sizes": memories,
+        "configuration": settings, "artifacts": [],
     }))
 }
 
 pub(super) fn allowed(path: &[&str]) -> bool {
     match path {
         ["original", "claude", rest @ ..] => session_id(&rest.join("/")).is_ok(),
-        ["claude", "CLAUDE.md"] | ["claude", "skills", _, _, ..] => true,
-        _ => false,
+        ["claude", "CLAUDE.md" | "settings.json"] | ["claude", "skills", _, _, ..] => true,
+        _ => super::claude_profile::bundle_memory(path),
     }
 }
 
@@ -269,7 +271,7 @@ pub(super) fn session_status(sessions: &[Session]) -> (Vec<&str>, Vec<&str>) {
     )
 }
 
-fn project_key(cwd: &str) -> String {
+pub(super) fn project_key(cwd: &str) -> String {
     // Claude Code 2.1 uses a UTF-16 path key and a signed 31-based hash for long paths.
     let mut key: String = cwd
         .encode_utf16()

@@ -16,6 +16,7 @@ use walkdir::WalkDir;
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 mod claude;
+mod claude_profile;
 mod configuration;
 mod continuation;
 mod history;
@@ -109,6 +110,8 @@ struct Project {
     cwd: String,
     head: String,
     branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claude_memory_key: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -408,8 +411,10 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
     let (home, skill_root) = match chosen.agent {
         Agent::Codex => (roots.codex, roots.skills),
         Agent::ClaudeCode => {
-            if !chosen.artifacts.is_empty() || !chosen.memories.is_empty() || !chosen.configuration.is_empty() || chosen.include_dependencies {
-                return Err("Claude Code export supports sessions, instructions, skills, and Git workspaces".into());
+            if !chosen.artifacts.is_empty() || chosen.include_dependencies {
+                return Err(
+                    "Claude Code attachments and dependency checklists are not supported".into(),
+                );
             }
             let skills = roots.claude.join("skills");
             (roots.claude, skills)
@@ -449,14 +454,24 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
         }
         files.insert(format!("codex/{name}"), disk_file(&codex, &name)?);
     }
-    for name in memory::chosen_files(&codex, chosen.memories)? {
-        files.insert(format!("codex/{name}"), disk_file(&codex, &name)?);
+    if is_claude {
+        claude_profile::collect(
+            &codex,
+            chosen.memories,
+            chosen.configuration,
+            cache.path(),
+            &mut files,
+        )?;
+    } else {
+        for name in memory::chosen_files(&codex, chosen.memories)? {
+            files.insert(format!("codex/{name}"), disk_file(&codex, &name)?);
+        }
+        configuration::collect(&codex, chosen.configuration, cache.path(), &mut files)?;
     }
     if chosen.guidance {
         let (target, name) = if is_claude { ("claude/CLAUDE.md", "CLAUDE.md") } else { ("codex/AGENTS.md", "AGENTS.md") };
         files.insert(target.into(), disk_file(&codex, name)?);
     }
-    configuration::collect(&codex, chosen.configuration, cache.path(), &mut files)?;
     if chosen.include_dependencies {
         let list = reconnect::inspect(&codex, &projects);
         let file = cache.path().join("dependencies.json");
@@ -654,7 +669,15 @@ fn snapshot_projects(
         let temp = cache.path().join(format!("workspace-snapshot-{index}"));
         fs::create_dir(&temp)?;
         let mut files = BTreeMap::new();
-        let (project, tracked, changes) = snapshot(path, &temp, &mut files, include_bundle)?;
+        let (mut project, tracked, changes) = snapshot(path, &temp, &mut files, include_bundle)?;
+        if selected.agent == Agent::ClaudeCode
+            && selected
+                .files
+                .keys()
+                .any(|name| name.starts_with(claude_profile::MEMORY))
+        {
+            project.claude_memory_key = Some(claude_profile::workspace_key(path)?);
+        }
         let prefix = workspace_prefix(index);
         selected.files.extend(
             files
@@ -759,6 +782,7 @@ fn snapshot(
     }
     Ok((
         Project {
+            claude_memory_key: None,
             cwd: path_name(project)?,
             head,
             branch,
@@ -1486,6 +1510,7 @@ pub fn verify_restored(dest: PathBuf, codex_bin: Option<PathBuf>) -> Result<Valu
             "agent": Agent::ClaudeCode,
             "verification": "local_files_only",
             "claude_sessions": report["claude_sessions"],
+            "claude_profile": report["claude_profile"],
             "archive_only": report["archive_only"],
         }));
     }
@@ -1547,6 +1572,16 @@ pub fn restore_with_relinks(
         }
     }
     let projects = continuation::project_paths(&manifest, &dest, linked.as_ref().map(|item| item.path.as_path()));
+    let claude_profile = if is_claude {
+        Some(claude_profile::plan(
+            &mut archive,
+            &manifest,
+            &projects,
+            &dest,
+        )?)
+    } else {
+        None
+    };
     let mut claude_sessions = Vec::new();
     let (native_candidates, archive_only) = if is_claude {
         claude_sessions = claude::plan(&mut archive, &manifest, &projects)?;
@@ -1630,6 +1665,7 @@ pub fn restore_with_relinks(
     if is_claude {
         report["claude_home"] = json!(dest.join("claude"));
         report["claude_sessions"] = json!(claude_sessions);
+        report["claude_profile"] = json!(claude_profile);
     } else {
         report["codex_home"] = json!(codex_home);
     }
@@ -1645,6 +1681,9 @@ pub fn restore_with_relinks(
         if is_claude {
             let stage_root = stage.path().canonicalize()?;
             claude::restore(&stage_root, &dest, &manifest, &projects, &mut claude_sessions)?;
+            if let Some(profile) = &claude_profile {
+                profile.restore(&stage_root, &dest)?;
+            }
             let (mapped, archived) = claude::session_status(&claude_sessions);
             report["native_candidates"] = json!(mapped);
             report["archive_only"] = json!(archived);
