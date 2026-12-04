@@ -8,7 +8,7 @@ ThreadTote's immediate goal is to let people pick up an in-progress Codex projec
 
 The desktop app and CLI share migration code and can restore selected sessions, multiple Git workspaces, attachments, and knowledge files to an isolated directory. They also support local memory and selected portable settings. The ThreadTote skill can call the CLI, which can hand a local bundle to the macOS app. Manual one-way session updates support previews, preserve conflicts, and back up sessions before fast-forwarding.
 
-The table below describes the source tree. The [public v0.2.0 preview](https://github.com/lee259/threadtote/releases/tag/v0.2.0) has a separate release scope. Isolated tests on one Mac resumed sessions with the actual model service after restoring to a new directory and after linking an existing checkout. First sign-in on a separate device remains unverified. The historical review and test records use baseline `2ac8698`.
+The table below describes the source tree. The [public v0.3.0 preview](https://github.com/lee259/threadtote/releases/tag/v0.3.0) has a separate release scope. Isolated tests on one Mac resumed sessions with the actual model service after restoring to a new directory and after linking an existing checkout. First sign-in on a separate device remains unverified. The historical review and test records use baseline `2ac8698`.
 
 ## Codex coverage
 

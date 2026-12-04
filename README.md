@@ -8,7 +8,7 @@ English · [简体中文](README.zh-CN.md)
 
 ![Animated overview of choosing a session and copying its resume command on the new device](docs/brand/threadtote-preview-en.gif)
 
-This README covers the current source build, including Claude Code. For the downloadable v0.2.0 Codex preview, see the [v0.2.0 guide](https://github.com/lee259/threadtote/tree/v0.2.0).
+Claude Code session migration, auto memory, and portable preferences are available in [v0.3.0](https://github.com/lee259/threadtote/releases/tag/v0.3.0).
 
 ## Desktop quick start
 
@@ -33,20 +33,20 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-Download the desktop app or the standalone CLI from the [v0.2.0 macOS preview](https://github.com/lee259/threadtote/releases/tag/v0.2.0). The desktop app and CLI use the same bundle format.
+Download the desktop app or the standalone CLI from the [v0.3.0 macOS preview](https://github.com/lee259/threadtote/releases/tag/v0.3.0). The desktop app and CLI use the same bundle format.
 
 | Download | Install |
 | --- | --- |
-| `ThreadTote-0.2.0-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
-| `threadtote-0.2.0-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable somewhere on your `PATH`. |
+| `ThreadTote-0.3.0-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
+| `threadtote-0.3.0-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable somewhere on your `PATH`. |
 
 ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**.
 
-Download from this repository and compare each file's `shasum -a 256` output with `SHA256SUMS`. The preview binaries have ad hoc signatures and are not notarized. If macOS blocks a trusted, checksum-matched download because it cannot verify the developer, see [Apple's first-launch instructions](https://support.apple.com/en-us/102445) or build from source. Desktop binaries do not require Node.js or Rust. Git is needed to move a repository, and Codex CLI is needed to verify and resume a session.
+Download from this repository and compare each file's `shasum -a 256` output with `SHA256SUMS`. The preview binaries have ad hoc signatures and are not notarized. If macOS blocks a trusted, checksum-matched download because it cannot verify the developer, see [Apple's first-launch instructions](https://support.apple.com/en-us/102445) or build from source. Desktop binaries do not require Node.js or Rust. Git is needed to move a repository. Install the corresponding agent on the receiving device to resume a session.
 
 ## CLI quick start
 
-These commands use the plan-based CLI built from this checkout. For the published v0.2.0 binary, follow the [v0.2.0 guide](https://github.com/lee259/threadtote/tree/v0.2.0#cli-quick-start).
+These commands require ThreadTote v0.3.0 or a current source build. For the v0.2.0 binary, follow the [v0.2.0 guide](https://github.com/lee259/threadtote/tree/v0.2.0#cli-quick-start).
 
 On the old device, run `threadtote inventory` and copy a path from `sessions`. Replace the example session path and Git project folder below with your own values.
 
@@ -138,7 +138,7 @@ Restores use a separate `CODEX_HOME`. Follow any Codex sign-in prompts in that e
 
 ## Resume a Claude Code session
 
-Build ThreadTote from source on both devices to use Claude Code support. In the desktop app, choose **Claude Code** in the export header. Select the session and include its suggested Git workspace. You can also select your user-level `CLAUDE.md` and skills. Project instructions and skills travel with Git. Add any untracked project files you want to include.
+Use ThreadTote v0.3.0 or newer on both devices for Claude Code support. In the desktop app, choose **Claude Code** in the export header. Select the session and include its suggested Git workspace. You can also select your user-level `CLAUDE.md` and skills. Project instructions and skills travel with Git. Add any untracked project files you want to include.
 
 ```sh
 threadtote inventory --agent claude-code

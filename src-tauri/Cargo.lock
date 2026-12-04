@@ -4189,7 +4189,7 @@ dependencies = [
 
 [[package]]
 name = "threadtote-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "age",
  "base64 0.23.1",
