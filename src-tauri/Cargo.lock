@@ -62,27 +62,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "agent-migration-desktop"
-version = "0.1.0"
-dependencies = [
- "age",
- "base64 0.23.1",
- "clap",
- "dirs",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tempfile",
- "unicode-normalization",
- "uuid",
- "walkdir",
- "zip",
-]
-
-[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4205,6 +4184,27 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "threadtote-desktop"
+version = "0.1.0"
+dependencies = [
+ "age",
+ "base64 0.23.1",
+ "clap",
+ "dirs",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tempfile",
+ "unicode-normalization",
+ "uuid",
+ "walkdir",
+ "zip",
 ]
 
 [[package]]

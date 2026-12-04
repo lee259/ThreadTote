@@ -1,10 +1,10 @@
-# Agent Move
+# ThreadTote
 
 English · [简体中文](README.zh-CN.md)
 
-**Switch devices and pick up where you left off in Codex.** Agent Move packages selected Codex sessions, skills, attachments, and one Git workspace into a portable bundle. It runs locally as a desktop app or a scriptable CLI.
+**Move your Codex session and Git workspace to another device, then pick up where you left off.** ThreadTote bundles selected sessions, skills, attachments, and one Git workspace. It runs locally as a desktop app or a scriptable CLI.
 
-[Download the macOS preview](https://github.com/lee259/agent-move/releases) · [Report an issue](https://github.com/lee259/agent-move/issues)
+[Download the macOS preview](https://github.com/lee259/threadtote/releases) · [Report an issue](https://github.com/lee259/threadtote/issues)
 
 ## macOS screenshots
 
@@ -42,7 +42,7 @@ The preview download supports **macOS on Apple Silicon (arm64)**. The desktop ap
 | `AgentMove-0.1.0-macos-arm64.dmg` | Open the image and drag the app into Applications. In the original preview, the app is named **Agent 搬家**. |
 | `agent-move-0.1.0-macos-arm64.tar.gz` | Extract it and run `./agent-move --version`, or move the executable somewhere on your `PATH`. |
 
-The current source defaults to English and offers Simplified Chinese under **Settings → Language**. The original `v0.1.0` download predates the language switcher.
+The current source defaults to English and offers Simplified Chinese under **Settings → Language**. The original `v0.1.0` preview uses the old app name and the `agent-move` command. Build from source to use the `threadtote` commands below.
 
 Download from this repository and compare each file's `shasum -a 256` output with `SHA256SUMS`. The preview binaries have ad hoc signatures and are not notarized. If macOS blocks a trusted, checksum-matched download because it cannot verify the developer, see [Apple's first-launch instructions](https://support.apple.com/en-us/102445) or build from source. Desktop binaries do not require Node.js or Rust. Git is needed to move a repository, and Codex CLI is needed to verify and resume a session.
 
@@ -58,12 +58,12 @@ The restore uses a separate `CODEX_HOME`. Follow any sign-in prompts in that env
 ## Use the CLI
 
 ```sh
-agent-move inventory
-agent-move export --skill my-skill
-agent-move export --skill my-skill --apply --output move.zip
-agent-move restore move.zip --dest restored
-agent-move restore move.zip --dest restored --apply
-agent-move verify restored
+threadtote inventory
+threadtote export --skill my-skill
+threadtote export --skill my-skill --apply --output move.zip
+threadtote restore move.zip --dest restored
+threadtote restore move.zip --dest restored --apply
+threadtote verify restored
 ```
 
 Use repeatable `--session`, `--artifact`, or `--skill` flags to select items. `--project` takes a Git workspace root. `--project-file` takes a relative path to an untracked file in that workspace. Use `--guidance` to include the user-level `AGENTS.md`. For encryption, use `keygen --identity migration.key`, pass its public key with `export --recipient`, and use `restore --identity` on the receiving device.
@@ -73,8 +73,8 @@ Commands produce JSON. Export previews include `session_plan` with archive-only 
 To bring later history to an existing restore, export the relevant sessions again. In the app, open **Sync sessions** and preview the change, or run:
 
 ```sh
-agent-move sync next.zip --dest restored
-agent-move sync next.zip --dest restored --apply PLAN_ID
+threadtote sync next.zip --dest restored
+threadtote sync next.zip --dest restored --apply PLAN_ID
 ```
 
 Use the `plan_id` from the preview and close any Codex instance using the destination before applying. For an encrypted bundle, pass `--identity`.
@@ -93,8 +93,8 @@ The standalone CLI only needs Rust:
 
 ```sh
 cargo build --release --locked --manifest-path src-tauri/Cargo.toml \
-  --no-default-features --features cli --bin agent-move
-./src-tauri/target/release/agent-move --version
+  --no-default-features --features cli --bin threadtote
+./src-tauri/target/release/threadtote --version
 ```
 
 [MIT License](LICENSE)

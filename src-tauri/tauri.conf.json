@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Agent Move",
+  "productName": "ThreadTote",
   "version": "0.1.0",
   "identifier": "dev.agentmigration.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Agent Move",
+        "title": "ThreadTote",
         "width": 1100,
         "height": 800,
         "minWidth": 720,

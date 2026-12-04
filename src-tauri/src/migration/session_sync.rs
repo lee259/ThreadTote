@@ -42,7 +42,7 @@ pub fn sync_sessions(
 ) -> Result<Value> {
     let dest = destination.canonicalize()?;
     let report_file = disk_file(&dest, "restore-report.json")
-        .map_err(|_| "Choose a restore folder created by Agent Move")?;
+        .map_err(|_| "Choose a restore folder created by ThreadTote")?;
     let file = fs::File::options()
         .read(true)
         .write(approved_plan.is_some())

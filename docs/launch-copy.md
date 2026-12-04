@@ -1,4 +1,4 @@
-# Agent Move launch notes
+# ThreadTote launch notes
 
 ## One-line pitch
 
@@ -8,11 +8,11 @@ Move a Codex session and its Git workspace to another device, then pick up the s
 
 **Title**
 
-Show HN: Agent Move – Move Codex sessions and Git workspaces across devices
+Show HN: ThreadTote – Move Codex sessions and Git workspaces across devices
 
 **Opening comment**
 
-I wanted to move an unfinished Codex session to another device without losing the uncommitted changes it was working on. Agent Move packages the selected session and worktree together, restores them to an isolated directory, and gives me a command to resume the verified session. It also has a CLI for scripting the same flow.
+I wanted to move an unfinished Codex session to another device without losing the uncommitted changes it was working on. ThreadTote packages the selected session and worktree together, restores them to an isolated directory, and gives me a command to resume the verified session. It also has a CLI for scripting the same flow.
 
 The macOS Apple Silicon preview is available from Releases, and the CLI builds from source with Cargo. I'd particularly like to hear which parts of your Codex setup are hardest to move between machines.
 

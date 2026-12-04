@@ -1,9 +1,9 @@
 [package]
-name = "agent-migration-desktop"
+name = "threadtote-desktop"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-default-run = "agent-migration-desktop"
+default-run = "threadtote-desktop"
 
 [features]
 default = ["desktop"]
@@ -11,13 +11,13 @@ desktop = ["dep:tauri-build", "dep:tauri", "dep:tauri-plugin-dialog"]
 cli = ["dep:clap", "dep:dirs"]
 
 [[bin]]
-name = "agent-migration-desktop"
+name = "threadtote-desktop"
 path = "src/main.rs"
 required-features = ["desktop"]
 
 [[bin]]
-name = "agent-move"
-path = "src/bin/agent-move.rs"
+name = "threadtote"
+path = "src/bin/threadtote.rs"
 required-features = ["cli"]
 
 [build-dependencies]

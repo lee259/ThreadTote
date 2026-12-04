@@ -40,7 +40,6 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.lang = language;
-    document.title = t("Agent Move");
   }, [language]);
 
   function setLanguage(value: Language) {

@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use agent_migration_desktop::migration;
+use threadtote_desktop::migration;
 use migration::{PreviewCategory, Roots, Selection};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -152,5 +152,5 @@ fn main() {
             restore
         ])
         .run(tauri::generate_context!())
-        .expect("Could not start Agent Move");
+        .expect("Could not start ThreadTote");
 }

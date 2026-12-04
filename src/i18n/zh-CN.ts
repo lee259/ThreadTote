@@ -9,7 +9,6 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Settings": "设置",
   "Close settings": "关闭设置",
   "Language": "语言",
-  "Agent Move": "Agent 搬家",
   "Workspace & session migration": "工作区与会话迁移",
   "Migration modes": "迁移方式",
   "Export workspace": "导出工作环境",

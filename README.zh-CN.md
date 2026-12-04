@@ -1,8 +1,8 @@
-# Agent Move · Agent 搬家
+# ThreadTote
 
 [English](README.md) · 简体中文
 
-**换设备，接着上次的 Codex 会话工作。** Agent 搬家可以打包选定的 Codex 会话、Skill、附件和一个 Git 工作区。在接收设备上恢复到独立目录后，可以验证并续接原会话，也可以手动同步后续的会话改动。
+**换设备，接着上次的 Codex 会话工作。** ThreadTote 可以打包选定的 Codex 会话、Skill、附件和一个 Git 工作区。在接收设备上恢复到独立目录后，可以验证并续接原会话，也可以手动同步后续的会话改动。
 
 ## macOS 实机截图
 
@@ -26,9 +26,9 @@
 
 ## 安装
 
-当前源码默认使用英文，可在「设置 → 语言」切换简体中文。现有 `v0.1.0` 预览安装包使用简体中文。
+当前源码默认使用英文，可在「设置 → 语言」切换简体中文。现有 `v0.1.0` 预览安装包使用旧应用名和 `agent-move` 命令。下文的 `threadtote` 命令需从源码构建。
 
-首发预览支持 **macOS Apple Silicon（arm64）**。在 [GitHub Release](https://github.com/lee259/agent-move/releases) 下载桌面端或 CLI，两者可以互读迁移包。
+首发预览支持 **macOS Apple Silicon（arm64）**。在 [GitHub Release](https://github.com/lee259/threadtote/releases) 下载桌面端或 CLI，两者可以互读迁移包。
 
 - **桌面端**下载 `AgentMove-0.1.0-macos-arm64.dmg`，打开后将「Agent 搬家」拖入「应用程序」。
 - **CLI** 下载 `agent-move-0.1.0-macos-arm64.tar.gz`，解压后运行 `./agent-move --version`。也可以把 `agent-move` 移到 `PATH` 中使用。
@@ -60,10 +60,10 @@ pnpm run build:desktop
 CLI 可单独构建，仅需要 Rust 工具链，无需构建桌面界面。
 
 ```text
-cargo build --release --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli --bin agent-move
+cargo build --release --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli --bin threadtote
 ```
 
-产物为 `src-tauri/target/release/agent-move`。
+产物为 `src-tauri/target/release/threadtote`。
 
 ## 桌面搬家
 
@@ -85,28 +85,28 @@ cargo build --release --locked --manifest-path src-tauri/Cargo.toml --no-default
 在旧设备盘点，选一项预览，加 `--apply` 保存普通迁移包。
 
 ```text
-agent-move inventory
-agent-move export --skill my-skill
-agent-move export --skill my-skill --apply --output move.zip
+threadtote inventory
+threadtote export --skill my-skill
+threadtote export --skill my-skill --apply --output move.zip
 ```
 
 在接收设备预览恢复，加 `--apply` 确认写入新的目录。
 
 ```text
-agent-move restore move.zip --dest restored
-agent-move restore move.zip --dest restored --apply
-agent-move verify restored
+threadtote restore move.zip --dest restored
+threadtote restore move.zip --dest restored --apply
+threadtote verify restored
 ```
 
 需要加密时，运行 `keygen` 并把输出的 `recipient` 值传给导出设备。
 
 ```text
-agent-move keygen --identity migration.key
-agent-move export --skill my-skill --apply --recipient AGE_PUBLIC_KEY --output move.age
-agent-move restore move.age --identity migration.key --dest restored --apply
+threadtote keygen --identity migration.key
+threadtote export --skill my-skill --apply --recipient AGE_PUBLIC_KEY --output move.age
+threadtote restore move.age --identity migration.key --dest restored --apply
 ```
 
-可用 `--session`、`--artifact`、`--skill`、`--guidance` 和 `--project` 明确选取内容。选中项目后可通过 `--project-file` 加入指定未跟踪文件。会话和附件参数使用相对于 Codex 用户目录的路径。用 `agent-move export --help` 查看完整参数。成功结果为 JSON，错误写入标准错误并返回非零状态。
+可用 `--session`、`--artifact`、`--skill`、`--guidance` 和 `--project` 明确选取内容。选中项目后可通过 `--project-file` 加入指定未跟踪文件。会话和附件参数使用相对于 Codex 用户目录的路径。用 `threadtote export --help` 查看完整参数。成功结果为 JSON，错误写入标准错误并返回非零状态。
 
 - 导出预览的 `session_plan` 标出仅归档的会话，并在找到 Git 根目录时给出 `suggested_project`。可将该路径传给 `--project` 重新预览。
 - 恢复结果的 `project_directory`、`codex_home` 和 `continue_command` 指向恢复出的环境。运行 `verify` 后，从 `verified[].resume_command` 取得对应会话的续用命令。Windows 上在 PowerShell 中运行这些命令。
@@ -123,8 +123,8 @@ agent-move restore move.age --identity migration.key --dest restored --apply
 确认前请关闭使用该恢复目录的 Codex。早期版本生成的恢复目录缺少项目路径记录，后续同步该项目的会话时，请在来源端同时选中 Git 项目，让迁移包提供路径映射。
 
 ```text
-agent-move sync next.zip --dest restored
-agent-move sync next.zip --dest restored --apply PLAN_ID
+threadtote sync next.zip --dest restored
+threadtote sync next.zip --dest restored --apply PLAN_ID
 ```
 
 `PLAN_ID` 使用预览输出的 `plan_id`。加密包仍要提供 `--identity`。

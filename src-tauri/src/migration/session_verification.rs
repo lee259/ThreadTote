@@ -144,7 +144,7 @@ impl AppServer {
         let response = server.request(
             "initialize",
             json!({
-                "clientInfo": { "name": "agent-move", "version": env!("CARGO_PKG_VERSION") },
+                "clientInfo": { "name": "threadtote", "version": env!("CARGO_PKG_VERSION") },
             }),
         )?;
         let reported_home = response["result"]["codexHome"]

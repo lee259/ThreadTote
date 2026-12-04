@@ -1,11 +1,11 @@
-use agent_migration_desktop::migration::{self, Roots, Selection};
+use threadtote_desktop::migration::{self, Roots, Selection};
 use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
 use std::{io, path::PathBuf, process::ExitCode};
 
 #[derive(Parser)]
 #[command(
-    name = "agent-move",
+    name = "threadtote",
     version,
     about = "Move selected Codex data and Git workspaces. Results are returned as JSON."
 )]

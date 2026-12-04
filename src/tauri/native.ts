@@ -22,12 +22,12 @@ export const desktop: Desktop = {
     const filter = recipient
       ? { name: t("Encrypted migration bundle"), extensions: ["age"] }
       : { name: t("Migration bundle"), extensions: ["zip"] };
-    const output = await save({ title: recipient ? t("Save encrypted bundle") : t("Save bundle"), defaultPath: `Agent-Migration.${filter.extensions[0]}`, filters: [filter] });
+    const output = await save({ title: recipient ? t("Save encrypted bundle") : t("Save bundle"), defaultPath: `ThreadTote.${filter.extensions[0]}`, filters: [filter] });
     return output ? invoke<{ bundle: string }>("save_export", { selection, recipient, output }) : null;
   },
   bundleEncrypted: (bundle) => invoke<boolean>("bundle_encrypted", { bundle }),
   async generateKey() {
-    const identity = await save({ title: t("Save the receiving private key"), defaultPath: "agent-migration.key" });
+    const identity = await save({ title: t("Save the receiving private key"), defaultPath: "threadtote.key" });
     return identity ? invoke<{ identity: string; recipient: string }>("generate_key", { identity }) : null;
   },
   restore: (bundle, identity, dest, apply) => invoke<RestoreReport>("restore", { bundle, identity, dest, apply }),

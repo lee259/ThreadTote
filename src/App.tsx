@@ -215,7 +215,7 @@ export function App() {
             <IconTransfer size={16} />
           </span>
           <div className="brand-copy">
-            <span className="brand-title">{t("Agent Move")}</span>
+            <span className="brand-title">ThreadTote</span>
             <span className="brand-sub">{t("Workspace & session migration")}</span>
           </div>
         </div>

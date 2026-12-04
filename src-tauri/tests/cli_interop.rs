@@ -1,6 +1,6 @@
 #![cfg(feature = "cli")]
 
-use agent_migration_desktop::migration::{self, Roots, Selection};
+use threadtote_desktop::migration::{self, Roots, Selection};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -36,7 +36,7 @@ impl Fixture {
     }
 
     fn cli(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_agent-move"))
+        Command::new(env!("CARGO_BIN_EXE_threadtote"))
             .current_dir(&self.home)
             .args(["--codex-home", self.codex.to_str().unwrap()])
             .args(["--skills-root", self.skills.to_str().unwrap()])
