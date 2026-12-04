@@ -3,6 +3,7 @@ export type Agent = "codex" | "claude-code";
 export interface Inventory {
   agent?: Agent;
   sessions: string[];
+  session_root?: string;
   artifacts: string[];
   skills: string[];
   guidance: string[];

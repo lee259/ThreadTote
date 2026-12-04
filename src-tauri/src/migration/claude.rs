@@ -163,6 +163,7 @@ pub(super) fn inventory(home: &Path) -> Result<Value> {
         .collect::<Vec<_>>();
     Ok(json!({
         "agent": "claude-code", "sessions": sessions, "session_projects": session_projects,
+        "session_root": home.join("projects"),
         "session_locations": locations, "session_dates": dates,
         "skills": super::available_skills(&home.join("skills"))?,
         "guidance": if home.join("CLAUDE.md").is_file() { vec!["CLAUDE.md"] } else { vec![] },

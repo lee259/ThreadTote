@@ -575,6 +575,14 @@ export function ExportView({
                   </div>
                 ) : activeCategory === "sessions" ? (
                   <div className="session-groups">
+                    {isClaude && (
+                      <p className="session-group-origin view-subtitle">
+                        {t("Grouped by working directory")}
+                        {inventory.session_root && (
+                          <> · {t("Session source folder")} <code className="mono">{inventory.session_root}</code></>
+                        )}
+                      </p>
+                    )}
                     {sessionProjects.map((group, index) => {
                       const groupKey = group.project ?? "__unknown__";
                       const isExpanded = search

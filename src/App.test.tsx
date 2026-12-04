@@ -106,7 +106,8 @@ describe("桌面迁移", () => {
     const command = `CLAUDE_CONFIG_DIR=/tmp/received/claude claude --resume '${id}'`;
     api.inventory.mockResolvedValueOnce(await api.inventory()).mockResolvedValueOnce({
       agent: "claude-code", sessions: [file], skills: [], artifacts: [], guidance: ["CLAUDE.md"],
-      memories: [], configuration: [], session_projects: [{ project: "/work/example", sessions: [file] }],
+      session_root: "/tmp/.claude/projects",
+      memories: [], configuration: [], session_projects: [{ project: "/tmp/.codex/worktrees/example", sessions: [file] }],
     });
     api.previewExport.mockResolvedValue({
       agent: "claude-code", plan_id: "claude-export", files: [file], project: null,
@@ -124,6 +125,8 @@ describe("桌面迁移", () => {
     render(<DesktopApp />);
     await screen.findByRole("checkbox", { name: "keep-skill" });
     await user.selectOptions(screen.getByRole("combobox", { name: "来源 Agent" }), "claude-code");
+    expect(await screen.findByText("/tmp/.claude/projects")).toBeTruthy();
+    expect(screen.getByText("/tmp/.codex/worktrees/example")).toBeTruthy();
     await user.click(await screen.findByRole("checkbox", { name: file }));
     await user.click(screen.getByRole("button", { name: "预览导出内容" }));
     await screen.findByRole("heading", { name: "导出预览" });
