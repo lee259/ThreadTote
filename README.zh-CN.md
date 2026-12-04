@@ -57,30 +57,37 @@ threadtote --version
 
 ## CLI 快速上手
 
+下面的命令适用于使用本仓库源码构建的 CLI。已安装 v0.2.0 的用户可参考 [v0.2.0 使用说明](https://github.com/lee259/threadtote/blob/v0.2.0/README.zh-CN.md#cli-快速上手)。
+
 在旧设备运行 `threadtote inventory`，从输出的 `sessions` 复制要搬的路径。把下面的示例路径换成你的会话路径和 Git 仓库根目录。
 
 ```sh
 threadtote inventory
 threadtote export --session 'sessions/rollout-…jsonl' \
-  --project '/path/to/git-project' --apply --output move.zip
+  --project '/path/to/git-project'
+# 确认预览内容后，复制预览的 plan_id。
+threadtote export --session 'sessions/rollout-…jsonl' \
+  --project '/path/to/git-project' --apply EXPORT_PLAN_ID --output move.zip
 ```
 
 把 `move.zip` 传到新设备。第一条命令只预览恢复范围，第二条才写入新的恢复目录。
 
 ```sh
 threadtote restore move.zip --dest restored
-threadtote restore move.zip --dest restored --apply
+threadtote restore move.zip --dest restored --apply RESTORE_PLAN_ID
 threadtote verify restored
 ```
 
-从验证结果的 `verified[].resume_command` 复制对应会话的命令，在新设备的终端运行。
+用恢复预览的 `plan_id` 替换 `RESTORE_PLAN_ID`。如果提示计划已失效，请重新预览并确认变化。验证会在隔离环境读取会话历史。要继续工作，从 `verified[].resume_command` 复制对应命令并在新设备运行，按 Codex 提示登录或配置模型服务。
 
 需要加密时，运行 `keygen` 并把输出的 `recipient` 值传给导出设备。
 
 ```text
 threadtote keygen --identity migration.key
-threadtote export --skill my-skill --apply --recipient AGE_PUBLIC_KEY --output move.age
-threadtote restore move.age --identity migration.key --dest restored --apply
+threadtote export --skill my-skill --recipient AGE_PUBLIC_KEY
+threadtote export --skill my-skill --recipient AGE_PUBLIC_KEY --apply EXPORT_PLAN_ID --output move.age
+threadtote restore move.age --identity migration.key --dest restored
+threadtote restore move.age --identity migration.key --dest restored --apply RESTORE_PLAN_ID
 ```
 
 可用 `--session`、`--artifact`、`--skill`、`--guidance` 和 `--project` 明确选取内容。选中项目后可通过 `--project-file` 加入指定未跟踪文件。会话和附件参数使用相对于 Codex 用户目录的路径。用 `threadtote export --help` 查看完整参数。成功结果为 JSON，错误写入标准错误并返回非零状态。
@@ -166,4 +173,4 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --no-default-features -
 
 回归测试覆盖默认空选、显式选取、错误私钥、损坏的迁移包、路径碰撞、跨系统路径映射、Git 暂存区、工作区、Codex 原会话保留，以及 CLI 和桌面迁移核心双向互读。
 
-[MIT 许可证](LICENSE)
+[产品路线图](docs/roadmap.zh-CN.md) · [MIT 许可证](LICENSE)

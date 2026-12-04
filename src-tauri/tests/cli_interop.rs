@@ -1,12 +1,12 @@
 #![cfg(feature = "cli")]
 
-use threadtote_desktop::migration::{self, Roots, Selection};
 use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+use threadtote_desktop::migration::{self, Roots, Selection};
 
 struct Fixture {
     _temp: tempfile::TempDir,
@@ -55,9 +55,33 @@ impl Fixture {
         serde_json::from_slice(&output.stdout).unwrap()
     }
 
+    fn export(&self, selection: &[&str], output: &str) -> Value {
+        let mut args = vec!["export"];
+        args.extend(selection);
+        let preview = self.ok(&args);
+        args.extend(["--apply", plan_id(&preview), "--output", output]);
+        self.ok(&args)
+    }
+
+    fn restore(&self, bundle: &str, destination: &str) -> Value {
+        let preview = self.ok(&["restore", bundle, "--dest", destination]);
+        self.ok(&[
+            "restore",
+            bundle,
+            "--dest",
+            destination,
+            "--apply",
+            plan_id(&preview),
+        ])
+    }
+
     fn roots(&self) -> Roots {
         Roots::new(&self.home).with_overrides(Some(self.codex.clone()), Some(self.skills.clone()))
     }
+}
+
+fn plan_id(report: &Value) -> &str {
+    report["plan_id"].as_str().unwrap()
 }
 
 fn assert_restored(root: &Path) -> migration::Result<()> {
@@ -66,6 +90,63 @@ fn assert_restored(root: &Path) -> migration::Result<()> {
         "take"
     );
     assert!(!root.join("shared/skills/leave").exists());
+    Ok(())
+}
+
+#[test]
+fn confirmed_plans_reject_changed_content_and_restore_destinations() -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.export(&["--skill", "take"], "first.zip");
+    let restore = fixture.ok(&["restore", "first.zip", "--dest", "restored"]);
+
+    let old_export = fixture.ok(&["export", "--skill", "take"]);
+    fs::write(fixture.skills.join("take/SKILL.md"), "edit")?;
+    let stale = fixture.cli(&[
+        "export",
+        "--skill",
+        "take",
+        "--apply",
+        plan_id(&old_export),
+        "--output",
+        "changed.zip",
+    ]);
+    assert_eq!(stale.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("Refresh the preview"));
+    assert!(!fixture.home.join("changed.zip").exists());
+
+    let wrong_dest = fixture.cli(&[
+        "restore",
+        "first.zip",
+        "--dest",
+        "elsewhere",
+        "--apply",
+        plan_id(&restore),
+    ]);
+    assert_eq!(wrong_dest.status.code(), Some(1));
+    assert!(!fixture.home.join("elsewhere").exists());
+
+    fixture.export(&["--skill", "take"], "changed.zip");
+    fs::copy(
+        fixture.home.join("changed.zip"),
+        fixture.home.join("first.zip"),
+    )?;
+    let replaced = fixture.cli(&[
+        "restore",
+        "first.zip",
+        "--dest",
+        "restored",
+        "--apply",
+        plan_id(&restore),
+    ]);
+    assert_eq!(replaced.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&replaced.stderr).contains("Refresh the preview"));
+    assert!(!fixture.home.join("restored").exists());
+
+    fixture.restore("first.zip", "restored");
+    assert_eq!(
+        fs::read_to_string(fixture.home.join("restored/shared/skills/take/SKILL.md"))?,
+        "edit"
+    );
     Ok(())
 }
 
@@ -90,16 +171,7 @@ fn session_sync_advances_once_and_preserves_divergence() -> migration::Result<()
     };
     fs::write(&source, format!("{meta}\n"))?;
     append(&source, "first")?;
-    let export = |output| {
-        fixture.ok(&[
-            "export",
-            "--session",
-            &relative,
-            "--apply",
-            "--output",
-            output,
-        ])
-    };
+    let export = |output| fixture.export(&["--session", &relative], output);
     let preview = |bundle| fixture.ok(&["sync", bundle, "--dest", "restored"]);
     let apply = |bundle, plan| {
         let output = fixture.cli(&[
@@ -122,7 +194,7 @@ fn session_sync_advances_once_and_preserves_divergence() -> migration::Result<()
         report
     };
     export("initial.zip");
-    fixture.ok(&["restore", "initial.zip", "--dest", "restored", "--apply"]);
+    fixture.restore("initial.zip", "restored");
     let target = fixture.home.join("restored/codex").join(&relative);
     let before = fs::read(&target)?;
 
@@ -185,14 +257,7 @@ fn archive_only_is_visible_before_restore_and_verification_failures_have_a_statu
     )?;
     let plan = fixture.ok(&["export", "--session", &relative]);
     assert_eq!(plan["session_plan"][0]["status"], "archive_only");
-    fixture.ok(&[
-        "export",
-        "--session",
-        &relative,
-        "--apply",
-        "--output",
-        "archive.zip",
-    ]);
+    fixture.export(&["--session", &relative], "archive.zip");
     let preview = fixture.ok(&["restore", "archive.zip", "--dest", "archived"]);
     assert_eq!(preview["session_status"], "archive_only");
     assert_eq!(preview["archive_only"], json!([id]));
@@ -203,17 +268,10 @@ fn archive_only_is_visible_before_restore_and_verification_failures_have_a_statu
         &path,
         json!({"type":"session_meta", "payload":{"id":id,"cwd":missing_cwd}}).to_string(),
     )?;
-    fixture.ok(&[
-        "export",
-        "--session",
-        &relative,
-        "--apply",
-        "--output",
-        "candidate.zip",
-    ]);
+    fixture.export(&["--session", &relative], "candidate.zip");
     let preview = fixture.ok(&["restore", "candidate.zip", "--dest", "restored"]);
     assert_eq!(preview["native_candidates"], json!([id]));
-    let restored = fixture.ok(&["restore", "candidate.zip", "--dest", "restored", "--apply"]);
+    let restored = fixture.restore("candidate.zip", "restored");
     assert!(restored["continue_command"]
         .as_str()
         .unwrap()
@@ -247,7 +305,7 @@ fn cli_exports_a_bundle_the_desktop_backend_can_restore() -> migration::Result<(
     let key = fixture.home.join("desktop.key");
     let pubkey = migration::generate_key(key.clone())?;
     let pubkey = pubkey["recipient"].as_str().unwrap();
-    let preview = fixture.ok(&["export", "--skill", "take"]);
+    let preview = fixture.ok(&["export", "--skill", "take", "--recipient", pubkey]);
     assert_eq!(preview["files"], json!(["shared/skills/take/SKILL.md"]));
     let bundle = fixture.home.join("by-cli.age");
     assert!(!bundle.exists());
@@ -256,6 +314,7 @@ fn cli_exports_a_bundle_the_desktop_backend_can_restore() -> migration::Result<(
         "--skill",
         "take",
         "--apply",
+        plan_id(&preview),
         "--recipient",
         pubkey,
         "--output",
@@ -263,32 +322,44 @@ fn cli_exports_a_bundle_the_desktop_backend_can_restore() -> migration::Result<(
     ]);
 
     let dest = fixture.home.join("by-desktop");
-    let report = migration::restore(bundle.clone(), Some(key.clone()), dest.clone(), false)?;
+    let report = migration::restore(bundle.clone(), Some(key.clone()), dest.clone(), None)?;
     assert_eq!(report["selected_files"], preview["files"]);
     assert!(!dest.exists());
-    migration::restore(bundle, Some(key), dest.clone(), true)?;
+    migration::restore(bundle, Some(key), dest.clone(), Some(plan_id(&report)))?;
     assert_restored(&dest)
 }
 
 #[test]
 fn plain_export_and_restore_need_no_keys() -> migration::Result<()> {
     let fixture = Fixture::new()?;
-    let export = [
-        "export", "--skill", "take", "--apply", "--output", "move.zip",
-    ];
-    fixture.ok(&export);
+    fixture.export(&["--skill", "take"], "move.zip");
     let bundle = fixture.home.join("move.zip");
     assert!(!migration::bundle_encrypted(bundle.clone())?);
-    assert_eq!(fixture.cli(&export).status.code(), Some(1));
+    let plan = fixture.ok(&["export", "--skill", "take"]);
+    assert_eq!(
+        fixture
+            .cli(&[
+                "export",
+                "--skill",
+                "take",
+                "--apply",
+                plan_id(&plan),
+                "--output",
+                "move.zip"
+            ])
+            .status
+            .code(),
+        Some(1)
+    );
 
     let dest = fixture.home.join("restored");
-    let preview = migration::restore(bundle, None, dest.clone(), false)?;
+    let preview = migration::restore(bundle, None, dest.clone(), None)?;
     assert_eq!(
         preview["selected_files"],
         json!(["shared/skills/take/SKILL.md"])
     );
     assert!(!dest.exists());
-    fixture.ok(&["restore", "move.zip", "--dest", "restored", "--apply"]);
+    fixture.restore("move.zip", "restored");
     assert_restored(&dest)
 }
 
@@ -298,19 +369,23 @@ fn cli_can_restore_a_bundle_from_the_desktop_backend() -> migration::Result<()> 
     let key = fixture.ok(&["keygen", "--identity", "cli.key"]);
     fixture.ok(&["keygen", "--identity", "wrong.key"]);
     let bundle = fixture.home.join("by-desktop.age");
+    let selection = || Selection {
+        skills: vec!["take".into()],
+        ..Selection::default()
+    };
+    let preview =
+        migration::preview_export(fixture.roots(), selection(), key["recipient"].as_str())?;
     migration::export(
         fixture.roots(),
-        Selection {
-            skills: vec!["take".into()],
-            ..Selection::default()
-        },
+        selection(),
         key["recipient"].as_str(),
         bundle,
+        plan_id(&preview),
     )?;
     assert!(migration::bundle_encrypted(
         fixture.home.join("by-desktop.age")
     )?);
-    let missing_key = fixture.cli(&["restore", "by-desktop.age", "--dest", "by-cli", "--apply"]);
+    let missing_key = fixture.cli(&["restore", "by-desktop.age", "--dest", "by-cli"]);
     assert_eq!(missing_key.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&missing_key.stderr).contains("Provide the receiving private key")
@@ -339,11 +414,12 @@ fn cli_can_restore_a_bundle_from_the_desktop_backend() -> migration::Result<()> 
         "--dest",
         "by-cli",
         "--apply",
+        plan_id(&report),
     ]);
     assert_eq!(failed.status.code(), Some(1));
     assert!(!dest.exists());
     let mut apply = restore.to_vec();
-    apply.push("--apply");
+    apply.extend(["--apply", plan_id(&report)]);
     fixture.ok(&apply);
     assert_eq!(fixture.cli(&apply).status.code(), Some(1));
     assert_restored(&dest)

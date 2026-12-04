@@ -42,6 +42,7 @@ pub(super) fn verify_sessions(
 ) -> Result<Value> {
     let mut verified = Vec::new();
     let mut failed = Vec::new();
+    let mut codex_client = None;
     if !native_candidates.is_empty() {
         let codex = dest.join("codex");
         let mut files = BTreeMap::<_, Vec<_>>::new();
@@ -78,32 +79,56 @@ pub(super) fn verify_sessions(
         if !candidates.is_empty() {
             let executable = codex_bin.map(fs::canonicalize).transpose()?;
             let mut server = AppServer::start(&home, executable.as_deref())?;
+            codex_client = server.user_agent.clone();
             for (id, target, cwd) in candidates {
-                let response = server.request(
-                    "thread/read",
-                    json!({ "threadId": id, "includeTurns": true }),
-                )?;
+                let response = server.request("thread/read", json!({ "threadId": id }))?;
                 let item = &response["result"]["thread"];
                 let matches_file = item["path"]
                     .as_str()
                     .and_then(|file| Path::new(file).canonicalize().ok())
                     .is_some_and(|file| file == target);
-                match item["turns"].as_array() {
-                    Some(turns) if item["id"] == id && matches_file => {
+                let matches_cwd = item["cwd"]
+                    .as_str()
+                    .is_some_and(|path| Path::new(path) == cwd);
+                let history = if item["id"] == id && matches_file && matches_cwd {
+                    server.history(&id)?
+                } else {
+                    None
+                };
+                match history {
+                    Some((turns, turns_truncated)) => {
                         let resume_command =
                             codex_command(&codex, &cwd, Some(&id), executable.as_deref())?;
-                        verified.push(json!({ "id": id, "turns": turns.len(), "cwd": cwd, "resume_command": resume_command }));
+                        verified.push(json!({
+                            "id": id, "name": item["name"], "turns": turns, "turns_truncated": turns_truncated,
+                            "model_provider": item["modelProvider"],
+                            "cwd": cwd, "resume_command": resume_command,
+                            "history_status": "readable", "continuation_status": "requires_launch",
+                        }));
                     }
                     _ => failed.push(json!({
                         "id": id,
                         "reason": response["error"]["message"].as_str()
-                            .unwrap_or("Codex returned a different session or no history")
+                            .unwrap_or(if matches_file && !matches_cwd {
+                                "Codex reported a different working directory. Restore the session again."
+                            } else {
+                                "Codex returned a different session or no history"
+                            })
                     })),
                 }
             }
         }
     }
-    Ok(json!({ "verified": verified, "failed": failed, "archive_only": archive_only }))
+    Ok(json!({
+        "verified": verified, "failed": failed, "archive_only": archive_only,
+        "codex_client": codex_client,
+        "next_step": if !verified.is_empty() { "run_resume_command" }
+            else if !failed.is_empty() { "check_verification_failures" }
+            else if !archive_only.is_empty() { "review_archived_sessions" }
+            else { "review_restored_files" },
+        "resume_requirements": if verified.is_empty() { vec![] }
+            else { vec!["check_codex_sign_in_or_provider", "check_project_tools_if_needed"] },
+    }))
 }
 
 struct AppServer {
@@ -111,6 +136,7 @@ struct AppServer {
     input: ChildStdin,
     output: Receiver<std::io::Result<String>>,
     next_id: u64,
+    user_agent: Option<String>,
 }
 
 impl AppServer {
@@ -140,6 +166,7 @@ impl AppServer {
             input,
             output: output_rx,
             next_id: 0,
+            user_agent: None,
         };
         let response = server.request(
             "initialize",
@@ -153,8 +180,32 @@ impl AppServer {
         if reported_home.as_deref() != Some(home) {
             return Err("Codex did not confirm the isolated verification directory".into());
         }
+        server.user_agent = response["result"]["userAgent"].as_str().map(str::to_owned);
         server.send(json!({ "method": "initialized" }))?;
         Ok(server)
+    }
+
+    fn history(&mut self, id: &str) -> Result<Option<(usize, bool)>> {
+        let page = self.request(
+            "thread/turns/list",
+            json!({ "threadId": id, "limit": 50, "itemsView": "notLoaded" }),
+        )?;
+        if let Some(turns) = page["result"]["data"].as_array() {
+            return Ok(Some((
+                turns.len(),
+                page["result"]["nextCursor"].is_string(),
+            )));
+        }
+        // Older Codex servers and legacy rollouts can still return history via thread/read.
+        let legacy = self.request(
+            "thread/read",
+            json!({ "threadId": id, "includeTurns": true }),
+        )?;
+        let thread = &legacy["result"]["thread"];
+        Ok(thread["turns"]
+            .as_array()
+            .filter(|_| thread["id"] == id)
+            .map(|turns| (turns.len(), false)))
     }
 
     fn send(&mut self, message: Value) -> Result<()> {

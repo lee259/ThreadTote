@@ -31,20 +31,20 @@ export const desktop: Desktop = {
   },
   pick: (kind) => pickers[kind](),
   previewItem: (category, name) => invoke<ItemPreview>("preview_item", { category, name }),
-  previewExport: (selection) => invoke<ExportPreview>("preview_export", { selection }),
-  async saveExport(selection, recipient) {
+  previewExport: (selection, recipient) => invoke<ExportPreview>("preview_export", { selection, recipient }),
+  async saveExport(selection, approvedPlan, recipient) {
     const filter = recipient
       ? { name: t("Encrypted migration bundle"), extensions: ["age"] }
       : { name: t("Migration bundle"), extensions: ["zip"] };
     const output = await save({ title: recipient ? t("Save encrypted bundle") : t("Save bundle"), defaultPath: `ThreadTote.${filter.extensions[0]}`, filters: [filter] });
-    return output ? invoke<{ bundle: string }>("save_export", { selection, recipient, output }) : null;
+    return output ? invoke<{ bundle: string }>("save_export", { selection, approvedPlan, recipient, output }) : null;
   },
   bundleEncrypted: (bundle) => invoke<boolean>("bundle_encrypted", { bundle }),
   async generateKey() {
     const identity = await save({ title: t("Save the receiving private key"), defaultPath: "threadtote.key" });
     return identity ? invoke<{ identity: string; recipient: string }>("generate_key", { identity }) : null;
   },
-  restore: (bundle, identity, dest, apply) => invoke<RestoreReport>("restore", { bundle, identity, dest, apply }),
+  restore: (bundle, identity, dest, approvedPlan) => invoke<RestoreReport>("restore", { bundle, identity, dest, approvedPlan }),
   openRestoredProject: dest => invoke<void>("open_restored_project", { dest }),
   verifyRestoredSessions: (dest, codexBin) => invoke<SessionVerification>("verify_restored_sessions", { dest, codexBin }),
   syncSessions: (bundle, identity, dest, approvedPlan, codexBin) =>

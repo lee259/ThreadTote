@@ -38,19 +38,19 @@ enum Action {
         #[arg(long)]
         identity: PathBuf,
     },
-    /// Preview selected items. Use --apply to write a bundle.
+    /// Preview selected items. Use --apply PLAN_ID to write the approved bundle.
     Export {
         #[command(flatten)]
         selection: Pick,
-        #[arg(long, requires = "output")]
-        apply: bool,
+        #[arg(long, requires = "output", value_name = "PLAN_ID")]
+        apply: Option<String>,
         /// Encrypt the bundle with the recipient's public key.
-        #[arg(long, requires = "apply")]
+        #[arg(long)]
         recipient: Option<String>,
         #[arg(long, requires = "apply")]
         output: Option<PathBuf>,
     },
-    /// Check and preview a restore. Use --apply to write to a new folder.
+    /// Check and preview a restore. Use --apply PLAN_ID to restore into the approved folder.
     Restore {
         bundle: PathBuf,
         /// Private key for restoring an encrypted bundle.
@@ -58,8 +58,8 @@ enum Action {
         identity: Option<PathBuf>,
         #[arg(long)]
         dest: PathBuf,
-        #[arg(long)]
-        apply: bool,
+        #[arg(long, value_name = "PLAN_ID")]
+        apply: Option<String>,
     },
     /// Preview session sync. Use --apply PLAN_ID to update an existing restore folder.
     Sync {
@@ -73,7 +73,7 @@ enum Action {
         #[arg(long, requires = "apply")]
         codex_bin: Option<PathBuf>,
     },
-    /// Read restored session history with the local Codex executable.
+    /// Check whether Codex can read restored history and report the next steps.
     Verify {
         dest: PathBuf,
         /// Optional Codex CLI executable. Defaults to searching PATH.
@@ -130,26 +130,28 @@ fn run(cli: Cli) -> migration::Result<Value> {
         Action::Keygen { identity } => migration::generate_key(identity),
         Action::Export {
             selection,
-            apply: false,
+            apply: None,
+            recipient,
             ..
-        } => migration::preview_export(roots()?, selection.into()),
+        } => migration::preview_export(roots()?, selection.into(), recipient.as_deref()),
         Action::Export {
             selection,
             recipient,
             output,
-            ..
+            apply: Some(plan),
         } => migration::export(
             roots()?,
             selection.into(),
             recipient.as_deref(),
             output.ok_or("Export path is required")?,
+            &plan,
         ),
         Action::Restore {
             bundle,
             identity,
             dest,
             apply,
-        } => migration::restore(bundle, identity, dest, apply),
+        } => migration::restore(bundle, identity, dest, apply.as_deref()),
         Action::Sync {
             bundle,
             identity,

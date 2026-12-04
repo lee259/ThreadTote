@@ -4,6 +4,7 @@ export interface Inventory {
   skills: string[];
   guidance: string[];
   session_projects: { project: string | null; sessions: string[] }[];
+  session_locations?: Record<string, { git_root: string | null; within_codex_home: boolean }>;
 }
 
 export interface Selection {
@@ -16,8 +17,11 @@ export interface Selection {
 }
 
 export interface ExportPreview {
+  plan_id: string;
   files: string[];
   project: string | null;
+  project_head?: string | null;
+  project_branch?: string | null;
   project_tracked_files: string[];
   project_tracked_changes: string[];
   session_plan?: {
@@ -36,6 +40,7 @@ export type ItemPreview =
   | { kind: "metadata"; fileType: string | null; bytes: number; imageTooLarge?: boolean };
 
 export interface RestoreReport {
+  plan_id: string;
   destination: string;
   selected_files: string[];
   native_candidates?: string[];
@@ -48,9 +53,10 @@ export interface RestoreReport {
 }
 
 export interface SessionVerification {
-  verified: { id: string; turns: number; cwd?: string; resume_command?: string }[];
+  verified: { id: string; name?: string | null; turns: number; turns_truncated?: boolean; cwd?: string; resume_command?: string }[];
   failed: { id: string; reason: string }[];
   archive_only: string[];
+  codex_client?: string | null;
 }
 
 export interface SyncReport {
@@ -78,11 +84,11 @@ export interface Desktop {
   downloadUpdate(offer: Extract<UpdateStatus, { status: "available" }>): Promise<boolean>;
   pick(kind: Pick): Promise<string | null>;
   previewItem(category: keyof Omit<Inventory, "session_projects">, name: string): Promise<ItemPreview>;
-  previewExport(selection: Selection): Promise<ExportPreview>;
-  saveExport(selection: Selection, recipient?: string): Promise<{ bundle: string } | null>;
+  previewExport(selection: Selection, recipient?: string): Promise<ExportPreview>;
+  saveExport(selection: Selection, approvedPlan: string, recipient?: string): Promise<{ bundle: string } | null>;
   generateKey(): Promise<{ identity: string; recipient: string } | null>;
   bundleEncrypted(bundle: string): Promise<boolean>;
-  restore(bundle: string, identity: string | undefined, dest: string, apply: boolean): Promise<RestoreReport>;
+  restore(bundle: string, identity: string | undefined, dest: string, approvedPlan?: string): Promise<RestoreReport>;
   openRestoredProject(dest: string): Promise<void>;
   verifyRestoredSessions(dest: string, codexBin?: string): Promise<SessionVerification>;
   syncSessions(bundle: string, identity: string | undefined, dest: string, plan?: string, codexBin?: string): Promise<SyncReport>;

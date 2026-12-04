@@ -1,6 +1,4 @@
-use super::{
-    disk_file, rebase_path, session_meta, session_meta_record, Manifest, Result, Selected,
-};
+use super::{disk_file, rebase_path, session_meta_record, Manifest, Result, Selected};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -9,6 +7,14 @@ use std::{
     path::{Path, PathBuf},
 };
 use zip::ZipArchive;
+
+pub(super) fn git_root(cwd: &str) -> Option<PathBuf> {
+    Path::new(cwd).canonicalize().ok().and_then(|dir| {
+        dir.ancestors()
+            .find(|ancestor| ancestor.join(".git").exists())
+            .map(Path::to_path_buf)
+    })
+}
 
 pub(super) fn map_session_cwd(
     path: &str,
@@ -22,7 +28,10 @@ pub(super) fn map_session_cwd(
         .or_else(|| rebase_path(path, source_codex, codex))
 }
 
-pub(super) fn export_sessions(selected: &Selected) -> Result<Vec<Value>> {
+pub(super) fn export_sessions(
+    selected: &Selected,
+    records: Vec<(&str, String, String)>,
+) -> Result<Vec<Value>> {
     let source_codex = super::path_name(&selected.codex)?;
     let source_project = selected
         .project
@@ -31,11 +40,7 @@ pub(super) fn export_sessions(selected: &Selected) -> Result<Vec<Value>> {
         .transpose()?;
     let mut git_roots = BTreeMap::new();
     let mut sessions = Vec::new();
-    for (name, file) in &selected.files {
-        let Some(path) = name.strip_prefix("original/") else {
-            continue;
-        };
-        let (id, cwd) = session_meta(file)?;
+    for (path, id, cwd) in records {
         let mapped = map_session_cwd(
             &cwd,
             &source_codex,
@@ -49,13 +54,7 @@ pub(super) fn export_sessions(selected: &Selected) -> Result<Vec<Value>> {
         } else {
             git_roots
                 .entry(cwd.clone())
-                .or_insert_with(|| {
-                    Path::new(&cwd).canonicalize().ok().and_then(|dir| {
-                        dir.ancestors()
-                            .find(|ancestor| ancestor.join(".git").exists())
-                            .map(Path::to_path_buf)
-                    })
-                })
+                .or_insert_with(|| git_root(&cwd))
                 .as_ref()
         };
         sessions.push(json!({
@@ -64,6 +63,10 @@ pub(super) fn export_sessions(selected: &Selected) -> Result<Vec<Value>> {
             "cwd": cwd,
             "status": if mapped { "pending_native_verification" } else { "archive_only" },
             "suggested_project": suggested_project,
+            "reason": if mapped { None } else { Some("working_directory_not_included") },
+            "next_step": if mapped { "verify_after_restore" }
+                else if suggested_project.is_some() { "include_project_or_archive" }
+                else { "archive_original" },
         }));
     }
     Ok(sessions)

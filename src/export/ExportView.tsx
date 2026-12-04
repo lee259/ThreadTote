@@ -214,6 +214,11 @@ export function ExportView({
     (sum, [key]) => sum + selected[key].length,
     Number(Boolean(project)),
   );
+  const suggestedRoots = Array.from(new Set(selected.sessions.flatMap(path => {
+    const location = inventory.session_locations?.[path];
+    return location?.git_root && !location.within_codex_home ? [location.git_root] : [];
+  })));
+  const projectSuggestions = suggestedRoots.filter(path => path !== project);
 
   const trimmedRecipient = recipient.trim();
   const recipientError =
@@ -312,6 +317,11 @@ export function ExportView({
                   <strong>{t("Git project scope")}</strong>
                 </div>
                 <div className="mono review-project-path">{exportPreview.plan.project}</div>
+                {exportPreview.plan.project_head && (
+                  <div className="mono review-project-path">
+                    {exportPreview.plan.project_branch} · {exportPreview.plan.project_head.slice(0, 12)}
+                  </div>
+                )}
                 <p className="view-subtitle">{t("Includes the current commit and its reachable history.")}</p>
               </section>
             )}
@@ -329,7 +339,6 @@ export function ExportView({
           </div>
 
           <footer className="review-footer">
-            <div className="review-footer-encrypt">{encryptionControls}</div>
             <div className="review-footer-actions">
               <Button variant="default" disabled={disabled} onClick={onBackToSelect}>{t("Back to selection")}</Button>
               <Button
@@ -571,6 +580,7 @@ export function ExportView({
                               {group.sessions.map(file => {
                                 const parsed = parseSessionPath(file);
                                 const checked = activeSelectedSet.has(file);
+                                const location = inventory.session_locations?.[file];
                                 return (
                                   <div
                                     key={file}
@@ -600,6 +610,14 @@ export function ExportView({
                                           <span className="item-subpath mono" title={file}>
                                             {file}
                                           </span>
+                                          {checked && location && !location.within_codex_home && location.git_root !== (project ?? null) && (
+                                            <span className="item-subpath">
+                                              {t("Project association needed")}
+                                            </span>
+                                          )}
+                                          {checked && location && !location.within_codex_home && !location.git_root && (
+                                            <span className="item-subpath">{t("No Git workspace discovered")}</span>
+                                          )}
                                         </span>
                                       }
                                     />
@@ -822,8 +840,23 @@ export function ExportView({
           </div>
 
           <div className="inspector-footer">
+            {projectSuggestions.length > 0 && (
+              <div className="inline-note" data-tone="warning">
+                <div>
+                  <div>{suggestedRoots.length > 1
+                    ? t("One Git project per export. Export other projects separately to resume their sessions.")
+                    : t("Include the suggested Git project to resume the selected sessions.")}</div>
+                  {projectSuggestions.map(path => (
+                    <Button key={path} size="compact-xs" variant="subtle" title={path} disabled={disabled}
+                      onClick={() => onIncludeProject(path)}>
+                      {t("Use {0}", pathName(path))}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
             {encryptionControls}
-            <Button fullWidth disabled={!count || disabled} onClick={onPreview}>{t("Preview export")}</Button>
+            <Button fullWidth disabled={!count || disabled || (encrypt && !isValidRecipient(recipient))} onClick={onPreview}>{t("Preview export")}</Button>
           </div>
         </aside>
       </div>

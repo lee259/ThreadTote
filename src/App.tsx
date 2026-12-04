@@ -397,20 +397,22 @@ export function App() {
                 const identity = bundleEncrypted ? paths.identity : undefined;
                 setRestored(undefined);
                 setSessionCheck(undefined);
+                setRestorePreview(undefined);
                 setRestorePreview(
-                  await desktop.restore(paths.bundle, identity, paths.destination, false),
+                  await desktop.restore(paths.bundle, identity, paths.destination),
                 );
               })
             }
             onConfirm={() =>
               void work(t("Restoring the workspace…"), async () => {
+                if (!restorePreview) return;
+                setRestorePreview(undefined);
                 const result = await desktop.restore(
                   paths.bundle,
                   bundleEncrypted ? paths.identity : undefined,
                   paths.destination,
-                  true,
+                  restorePreview.plan_id,
                 );
-                setRestorePreview(undefined);
                 setRestored(result);
                 setSessionCheck(undefined);
                 rememberSyncDestination(result.destination);

@@ -33,6 +33,7 @@ export function useExportFlow({
   const [exportPreview, setExportPreview] = useState<{
     selection: Selection;
     plan: ExportPreview;
+    recipient?: string;
   }>();
   const exportHeading = useRef<HTMLHeadingElement>(null);
 
@@ -84,9 +85,12 @@ export function useExportFlow({
         project,
         projectFiles: project ? parseExtraProjectFiles(extras) : [],
       };
+      const approvedRecipient = encrypt ? recipient.trim() : undefined;
+      setExportPreview(undefined);
       setExportPreview({
         selection,
-        plan: await desktop.previewExport(selection),
+        recipient: approvedRecipient,
+        plan: await desktop.previewExport(selection, approvedRecipient),
       });
     });
   }
@@ -94,11 +98,20 @@ export function useExportFlow({
   function save() {
     return work(t("Exporting the bundle…"), async () => {
       if (!exportPreview) return;
-      const result = await desktop.saveExport(
-        exportPreview.selection,
-        encrypt ? recipient.trim() : undefined,
-      );
-      if (result) notify(t("Bundle saved\n{0}", result.bundle));
+      try {
+        const result = await desktop.saveExport(
+          exportPreview.selection,
+          exportPreview.plan.plan_id,
+          exportPreview.recipient,
+        );
+        if (result) {
+          setExportPreview(undefined);
+          notify(t("Bundle saved\n{0}", result.bundle));
+        }
+      } catch (error) {
+        setExportPreview(undefined);
+        throw error;
+      }
     });
   }
 

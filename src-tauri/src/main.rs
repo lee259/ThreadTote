@@ -43,9 +43,13 @@ async fn preview_item(
 }
 
 #[tauri::command]
-async fn preview_export(app: AppHandle, selection: Selection) -> Result<Value, String> {
+async fn preview_export(
+    app: AppHandle,
+    selection: Selection,
+    recipient: Option<String>,
+) -> Result<Value, String> {
     let roots = roots(&app)?;
-    work(move || migration::preview_export(roots, selection)).await
+    work(move || migration::preview_export(roots, selection, recipient.as_deref())).await
 }
 
 #[tauri::command]
@@ -54,9 +58,19 @@ async fn save_export(
     selection: Selection,
     recipient: Option<String>,
     output: PathBuf,
+    approved_plan: String,
 ) -> Result<Value, String> {
     let roots = roots(&app)?;
-    work(move || migration::export(roots, selection, recipient.as_deref(), output)).await
+    work(move || {
+        migration::export(
+            roots,
+            selection,
+            recipient.as_deref(),
+            output,
+            &approved_plan,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -111,9 +125,9 @@ async fn restore(
     bundle: PathBuf,
     identity: Option<PathBuf>,
     dest: PathBuf,
-    apply: bool,
+    approved_plan: Option<String>,
 ) -> Result<Value, String> {
-    work(move || migration::restore(bundle, identity, dest, apply)).await
+    work(move || migration::restore(bundle, identity, dest, approved_plan.as_deref())).await
 }
 
 #[tauri::command]

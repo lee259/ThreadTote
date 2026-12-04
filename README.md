@@ -51,25 +51,30 @@ Download from this repository and compare each file's `shasum -a 256` output wit
 
 ## CLI quick start
 
+These commands use the plan-based CLI built from this checkout. For the published v0.2.0 binary, follow the [v0.2.0 guide](https://github.com/lee259/threadtote/tree/v0.2.0#cli-quick-start).
+
 On the old device, run `threadtote inventory` and copy a path from `sessions`. Replace the example session path and Git project folder below with your own values.
 
 ```sh
 threadtote inventory
 threadtote export --session 'sessions/rollout-…jsonl' \
-  --project '/path/to/git-project' --apply --output move.zip
+  --project '/path/to/git-project'
+# Review the preview and copy its plan_id.
+threadtote export --session 'sessions/rollout-…jsonl' \
+  --project '/path/to/git-project' --apply EXPORT_PLAN_ID --output move.zip
 ```
 
 Transfer `move.zip` to the new device. Run the first command to preview the restore and the second to write it to a new folder.
 
 ```sh
 threadtote restore move.zip --dest restored
-threadtote restore move.zip --dest restored --apply
+threadtote restore move.zip --dest restored --apply RESTORE_PLAN_ID
 threadtote verify restored
 ```
 
-Copy the matching `verified[].resume_command` from the verification output and run it in your terminal.
+Use the restore preview's `plan_id` for `RESTORE_PLAN_ID`. If ThreadTote asks you to refresh a preview, review the new plan before applying. Copy the matching `verified[].resume_command` and run it in your terminal to continue. Verification reads stored history in isolation. Sign in or configure the session's model provider if Codex prompts you when you resume.
 
-Use repeatable `--session`, `--artifact`, or `--skill` flags to select items. `--project` takes a Git workspace root. `--project-file` takes a relative path to an untracked file in that workspace. Use `--guidance` to include the user-level `AGENTS.md`. For encryption, use `keygen --identity migration.key`, pass its public key with `export --recipient`, and use `restore --identity` on the receiving device.
+Use repeatable `--session`, `--artifact`, or `--skill` flags to select items. `--project` takes a Git workspace root. `--project-file` takes a relative path to an untracked file in that workspace. Use `--guidance` to include the user-level `AGENTS.md`. For encryption, use `keygen --identity migration.key`, pass its public key with `export --recipient` for both preview and apply, and use `restore --identity` for both steps on the receiving device.
 
 Commands produce JSON. Export previews include `session_plan` with archive-only items and suggested project paths where available. Restore returns the project location and `continue_command`. Exit code 3 means a verification or sync step reported a failure while still returning a JSON report.
 
@@ -129,4 +134,4 @@ cargo build --release --locked --manifest-path src-tauri/Cargo.toml \
 ./src-tauri/target/release/threadtote --version
 ```
 
-[MIT License](LICENSE)
+[Product roadmap](docs/roadmap.md) · [MIT License](LICENSE)

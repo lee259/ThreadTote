@@ -54,6 +54,9 @@ beforeEach(() => {
     session_projects: [
       { project: "/work/example-project", sessions: ["sessions/a.jsonl"] },
     ],
+    session_locations: {
+      "sessions/a.jsonl": { git_root: "/work/example-project", within_codex_home: false },
+    },
   });
 });
 
@@ -247,6 +250,7 @@ describe("桌面迁移", () => {
     const path = "/work/example-project";
     const session = "sessions/a.jsonl";
     const plan = {
+      plan_id: "export-plan",
       files: [`original/${session}`],
       project: null,
       project_tracked_files: [],
@@ -262,6 +266,8 @@ describe("桌面迁移", () => {
     await screen.findByRole("checkbox", { name: "keep-skill" });
     await user.click(screen.getByRole("tab", { name: /Codex 会话/ }));
     await user.click(await screen.findByRole("checkbox", { name: session }));
+    expect(screen.getByText("需要关联项目")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "关联 example-project" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "预览导出内容" }));
     await screen.findByText(/恢复后只保留原档/);
     await user.click(screen.getByRole("button", { name: "一并迁移项目 example-project" }));
@@ -270,13 +276,14 @@ describe("桌面迁移", () => {
     expect(api.previewExport).toHaveBeenLastCalledWith(expect.objectContaining({
       project: path,
       sessions: [session],
-    }));
+    }), undefined);
     expect(api.saveExport).not.toHaveBeenCalled();
   });
 
   it("默认空选，明确选择后才可预览并导出", async () => {
     const user = userEvent.setup();
     api.previewExport.mockResolvedValue({
+      plan_id: "export-plan",
       files: ["shared/skills/keep-skill/SKILL.md"],
       project: null,
       project_tracked_files: [],
@@ -309,7 +316,7 @@ describe("桌面迁移", () => {
       guidance: false,
       project: undefined,
       projectFiles: [],
-    });
+    }, undefined);
     expect(screen.queryByLabelText("接收设备公钥")).toBeNull();
 
     const save = screen.getByRole("button", {
@@ -320,27 +327,27 @@ describe("桌面迁移", () => {
     await waitFor(() => expect(save.disabled).toBe(false));
     expect(api.saveExport).toHaveBeenLastCalledWith(
       expect.objectContaining({ skills: ["keep-skill"] }),
+      "export-plan",
       undefined,
     );
     expect(screen.queryByText(/已保存迁移包/)).toBeNull();
 
-    await user.click(
-      screen.getByRole("checkbox", { name: "使用接收设备公钥加密" }),
-    );
-    const encryptedSave = screen.getByRole("button", {
-      name: "保存加密迁移包",
-    }) as HTMLButtonElement;
-    expect(encryptedSave.disabled).toBe(true);
+    await user.click(screen.getAllByRole("button", { name: "返回选择" })[0]!);
+    await user.click(screen.getByRole("checkbox", { name: "使用接收设备公钥加密" }));
+    expect(screen.getByRole("button", { name: "预览导出内容" })).toHaveProperty("disabled", true);
     await user.type(screen.getByLabelText("接收设备公钥"), "age1test");
-    await user.click(encryptedSave);
-    await screen.findByText(/已保存迁移包/);
-    expect(api.saveExport).toHaveBeenLastCalledWith(
+    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
+    expect(api.previewExport).toHaveBeenLastCalledWith(
       expect.objectContaining({ skills: ["keep-skill"] }),
       "age1test",
     );
-
-    const backButtons = screen.getAllByRole("button", { name: "返回选择" });
-    await user.click(backButtons[0]!);
+    await user.click(await screen.findByRole("button", { name: "保存加密迁移包" }));
+    await screen.findByText(/已保存迁移包/);
+    expect(api.saveExport).toHaveBeenLastCalledWith(
+      expect.objectContaining({ skills: ["keep-skill"] }),
+      "export-plan",
+      "age1test",
+    );
     expect(
       (
         screen.getByRole("checkbox", {
@@ -359,12 +366,14 @@ describe("桌面迁移", () => {
     await user.click(screen.getByRole("button", { name: "预览导出内容" }));
     expect(api.previewExport).toHaveBeenLastCalledWith(
       expect.objectContaining({ skills: ["keep-skill", "skip-skill"] }),
+      "age1test",
     );
   });
 
   it("切换页面后保留导出预览，保存时沿用原选择", async () => {
     const user = userEvent.setup();
     api.previewExport.mockResolvedValue({
+      plan_id: "export-plan",
       files: ["shared/skills/keep-skill/SKILL.md"],
       project: null,
       project_tracked_files: [],
@@ -382,7 +391,7 @@ describe("桌面迁移", () => {
 
     expect(api.inventory).toHaveBeenCalledTimes(1);
     expect(api.previewExport).toHaveBeenCalledTimes(1);
-    expect(api.saveExport).toHaveBeenCalledWith(api.previewExport.mock.calls[0]![0], undefined);
+    expect(api.saveExport).toHaveBeenCalledWith(api.previewExport.mock.calls[0]![0], "export-plan", undefined);
     await screen.findByText(/已保存迁移包/);
   });
 
@@ -427,6 +436,7 @@ describe("桌面迁移", () => {
       .mockResolvedValueOnce("/tmp/move.zip")
       .mockResolvedValueOnce("/tmp/restored");
     const report = {
+      plan_id: "restore-plan",
       destination: "/tmp/restored",
       selected_files: [],
       native_candidates: ["example-id"],
@@ -468,8 +478,8 @@ describe("桌面迁移", () => {
       undefined,
     );
     expect(api.restore.mock.calls).toEqual([
-      ["/tmp/move.zip", undefined, "/tmp/restored", false],
-      ["/tmp/move.zip", undefined, "/tmp/restored", true],
+      ["/tmp/move.zip", undefined, "/tmp/restored"],
+      ["/tmp/move.zip", undefined, "/tmp/restored", "restore-plan"],
     ]);
   });
 
@@ -489,6 +499,7 @@ describe("桌面迁移", () => {
     api.bundleEncrypted.mockResolvedValue(true);
     api.restore.mockRejectedValueOnce("私钥不匹配，或者迁移包已损坏");
     api.restore.mockResolvedValue({
+      plan_id: "restore-plan",
       destination: "/tmp/restored",
       selected_files: ["shared/skills/keep-skill/SKILL.md"],
     });
@@ -511,9 +522,9 @@ describe("桌面迁移", () => {
     await user.click(screen.getByRole("button", { name: "确认恢复" }));
     await screen.findByText("已恢复到 /tmp/restored");
     expect(api.restore.mock.calls.map(call => call[3])).toEqual([
-      false,
-      false,
-      true,
+      undefined,
+      undefined,
+      "restore-plan",
     ]);
   });
 

@@ -227,5 +227,12 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Set a new restore folder": "设置新的恢复目录",
   "Select existing restore folder": "选择已有恢复目录",
   "Select Codex CLI executable": "选择 Codex CLI 可执行文件",
-  "Save the receiving private key": "把私钥保存到接收设备"
+  "Save the receiving private key": "把私钥保存到接收设备",
+  "Project association needed": "需要关联项目",
+  "No Git workspace discovered": "未找到 Git 工作区",
+  "One Git project per export. Export other projects separately to resume their sessions.": "每个包可包含一个 Git 项目。要在新设备上继续其他项目的会话，请分开导出。",
+  "Include the suggested Git project to resume the selected sessions.": "一并迁移建议的 Git 项目，即可为选中的会话准备续接。",
+  "Use {0}": "关联 {0}",
+  "History is readable. Run a resume command to continue, and sign in or configure your provider if prompted.": "Codex 已能读取历史。请运行续用命令继续，按提示登录或配置模型服务。",
+  "Open restored workspace": "打开已恢复的工作区",
 };

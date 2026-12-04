@@ -222,10 +222,24 @@ pub fn inventory(roots: Roots) -> Result<Value> {
     let state = local_project_state(&roots.codex).unwrap_or_default();
     let mut project_for_cwd = BTreeMap::new();
     let mut groups: BTreeMap<Option<String>, Vec<&str>> = BTreeMap::new();
+    let mut locations = BTreeMap::new();
+    let source_codex = roots
+        .codex
+        .canonicalize()
+        .ok()
+        .and_then(|root| path_name(&root).ok());
     for session in &sessions {
         let project = session_meta(&roots.codex.join(session))
             .ok()
             .map(|(id, cwd)| {
+                let git_root = project_for_cwd
+                    .entry(cwd.clone())
+                    .or_insert_with(|| continuation::git_root(&cwd));
+                locations.insert(session, json!({
+                    "git_root": git_root,
+                    "within_codex_home": source_codex.as_deref()
+                        .is_some_and(|root| rebase_path(&cwd, root, Path::new("codex")).is_some()),
+                }));
                 let assignment = &state["thread-project-assignments"][&id];
                 if assignment["projectKind"] == "local" {
                     if let Some(root) = assignment["projectId"].as_str().and_then(|id| {
@@ -239,20 +253,10 @@ pub fn inventory(roots: Roots) -> Result<Value> {
                         return root.to_owned();
                     }
                 }
-                project_for_cwd
-                    .entry(cwd.clone())
-                    .or_insert_with(|| {
-                        Path::new(&cwd)
-                            .canonicalize()
-                            .ok()
-                            .and_then(|path| {
-                                path.ancestors()
-                                    .find(|ancestor| ancestor.join(".git").exists())
-                                    .and_then(|root| path_name(root).ok())
-                            })
-                            .unwrap_or(cwd)
-                    })
-                    .clone()
+                git_root
+                    .as_ref()
+                    .and_then(|root| path_name(root).ok())
+                    .unwrap_or(cwd)
             });
         groups.entry(project).or_default().push(session);
     }
@@ -264,6 +268,7 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         "skills": skills,
         "sessions": sessions,
         "session_projects": session_projects,
+        "session_locations": locations,
         "artifacts": discover(&roots.codex, &ARTIFACT_ROOTS, false)?,
         "guidance": if roots.codex.join("AGENTS.md").is_file() { vec!["AGENTS.md"] } else { vec![] },
     }))
@@ -427,6 +432,7 @@ fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
             "-c",
             "core.fsmonitor=false",
         ])
+        .arg("--no-replace-objects")
         .arg("-C")
         .arg(repo)
         .args(args)
@@ -454,20 +460,50 @@ fn changes(project: &Path) -> Result<String> {
     )?)?)
 }
 
-pub fn preview_export(roots: Roots, chosen: Selection) -> Result<Value> {
-    let selected = select(roots, chosen)?;
-    let session_plan = continuation::export_sessions(&selected)?;
-    let (files, status) = if let Some(project) = &selected.project {
-        (tracked(project)?, changes(project)?)
-    } else {
-        (vec![], String::new())
+pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) -> Result<Value> {
+    let recipient = export_recipient(recipient)?;
+    let mut selected = select(roots, chosen)?;
+    let explicit_files = selected.files.keys().cloned().collect::<Vec<_>>();
+    let cache = tempfile::tempdir()?;
+    let snapshot = selected
+        .project
+        .as_ref()
+        .map(|repo| snapshot(repo, &cache, &mut selected.files, false))
+        .transpose()?;
+    let (project, files, status) = match snapshot {
+        Some((project, files, status)) => (Some(project), files, status),
+        None => (None, Vec::new(), String::new()),
     };
+    let mut entries = BTreeMap::new();
+    let mut sessions = Vec::new();
+    for (name, file) in &selected.files {
+        let relative = name.strip_prefix("original/");
+        let mut metadata = Vec::new();
+        let entry = export_entry(
+            file,
+            name,
+            String::new(),
+            &mut io::sink(),
+            relative.map(|_| &mut metadata),
+        )?;
+        if let Some(relative) = relative {
+            let (id, cwd) = session_meta_record(file, &serde_json::from_slice(&metadata)?)?;
+            sessions.push((relative, id, cwd));
+        }
+        entries.insert(name.clone(), entry);
+    }
+    let session_plan = continuation::export_sessions(&selected, sessions)?;
+    let plan_id = export_plan_id(&selected.codex, &project, &entries, recipient.as_ref())?;
     Ok(json!({
-        "files": selected.files.keys().collect::<Vec<_>>(),
+        "plan_id": plan_id,
+        "files": explicit_files,
         "project": selected.project,
+        "project_head": project.as_ref().map(|repo| &repo.head),
+        "project_branch": project.as_ref().map(|repo| &repo.branch),
         "project_tracked_files": files,
         "project_tracked_changes": status.lines().collect::<Vec<_>>(),
         "session_plan": session_plan,
+        "encrypted": recipient.is_some(),
     }))
 }
 
@@ -475,7 +511,8 @@ fn snapshot(
     project: &Path,
     temp: &TempDir,
     files: &mut BTreeMap<String, PathBuf>,
-) -> Result<Project> {
+    include_bundle: bool,
+) -> Result<(Project, Vec<String>, String)> {
     let stage = git(project, &["ls-files", "-z", "--stage"])?;
     if !git(project, &["ls-files", "-u"])?.is_empty() {
         return Err("Resolve Git merge conflicts before exporting".into());
@@ -486,20 +523,32 @@ fn snapshot(
     {
         return Err("Projects with Git submodules cannot yet be restored".into());
     }
-    validate_names(tracked(project)?.iter().map(String::as_str))?;
+    let files_tracked = tracked(project)?;
+    validate_names(files_tracked.iter().map(String::as_str))?;
     let read_head = || -> Result<String> {
         Ok(String::from_utf8(git(project, &["rev-parse", "HEAD"])?)?
             .trim()
             .into())
     };
     let head = read_head()?;
-    let branch = String::from_utf8(git(project, &["rev-parse", "--abbrev-ref", "HEAD"])?)?
-        .trim()
-        .to_owned();
+    let read_branch = || -> Result<String> {
+        Ok(
+            String::from_utf8(git(project, &["rev-parse", "--abbrev-ref", "HEAD"])?)?
+                .trim()
+                .to_owned(),
+        )
+    };
+    let branch = read_branch()?;
     let status = changes(project)?;
-    let bundle = temp.path().join("project.bundle");
-    git(project, &["bundle", "create", &path_name(&bundle)?, "HEAD"])?;
-    files.insert("git/project.bundle".into(), bundle);
+    if include_bundle {
+        let bundle = temp.path().join("project.bundle");
+        git(project, &["bundle", "create", &path_name(&bundle)?, "HEAD"])?;
+        let heads = git(project, &["bundle", "list-heads", &path_name(&bundle)?])?;
+        if heads != format!("{head} HEAD\n").as_bytes() {
+            return Err("The project changed during export. Try again.".into());
+        }
+        files.insert("git/project.bundle".into(), bundle);
+    }
     let patches = [
         (
             "staged",
@@ -534,14 +583,22 @@ fn snapshot(
             return Err("The working changes were modified during export. Try again.".into());
         }
     }
-    if head != read_head()? || status != changes(project)? {
+    if head != read_head()?
+        || branch != read_branch()?
+        || status != changes(project)?
+        || stage != git(project, &["ls-files", "-z", "--stage"])?
+    {
         return Err("The project changed during export. Try again.".into());
     }
-    Ok(Project {
-        cwd: path_name(project)?,
-        head,
-        branch,
-    })
+    Ok((
+        Project {
+            cwd: path_name(project)?,
+            head,
+            branch,
+        },
+        files_tracked,
+        status,
+    ))
 }
 
 fn hash_copy(from: &mut impl Read, to: &mut impl Write) -> Result<(String, u64)> {
@@ -588,25 +645,98 @@ pub fn generate_key(path: PathBuf) -> Result<Value> {
     Ok(json!({ "identity": path, "recipient": identity.to_public().to_string() }))
 }
 
-pub fn export(
-    roots: Roots,
-    chosen: Selection,
-    recipient: Option<&str>,
-    output: PathBuf,
-) -> Result<Value> {
-    let recipient = recipient
+fn export_recipient(recipient: Option<&str>) -> Result<Option<x25519::Recipient>> {
+    Ok(recipient
         .map(|value| {
             value
                 .parse::<x25519::Recipient>()
                 .map_err(|_| "Enter a valid age public key")
         })
-        .transpose()?;
+        .transpose()?)
+}
+
+fn export_entry(
+    file: &Path,
+    name: &str,
+    member: String,
+    output: &mut impl Write,
+    metadata: Option<&mut Vec<u8>>,
+) -> Result<Entry> {
+    let mut source = fs::File::open(file)?;
+    let before = source.metadata()?;
+    let (sha256, bytes) = if let Some(metadata) = metadata {
+        let mut reader = BufReader::new(&mut source);
+        reader
+            .by_ref()
+            .take(4 * 1024 * 1024)
+            .read_until(b'\n', metadata)?;
+        hash_copy(&mut metadata.as_slice().chain(reader), output)?
+    } else {
+        hash_copy(&mut source, output)?
+    };
+    source.rewind()?;
+    let (current, current_size) = hash_copy(&mut source, &mut io::sink())?;
+    let after = source.metadata()?;
+    if before.len() != bytes
+        || sha256 != current
+        || bytes != current_size
+        || before.modified()? != after.modified()?
+        || file_mode(&before) != file_mode(&after)
+    {
+        return Err(format!("The source file changed during export: {name}").into());
+    }
+    Ok(Entry {
+        member,
+        sha256,
+        mode: file_mode(&before),
+        bytes,
+    })
+}
+
+fn export_plan_id(
+    codex: &Path,
+    project: &Option<Project>,
+    entries: &BTreeMap<String, Entry>,
+    recipient: Option<&x25519::Recipient>,
+) -> Result<String> {
+    // A bundle's pack encoding can vary. Its checked HEAD identifies the reachable Git history.
+    let files = entries
+        .iter()
+        .filter(|(name, _)| name.as_str() != "git/project.bundle")
+        .map(|(name, entry)| (name, &entry.sha256, entry.bytes, entry.mode))
+        .collect::<Vec<_>>();
+    plan_id(json!([
+        "export-v1",
+        codex,
+        project,
+        files,
+        recipient.map(ToString::to_string)
+    ]))
+}
+
+fn plan_id(payload: Value) -> Result<String> {
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&payload)?)
+    ))
+}
+
+pub fn export(
+    roots: Roots,
+    chosen: Selection,
+    recipient: Option<&str>,
+    output: PathBuf,
+    approved_plan: &str,
+) -> Result<Value> {
+    let recipient = export_recipient(recipient)?;
     let mut selected = select(roots, chosen)?;
-    let cache = tempdir_in(parent(&output))?;
+    let cache = tempfile::tempdir()?;
     let project = selected
         .project
         .as_ref()
-        .map(|repo| snapshot(repo, &cache, &mut selected.files))
+        .map(|repo| {
+            snapshot(repo, &cache, &mut selected.files, true).map(|(project, _, _)| project)
+        })
         .transpose()?;
     let mut manifest = Manifest {
         format: 1,
@@ -614,49 +744,40 @@ pub fn export(
         project,
         files: BTreeMap::new(),
     };
-    let mut bundle = NamedTempFile::new_in(parent(&output))?;
-    let mut archive = ZipWriter::new(match recipient {
-        Some(_) => tempfile()?,
-        None => bundle.reopen()?,
-    });
+    let mut archive = ZipWriter::new(tempfile()?);
     let options = SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
         .large_file(true);
     for (index, (name, file)) in selected.files.iter().enumerate() {
         let member = format!("objects/{index}");
         archive.start_file(&member, options)?;
-        let mut source = fs::File::open(file)?;
-        let before = source.metadata()?;
-        let (sha256, bytes) = hash_copy(&mut source, &mut archive)?;
-        source.rewind()?;
-        let (current, current_size) = hash_copy(&mut source, &mut io::sink())?;
-        if before.len() != bytes
-            || sha256 != current
-            || bytes != current_size
-            || before.modified()? != source.metadata()?.modified()?
-        {
-            return Err(format!("The source file changed during export: {name}").into());
-        }
         manifest.files.insert(
             name.clone(),
-            Entry {
-                member,
-                sha256,
-                mode: file_mode(&before),
-                bytes,
-            },
+            export_entry(file, name, member, &mut archive, None)?,
         );
+    }
+    if export_plan_id(
+        &selected.codex,
+        &manifest.project,
+        &manifest.files,
+        recipient.as_ref(),
+    )? != approved_plan
+    {
+        return Err("The export inputs changed. Refresh the preview.".into());
     }
     archive.start_file("manifest.json", options)?;
     serde_json::to_writer(&mut archive, &manifest)?;
     let mut plaintext = archive.finish()?;
+    plaintext.rewind()?;
+    let mut bundle = NamedTempFile::new_in(parent(&output))?;
     if let Some(recipient) = recipient {
-        plaintext.rewind()?;
         let encryptor =
             age::Encryptor::with_recipients(iter::once(&recipient as &dyn age::Recipient))?;
         let mut writer = encryptor.wrap_output(&mut bundle)?;
         io::copy(&mut plaintext, &mut writer)?;
         writer.finish()?;
+    } else {
+        io::copy(&mut plaintext, &mut bundle)?;
     }
     drop(plaintext);
     bundle.as_file().sync_all()?;
@@ -868,9 +989,30 @@ fn restore_sessions(stage: &Path, dest: &Path, manifest: &Manifest) -> Result<()
                 .map(|project| project.cwd.as_str()),
             &codex,
             &project,
+            true,
         )?;
     }
     Ok(())
+}
+
+fn rebase_session_settings(settings: &mut Value, map: impl Fn(&str) -> Option<String>) -> bool {
+    let mut changed = false;
+    if let Some(mapped) = settings["cwd"].as_str().and_then(&map) {
+        settings["cwd"] = mapped.into();
+        changed = true;
+    }
+    if let Some(items) = settings
+        .get_mut("runtime_workspace_roots")
+        .and_then(Value::as_array_mut)
+    {
+        for item in items {
+            if let Some(mapped) = item.as_str().and_then(&map) {
+                *item = mapped.into();
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 fn rewrite_session(
@@ -880,6 +1022,7 @@ fn rewrite_session(
     source_project: Option<&str>,
     codex: &Path,
     project: &Path,
+    portable_history: bool,
 ) -> Result<(String, bool)> {
     let map = |path: &str| {
         continuation::map_session_cwd(path, source_codex, source_project, codex, project)
@@ -895,21 +1038,37 @@ fn rewrite_session(
     while input.read_until(b'\n', &mut line)? > 0 {
         let mut record: Value = serde_json::from_slice(&line)?;
         let mut changed = false;
-        if matches!(
-            record["type"].as_str(),
-            Some("session_meta" | "turn_context")
-        ) {
+        let record_type = record["type"].as_str();
+        if matches!(record_type, Some("session_meta" | "turn_context")) {
+            let session_header = record_type == Some("session_meta");
             let payload = &mut record["payload"];
-            if let Some(mapped) = payload["cwd"].as_str().and_then(map) {
-                payload["cwd"] = mapped.into();
+            if portable_history && session_header && payload["history_mode"] == "paginated" {
+                // The native pagination database is shared across chats. Rebuild history
+                // from this rollout on the receiving device and keep the original intact.
+                payload["history_mode"] = "legacy".into();
                 changed = true;
             }
-            if let Some(items) = payload["runtime_workspace_roots"].as_array_mut() {
-                for item in items {
-                    if let Some(mapped) = item.as_str().and_then(map) {
-                        *item = mapped.into();
-                        changed = true;
-                    }
+            changed |= rebase_session_settings(payload, map);
+            // Keep the previous normal form for syncs into older restore folders.
+            if !portable_history && payload.get("runtime_workspace_roots").is_none() {
+                payload["runtime_workspace_roots"] = Value::Null;
+            }
+        }
+        if portable_history
+            && record["type"] == "event_msg"
+            && record["payload"]["type"] == "thread_settings_applied"
+        {
+            if let Some(settings) = record.pointer_mut("/payload/thread_settings") {
+                changed |= rebase_session_settings(settings, map);
+            }
+        }
+        if portable_history && record["type"] == "world_state" {
+            if let Some(cwd) =
+                record.pointer_mut("/payload/state/environments/environments/local/cwd")
+            {
+                if let Some(mapped) = cwd.as_str().and_then(map) {
+                    *cwd = mapped.into();
+                    changed = true;
                 }
             }
         }
@@ -997,7 +1156,10 @@ fn decrypt_bundle(bundle: fs::File, key: PathBuf) -> Result<fs::File> {
 }
 
 fn open_bundle(bundle: PathBuf, key: Option<PathBuf>) -> Result<ZipArchive<fs::File>> {
-    let mut bundle = fs::File::open(bundle)?;
+    open_bundle_file(fs::File::open(bundle)?, key)
+}
+
+fn open_bundle_file(mut bundle: fs::File, key: Option<PathBuf>) -> Result<ZipArchive<fs::File>> {
     if read_bundle_header(&mut bundle)? {
         bundle = decrypt_bundle(
             bundle,
@@ -1007,7 +1169,12 @@ fn open_bundle(bundle: PathBuf, key: Option<PathBuf>) -> Result<ZipArchive<fs::F
     Ok(ZipArchive::new(bundle)?)
 }
 
-pub fn restore(bundle: PathBuf, key: Option<PathBuf>, dest: PathBuf, apply: bool) -> Result<Value> {
+pub fn restore(
+    bundle: PathBuf,
+    key: Option<PathBuf>,
+    dest: PathBuf,
+    approved_plan: Option<&str>,
+) -> Result<Value> {
     let leaf = dest
         .file_name()
         .ok_or("Choose a new folder for the restore")?;
@@ -1016,17 +1183,30 @@ pub fn restore(bundle: PathBuf, key: Option<PathBuf>, dest: PathBuf, apply: bool
     if fs::symlink_metadata(&dest).is_ok() {
         return Err("The destination already exists. Choose a new folder.".into());
     }
-    let mut archive = open_bundle(bundle, key)?;
-    let stage = apply.then(|| tempdir_in(&base)).transpose()?;
+    let bundle = bundle.canonicalize()?;
+    let mut snapshot = tempfile()?;
+    let (digest, _) = hash_copy(&mut fs::File::open(&bundle)?, &mut snapshot)?;
+    let plan_id = plan_id(json!(["restore-v1", bundle, dest, digest]))?;
+    if approved_plan.is_some_and(|approved| approved != plan_id) {
+        return Err("The bundle or restore destination changed. Refresh the preview.".into());
+    }
+    snapshot.rewind()?;
+    let mut archive = open_bundle_file(snapshot, key)?;
+    let stage = approved_plan
+        .is_some()
+        .then(|| tempdir_in(&base))
+        .transpose()?;
     let manifest = verify(&mut archive, stage.as_ref().map(TempDir::path))?;
     let (native_candidates, archive_only) =
         continuation::bundle_sessions(&mut archive, &manifest, &dest)?;
     let codex_home = dest.join("codex");
     let project_directory = manifest.project.as_ref().map(|_| dest.join("project"));
     let mut report = json!({
+        "plan_id": plan_id,
         "destination": dest, "selected_files": manifest.files.keys().collect::<Vec<_>>(),
         "project": manifest.project.as_ref().map(|repo| &repo.head),
         "source_project": manifest.project.as_ref().map(|repo| &repo.cwd),
+        "session_rewrite_version": 2,
         "session_status": if !native_candidates.is_empty() { "pending_native_verification" }
             else if !archive_only.is_empty() { "archive_only" }
             else { "no_sessions" },
@@ -1034,6 +1214,10 @@ pub fn restore(bundle: PathBuf, key: Option<PathBuf>, dest: PathBuf, apply: bool
         "archive_only": archive_only,
         "codex_home": codex_home,
         "project_directory": project_directory,
+        "next_step": if approved_plan.is_none() { "confirm_restore" }
+            else if !native_candidates.is_empty() { "verify_restored_sessions" }
+            else if project_directory.is_some() { "open_restored_project" }
+            else { "review_restored_files" },
         "command_shell": if cfg!(windows) { "powershell" } else { "posix" },
     });
     if let Some(stage) = stage {
@@ -1146,12 +1330,12 @@ mod tests {
         let restored = root.join("restored");
         let pubkey = recipient(&key)?;
         recipient(&wrong)?;
-        assert!(preview_export(fixtures(&root)?, Selection::default()).is_err());
+        assert!(preview_export(fixtures(&root)?, Selection::default(), None).is_err());
         let selection = || Selection {
             skills: vec!["keep".into()],
             ..Selection::default()
         };
-        let preview = preview_export(fixtures(&root)?, selection())?;
+        let preview = preview_export(fixtures(&root)?, selection(), Some(&pubkey))?;
         assert_eq!(preview["files"], json!(["shared/skills/keep/SKILL.md"]));
         assert!(!encrypted.exists());
         export(
@@ -1159,20 +1343,16 @@ mod tests {
             selection(),
             Some(&pubkey),
             encrypted.clone(),
+            preview["plan_id"].as_str().unwrap(),
         )?;
-        assert!(restore(encrypted.clone(), Some(wrong), restored.clone(), true).is_err());
+        assert!(restore(encrypted.clone(), Some(wrong), restored.clone(), None).is_err());
         assert!(!restored.exists());
-        assert_eq!(
-            restore(
-                encrypted.clone(),
-                Some(key.clone()),
-                restored.clone(),
-                false
-            )?["selected_files"],
-            preview["files"]
-        );
+        let restore_preview =
+            restore(encrypted.clone(), Some(key.clone()), restored.clone(), None)?;
+        let plan = restore_preview["plan_id"].as_str();
+        assert_eq!(restore_preview["selected_files"], preview["files"]);
         assert!(!restored.exists());
-        restore(encrypted.clone(), Some(key.clone()), restored.clone(), true)?;
+        restore(encrypted.clone(), Some(key.clone()), restored.clone(), plan)?;
         assert_eq!(
             fs::read_to_string(restored.join("shared/skills/keep/SKILL.md"))?,
             "keep"
@@ -1180,12 +1360,12 @@ mod tests {
         assert!(!restored.join("shared/skills/skip").exists());
         assert!(!restored.join("codex/auth.json").exists());
         assert!(!restored.join("codex/generated_images").exists());
-        assert!(restore(encrypted.clone(), Some(key.clone()), restored.clone(), true).is_err());
+        assert!(restore(encrypted.clone(), Some(key.clone()), restored.clone(), plan).is_err());
         let mut bytes = fs::read(&encrypted)?;
         *bytes.last_mut().unwrap() ^= 1;
         fs::write(&encrypted, bytes)?;
         let failed = root.join("tampered");
-        assert!(restore(encrypted, Some(key), failed.clone(), true).is_err());
+        assert!(restore(encrypted, Some(key), failed.clone(), None).is_err());
         assert!(!failed.exists());
         Ok(())
     }
@@ -1224,13 +1404,19 @@ mod tests {
         fs::create_dir_all(parent(&source))?;
         let timestamp = "2026-12-03T00:00:00Z";
         let raw = format!(
-            "{}\n{}\n",
+            "{}\n{}\n{}\n{}\n",
             json!({"timestamp":timestamp,"type":"session_meta","payload":{
                 "id":id,"cwd":project,"timestamp":timestamp,"originator":"codex_cli_rs",
-                "cli_version":"0.1.0","source":"cli","model_provider":"openai"
+                "cli_version":"0.1.0","source":"cli","model_provider":"openai","history_mode":"paginated"
             }}),
             json!({"timestamp":timestamp,"type":"response_item","payload":{
                 "type":"message","role":"user","content":[{"type":"input_text","text":project}]
+            }}),
+            json!({"timestamp":timestamp,"type":"event_msg","payload":{
+                "type":"thread_settings_applied","thread_settings":{"cwd":project,"runtime_workspace_roots":[project]}
+            }}),
+            json!({"timestamp":timestamp,"type":"world_state","payload":{
+                "state":{"environments":{"environments":{"local":{"cwd":project}}}}
             }})
         );
         fs::write(source, &raw)?;
@@ -1257,18 +1443,43 @@ mod tests {
         let key = root.join("key");
         let bundle = root.join("work.age");
         let restored = root.join("restored");
+        let selection = || Selection {
+            project: Some(project.clone()),
+            project_files: vec!["selected.md".into()],
+            sessions: vec![rollout.clone()],
+            ..Selection::default()
+        };
+        let public_key = recipient(&key)?;
+        let preview = preview_export(inventory_roots(), selection(), Some(&public_key))?;
+        fs::write(&tracked, "changed\n")?;
+        assert_eq!(
+            export(
+                inventory_roots(),
+                selection(),
+                Some(&public_key),
+                bundle.clone(),
+                preview["plan_id"].as_str().unwrap()
+            )
+            .unwrap_err()
+            .to_string(),
+            "The export inputs changed. Refresh the preview."
+        );
+        assert!(!bundle.exists());
+        fs::write(&tracked, "working\n")?;
         export(
             roots,
-            Selection {
-                project: Some(project.clone()),
-                project_files: vec!["selected.md".into()],
-                sessions: vec![rollout.clone()],
-                ..Selection::default()
-            },
-            Some(&recipient(&key)?),
+            selection(),
+            Some(&public_key),
             bundle.clone(),
+            preview["plan_id"].as_str().unwrap(),
         )?;
-        let report = restore(bundle, Some(key), restored.clone(), true)?;
+        let preview = restore(bundle.clone(), Some(key.clone()), restored.clone(), None)?;
+        let report = restore(
+            bundle,
+            Some(key),
+            restored.clone(),
+            preview["plan_id"].as_str(),
+        )?;
         assert_eq!(report["native_candidates"], json!([id]));
         let new_project = restored.join("project");
         assert_eq!(git(&new_project, &["show", ":tracked.txt"])?, b"staged\n");
@@ -1287,8 +1498,23 @@ mod tests {
         let mut lines = resumed.lines();
         let meta: Value = serde_json::from_str(lines.next().unwrap())?;
         let message: Value = serde_json::from_str(lines.next().unwrap())?;
+        let settings: Value = serde_json::from_str(lines.next().unwrap())?;
+        let world: Value = serde_json::from_str(lines.next().unwrap())?;
         assert_eq!(meta["payload"]["cwd"], json!(new_project));
+        assert_eq!(meta["payload"]["history_mode"], "legacy");
         assert_eq!(message["payload"]["content"][0]["text"], json!(project));
+        assert_eq!(
+            settings["payload"]["thread_settings"]["cwd"],
+            json!(new_project)
+        );
+        assert_eq!(
+            settings["payload"]["thread_settings"]["runtime_workspace_roots"],
+            json!([new_project])
+        );
+        assert_eq!(
+            world["payload"]["state"]["environments"]["environments"]["local"]["cwd"],
+            json!(new_project)
+        );
         if env::var_os("AGENT_MIGRATION_NATIVE_VERIFY").is_some() {
             verify_codex_resume(&restored, id)?;
         }

@@ -224,30 +224,6 @@ export function RestoreView({
                     ) : null}
                   </div>
 
-                  {(restored.project_directory || restored.continue_command) && (
-                    <section className="verify-panel" aria-label={t("Continue working")}>
-                      <div className="verify-panel-head">
-                        <div>
-                          <h3>{t("Continue working")}</h3>
-                          {restored.project_directory && (
-                            <p className="view-subtitle item-preview-path">{restored.project_directory}</p>
-                          )}
-                          {restored.continue_command && (
-                            <p className="view-subtitle">{t("Run the copied command in {0}.", restored.command_shell === "powershell" ? " PowerShell " : t("Terminal"))}</p>
-                          )}
-                        </div>
-                        <div className="verify-panel-actions">
-                          {restored.project_directory && (
-                            <Button size="xs" variant="default" disabled={disabled} onClick={onOpenProject}>{t("Open project")}</Button>
-                          )}
-                          {restored.continue_command && (
-                            <CopyCommand command={restored.continue_command} label={t("Copy launch command")} />
-                          )}
-                        </div>
-                      </div>
-                    </section>
-                  )}
-
                   {!sessionCheck && (
                     <VerificationList label={t("Archived only")} tone="neutral" values={restored.archive_only ?? []} />
                   )}
@@ -287,13 +263,17 @@ export function RestoreView({
                       {sessionCheck && (
                         <div className="verify-results">
                           <div className="verify-summary" role="status">{t("Codex verified: {0} · Failed: {1}", sessionCheck.verified.length, sessionCheck.failed.length)}</div>
+                          {sessionCheck.codex_client && (
+                            <div className="cli-path-chip mono">{sessionCheck.codex_client}</div>
+                          )}
                           {sessionCheck.verified.length > 0 && (
                             <div className="verify-group">
                               <div className="verify-group-head">{t("Verified sessions")}</div>
+                              <p className="view-subtitle">{t("History is readable. Run a resume command to continue, and sign in or configure your provider if prompted.")}</p>
                               <ul className="mono-file-list" aria-label={t("Verified sessions")}>
                                 {sessionCheck.verified.map(item => (
                                   <li key={item.id} className="restore-resume-item">
-                                    <span className="mono">{t("{0} · Turns: {1}", item.id, item.turns)}</span>
+                                    <span className="mono" title={item.id}>{t("{0} · Turns: {1}", item.name || item.id, item.turns_truncated ? `${item.turns}+` : item.turns)}</span>
                                     {item.resume_command && (
                                       <CopyCommand command={item.resume_command} label={t("Copy resume command")} ariaLabel={t("Copy resume command for {0}", item.id)} />
                                     )}
@@ -318,6 +298,30 @@ export function RestoreView({
                       )}
                     </section>
                   ) : null}
+
+                  {(restored.project_directory || restored.continue_command) && (
+                    <section className="verify-panel" aria-label={t("Open restored workspace")}>
+                      <div className="verify-panel-head">
+                        <div>
+                          <h3>{t("Open restored workspace")}</h3>
+                          {restored.project_directory && (
+                            <p className="view-subtitle item-preview-path">{restored.project_directory}</p>
+                          )}
+                          {restored.continue_command && (
+                            <p className="view-subtitle">{t("Run the copied command in {0}.", restored.command_shell === "powershell" ? " PowerShell " : t("Terminal"))}</p>
+                          )}
+                        </div>
+                        <div className="verify-panel-actions">
+                          {restored.project_directory && (
+                            <Button size="xs" variant="default" disabled={disabled} onClick={onOpenProject}>{t("Open project")}</Button>
+                          )}
+                          {restored.continue_command && (
+                            <CopyCommand command={restored.continue_command} label={t("Copy launch command")} />
+                          )}
+                        </div>
+                      </div>
+                    </section>
+                  )}
                 </div>
               </>
             ) : (

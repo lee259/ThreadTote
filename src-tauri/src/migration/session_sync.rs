@@ -68,6 +68,8 @@ pub fn sync_sessions(
 
     let codex = dest.join("codex");
     let project = dest.join("project");
+    // Match the normalization used when this folder was originally restored.
+    let portable_history = report["session_rewrite_version"] == 2;
     let source_project = match report.get("source_project") {
         Some(value) => value.as_str(),
         None if report["project"].is_string() => {
@@ -106,6 +108,7 @@ pub fn sync_sessions(
             project_mapping,
             &codex,
             &project,
+            portable_history,
         )?;
         let id = uuid::Uuid::parse_str(&id)?.to_string();
         if !seen.insert(id.clone()) {
