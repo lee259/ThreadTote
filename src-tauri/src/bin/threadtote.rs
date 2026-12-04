@@ -9,9 +9,15 @@ use std::{io, path::PathBuf, process::ExitCode};
 #[command(
     name = "threadtote",
     version,
-    about = "Move selected Codex data and Git workspaces. Results are returned as JSON."
+    about = "Move selected Codex or Claude Code data and Git workspaces. Results are returned as JSON."
 )]
 struct Cli {
+    /// Source agent for inventory and export. Restore detects the agent from the bundle.
+    #[arg(long, global = true, value_enum, default_value = "codex")]
+    agent: migration::Agent,
+    /// Claude Code profile. Defaults to CLAUDE_CONFIG_DIR or ~/.claude.
+    #[arg(long, global = true)]
+    claude_home: Option<PathBuf>,
     /// Codex home directory. Defaults to CODEX_HOME or ~/.codex.
     #[arg(long, global = true)]
     codex_home: Option<PathBuf>,
@@ -113,7 +119,7 @@ enum Action {
         #[arg(long)]
         merge_configuration: bool,
     },
-    /// Check whether Codex can read restored history and report the next steps.
+    /// Check restored Codex history or local Claude Code resume files.
     Verify {
         dest: PathBuf,
         /// Optional Codex CLI executable. Defaults to searching PATH.
@@ -130,16 +136,16 @@ enum Action {
 
 #[derive(Args)]
 struct Pick {
-    /// Relative session path under Codex home. Repeat to select more sessions.
+    /// Relative session path returned by inventory. Repeat to select more sessions.
     #[arg(long = "session")]
     sessions: Vec<String>,
     /// Relative path to a single attachment or output. Repeat to select more files.
     #[arg(long = "artifact")]
     artifacts: Vec<String>,
-    /// Name of a shared skill. Repeat to select more skills.
+    /// Name of a user skill returned by inventory. Repeat to select more skills.
     #[arg(long = "skill")]
     skills: Vec<String>,
-    /// Include the user-level Codex AGENTS.md.
+    /// Include the user-level AGENTS.md or CLAUDE.md for the selected agent.
     #[arg(long)]
     guidance: bool,
     /// Select a memory file or an entire store (memories or memories_v2). Repeat to select more.
@@ -168,6 +174,7 @@ struct Pick {
 impl From<Pick> for Selection {
     fn from(pick: Pick) -> Self {
         Self {
+            agent: migration::Agent::Codex,
             sessions: pick.sessions,
             artifacts: pick.artifacts,
             skills: pick.skills,
@@ -186,10 +193,11 @@ impl From<Pick> for Selection {
 fn run(cli: Cli) -> migration::Result<Value> {
     let roots = || -> migration::Result<Roots> {
         let home = dirs::home_dir().ok_or("Could not locate the home directory")?;
-        Ok(Roots::new(&home).with_overrides(cli.codex_home, cli.skills_root))
+        Ok(Roots::new(&home).with_overrides(cli.codex_home, cli.skills_root).with_claude_home(cli.claude_home))
     };
+    let choose = |selection: Pick| Selection { agent: cli.agent, ..selection.into() };
     match cli.command {
-        Action::Inventory => migration::inventory(roots()?),
+        Action::Inventory => migration::inventory_for(roots()?, cli.agent),
         Action::Dependencies { projects } => migration::dependency_inventory(roots()?, projects),
         Action::Reconnect { dest } => migration::check_reconnection(dest),
         Action::History { dest } => migration::restore_history(dest),
@@ -205,7 +213,7 @@ fn run(cli: Cli) -> migration::Result<Value> {
             apply: None,
             recipient,
             ..
-        } => migration::preview_export(roots()?, selection.into(), recipient.as_deref()),
+        } => migration::preview_export(roots()?, choose(selection), recipient.as_deref()),
         Action::Export {
             selection,
             recipient,
@@ -213,7 +221,7 @@ fn run(cli: Cli) -> migration::Result<Value> {
             apply: Some(plan),
         } => migration::export(
             roots()?,
-            selection.into(),
+            choose(selection),
             recipient.as_deref(),
             output.ok_or("Export path is required")?,
             &plan,
@@ -241,7 +249,7 @@ fn run(cli: Cli) -> migration::Result<Value> {
             codex_bin, workspace, merge_configuration,
         } => migration::sync_with_options(bundle, identity, dest, apply.as_deref(), codex_bin,
             migration::SyncOptions { workspace, merge_configuration }),
-        Action::Verify { dest, codex_bin } => migration::verify_restored_sessions(dest, codex_bin),
+        Action::Verify { dest, codex_bin } => migration::verify_restored(dest, codex_bin),
         Action::VerifyMemories { dest, codex_bin } => migration::verify_restored_memories(dest, codex_bin),
     }
 }

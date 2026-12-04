@@ -27,9 +27,9 @@ fn roots(app: &AppHandle) -> Result<Roots, String> {
 }
 
 #[tauri::command]
-async fn inventory(app: AppHandle) -> Result<Value, String> {
+async fn inventory(app: AppHandle, agent: Option<migration::Agent>) -> Result<Value, String> {
     let roots = roots(&app)?;
-    work(move || migration::inventory(roots)).await
+    work(move || migration::inventory_for(roots, agent.unwrap_or_default())).await
 }
 
 #[tauri::command]
@@ -37,9 +37,10 @@ async fn preview_item(
     app: AppHandle,
     category: PreviewCategory,
     name: String,
+    agent: Option<migration::Agent>,
 ) -> Result<Value, String> {
     let roots = roots(&app)?;
-    work(move || migration::preview_item(roots, category, &name)).await
+    work(move || migration::preview_item_for(roots, agent.unwrap_or_default(), category, &name)).await
 }
 
 #[tauri::command]

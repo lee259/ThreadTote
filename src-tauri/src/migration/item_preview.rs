@@ -1,6 +1,6 @@
 use super::{
     disk_file, is_rollout, parts, session_meta_record, skill_directory, Result, Roots,
-    ARTIFACT_ROOTS, SESSION_ROOTS,
+    Agent, ARTIFACT_ROOTS, SESSION_ROOTS,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
@@ -28,6 +28,23 @@ pub enum PreviewCategory {
 }
 
 pub fn preview_item(roots: Roots, category: PreviewCategory, name: &str) -> Result<Value> {
+    preview_item_for(roots, Agent::Codex, category, name)
+}
+
+pub fn preview_item_for(roots: Roots, agent: Agent, category: PreviewCategory, name: &str) -> Result<Value> {
+    if agent == Agent::ClaudeCode {
+        let path = match category {
+            PreviewCategory::Sessions => {
+                super::claude::session_id(name)?;
+                let file = disk_file(&roots.claude.canonicalize()?, name)?;
+                return super::claude::preview_session(&file, name);
+            }
+            PreviewCategory::Guidance if name == "CLAUDE.md" => disk_file(&roots.claude.canonicalize()?, name)?,
+            PreviewCategory::Skills => disk_file(&skill_directory(&roots.claude.join("skills"), name)?, "SKILL.md")?,
+            _ => return Err("This item cannot be previewed".into()),
+        };
+        return preview_file(&path, false);
+    }
     let path = match category {
         PreviewCategory::Configuration => return super::configuration::preview(&roots.codex, name),
         PreviewCategory::Skills => disk_file(&skill_directory(&roots.skills, name)?, "SKILL.md")?,
@@ -48,10 +65,14 @@ pub fn preview_item(roots: Roots, category: PreviewCategory, name: &str) -> Resu
         _ => return Err("This item cannot be previewed".into()),
     };
 
-    let file = File::open(&path)?;
+    preview_file(&path, matches!(category, PreviewCategory::Artifacts))
+}
+
+fn preview_file(path: &Path, artifact: bool) -> Result<Value> {
+    let file = File::open(path)?;
     let bytes = file.metadata()?.len();
     let mut reader = BufReader::new(file);
-    if matches!(category, PreviewCategory::Artifacts) {
+    if artifact {
         if reader.fill_buf()?.starts_with(b"%PDF-") {
             return Ok(json!({ "kind": "metadata", "fileType": "PDF", "bytes": bytes }));
         }
@@ -190,6 +211,7 @@ mod tests {
         let roots = || Roots {
             codex: codex.clone(),
             skills: skills.clone(),
+            claude: temp.path().join("claude"),
         };
         fs::create_dir_all(codex.join("attachments"))?;
         fs::create_dir_all(skills.join("demo"))?;

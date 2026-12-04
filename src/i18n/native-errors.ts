@@ -1,4 +1,11 @@
 export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
+  "Claude Code export supports sessions, instructions, skills, and Git workspaces": "Claude Code 导出支持会话、指令、Skill 和 Git 工作区。",
+  "Invalid Claude Code session path": "Claude Code 会话路径无效。",
+  "No readable Claude Code message with a working directory was found": "找不到带工作目录的可读 Claude Code 消息。",
+  "The bundle contains duplicate Claude Code session IDs": "迁移包含有重复的 Claude Code 会话 ID。",
+  "A Claude Code session record is too large": "Claude Code 会话中的一条记录过大。",
+  "Session sync currently supports Codex restores and bundles": "会话同步目前适用于 Codex 的恢复目录和迁移包。",
+  "Attachment relinking is currently available for Codex bundles": "附件重绑目前适用于 Codex 迁移包。",
   "Choose the root of an existing Git checkout.": "请选择已有 Git 仓库的根目录。",
   "Choose a restore folder outside the existing Git checkout.": "请选择已有 Git 仓库之外的恢复目录。",
   "The bundle, restore destination, or linked checkout changed. Refresh the preview.": "迁移包、恢复目录或关联仓库已变化，请重新预览。",

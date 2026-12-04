@@ -99,6 +99,48 @@ const syncPlan: SyncReport = {
 };
 
 describe("桌面迁移", () => {
+  it("按来源 Agent 扫描和预览，恢复 Claude Code 后提供原会话续接命令", async () => {
+    const user = userEvent.setup();
+    const id = "7c2f98d0-7c84-4d26-8bc4-274236d7619e";
+    const file = `projects/work/${id}.jsonl`;
+    const command = `CLAUDE_CONFIG_DIR=/tmp/received/claude claude --resume '${id}'`;
+    api.inventory.mockResolvedValueOnce(await api.inventory()).mockResolvedValueOnce({
+      agent: "claude-code", sessions: [file], skills: [], artifacts: [], guidance: ["CLAUDE.md"],
+      memories: [], configuration: [], session_projects: [{ project: "/work/example", sessions: [file] }],
+    });
+    api.previewExport.mockResolvedValue({
+      agent: "claude-code", plan_id: "claude-export", files: [file], project: null,
+      project_tracked_files: [], project_tracked_changes: [],
+    });
+    api.bundleEncrypted.mockResolvedValue(false);
+    api.pick.mockResolvedValueOnce("/tmp/claude.zip").mockResolvedValueOnce("/tmp/received");
+    const report = {
+      agent: "claude-code" as const, plan_id: "claude-restore", destination: "/tmp/received",
+      selected_files: [file], native_candidates: [id],
+    };
+    api.restore.mockResolvedValueOnce(report).mockResolvedValueOnce({
+      ...report, claude_sessions: [{ id, source: file, cwd: "/tmp/received/project", resume_command: command }],
+    });
+    render(<DesktopApp />);
+    await screen.findByRole("checkbox", { name: "keep-skill" });
+    await user.selectOptions(screen.getByRole("combobox", { name: "来源 Agent" }), "claude-code");
+    await user.click(await screen.findByRole("checkbox", { name: file }));
+    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
+    await screen.findByRole("heading", { name: "导出预览" });
+    expect(api.previewExport).toHaveBeenCalledWith(expect.objectContaining({ agent: "claude-code", sessions: [file], skills: [] }), undefined);
+
+    await user.click(screen.getByRole("button", { name: "导入并恢复" }));
+    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await screen.findByText("claude.zip");
+    await user.click(screen.getByRole("button", { name: "设置位置" }));
+    await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
+    await user.click(await screen.findByRole("button", { name: "确认恢复" }));
+    const panel = await screen.findByRole("region", { name: "在 Claude Code 中续接" });
+    await user.click(within(panel).getByRole("button", { name: new RegExp(id) }));
+    expect(await navigator.clipboard.readText()).toBe(command);
+    expect(api.verifyRestoredSessions).not.toHaveBeenCalled();
+  });
+
   it("选取记忆时先预览内容，恢复后单独验证摘要", async () => {
     const user = userEvent.setup();
     const file = "memories/memory_summary.md";

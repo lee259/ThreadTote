@@ -91,16 +91,16 @@ Codex 重连和已有恢复目录的更新已支持依赖清单、按工作区�
 
 ## 其他 Agent 支持路线
 
-Claude Code 在 Codex 真机换机和按项目续接验收通过后启动。后续宿主按实际需求和可迁移性评估，各项通过迁移验收后再标为支持。
+桌面端和 CLI 已支持 Claude Code 本地会话恢复。在 macOS 上用 Claude Code 2.1.336 和本地测试模型服务，将会话恢复到不同路径后以原 ID 续写，服务收到了旧对话。新会话加载了恢复的项目及用户指令，并发现了项目和用户 Skill。独立接收设备以及正式账号登录仍待验收。后续宿主按实际需求和可迁移性评估，各项通过迁移验收后再标为支持。
 
 | 顺序 | Agent | 首批范围 | 验收条件 |
 | --- | --- | --- | --- |
-| 下一家 | Claude Code | 从本地 CLI 开始，盘点和恢复选定的会话与 Git 工作区。续接通过后，验证项目指令与代表性 Skill。 | 在不同路径下用 `claude --resume` 以原 ID 打开并续写。[Claude Code 会话文档](https://code.claude.com/docs/en/how-claude-code-works) |
+| 已支持本地会话 | Claude Code | 恢复选中的本地会话、Git 工作区、指令和 Skill。后续评估自定义 Agent 和可移植配置。 | 验证接收设备的首次登录，并使用该设备的模型服务续写原会话。[Claude Code 会话文档](https://code.claude.com/docs/en/how-claude-code-works) |
 | 后续评估 | OpenCode | 用官方会话 JSON 导出和导入迁移选中的会话，导入时关联目标项目。会话闭环通过后再评估配置、自定义 Agent 和 Skills。 | 导入隔离的 OpenCode 实例，核对历史、导入返回的会话 ID 和目标项目，再用原生客户端追加一轮。[OpenCode CLI 命令](https://opencode.ai/docs/cli/commands/) |
 | 后续评估 | Gemini CLI | 先评估本地会话记录和项目关联，再看 `GEMINI.md` 与可移植配置。 | 迁入的本地会话在目标项目下可见，接收设备能用 `gemini --resume` 继续一轮。[Gemini CLI 会话文档](https://geminicli.com/docs/cli/session-management/) |
 | 后续评估 | Cursor | CLI 和 IDE 分开验证。盘点各端可导出的工作区资料，确认是否有受支持的会话导出和导入路径。 | 迁入后能在目标设备原生打开并续写，才列为支持原生续接。只有可读资料时，评估用于跨 Agent 任务交接。[Cursor CLI 文档](https://cursor.com/docs/cli/using) |
 
-桌面端和 CLI 沿用同一套盘点、预览、恢复流程，展示包所属的 Agent，以及可续接、仅保留原档或需处理的条目。会话发现、配置解析、工作区映射和原生续接由各 Agent 单独实现。Claude Code 接入时复用封装、加密、完整性检查、写入计划和报告。保留 Codex 格式 1–3 读入能力。
+桌面端和 CLI 沿用同一套盘点、预览、恢复流程，展示包所属的 Agent，以及可续接、仅保留原档或需处理的条目。会话发现、配置解析、工作区映射和原生续接由各 Agent 单独实现。两种 Agent 共用封装、加密、完整性检查、写入计划和报告。Claude Code 使用格式 4，现有 Codex 格式 1–3 的包仍可读取。
 
 Codex 和 Claude Code 都通过原生续接验收后，再按需求评估两者之间的任务交接。可以将用户选中的任务说明、工作区改动和附件交给接收端的新会话，再验证它能否利用这些材料继续工作。
 

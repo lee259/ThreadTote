@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { desktop } from "../tauri/native";
-import type { ExportPreview, Inventory, Selection } from "../tauri/protocol";
+import type { Agent, ExportPreview, Inventory, Selection } from "../tauri/protocol";
 import type { ExportViewProps } from "./ExportView";
 import { type CategoryKey, type ExportSelectionState, parseExtraProjectFiles } from "./selection";
 
@@ -25,6 +25,7 @@ export function useExportFlow({
   notify: (message: string) => void;
 }) {
   const { t } = useLanguage();
+  const [agent, setAgent] = useState<Agent>("codex");
   const [inventory, setInventory] = useState<Inventory>(emptyInventory);
   const [selected, setSelected] = useState<ExportSelectionState>(emptySelection);
   const [query, setQuery] = useState("");
@@ -42,11 +43,19 @@ export function useExportFlow({
   }>();
   const exportHeading = useRef<HTMLHeadingElement>(null);
 
-  function scan() {
+  function scan(source = agent) {
     return work(t("Scanning local data…"), async () => {
-      const items = await desktop.inventory();
+      const items = await (source === "codex" ? desktop.inventory() : desktop.inventory(source));
       setInventory(items);
-      setSelected(old => ({
+      if (source !== agent) {
+        setAgent(source);
+        setSelected(emptySelection);
+        setProjects([]);
+        setExtras("");
+        setKnowledge([]);
+        setIncludeDependencies(false);
+        setQuery("");
+      } else setSelected(old => ({
         skills: old.skills.filter(item => items.skills.includes(item)),
         sessions: old.sessions.filter(item => items.sessions.includes(item)),
         artifacts: old.artifacts.filter(item => items.artifacts.includes(item)),
@@ -95,6 +104,7 @@ export function useExportFlow({
         ...selected,
         guidance: selected.guidance.length > 0,
         project,
+        ...(agent === "claude-code" && { agent }),
         ...(includeDependencies && { includeDependencies }),
         ...(workspaces.length && { workspaces }),
         ...(knowledge.length && { knowledge }),
@@ -140,6 +150,8 @@ export function useExportFlow({
     projects.length + knowledge.length + Number(includeDependencies);
 
   const viewProps: ExportViewProps = {
+    agent,
+    onAgentChange: source => void scan(source),
     inventory,
     selected,
     query,
@@ -196,7 +208,9 @@ export function useExportFlow({
     onDependenciesChange: checked => { setIncludeDependencies(checked); setExportPreview(undefined); },
     onRecipientChange: setRecipient,
     onScan: () => void scan(),
-    onPreviewItem: desktop.previewItem,
+    onPreviewItem: (category, name) => agent === "codex"
+      ? desktop.previewItem(category, name)
+      : desktop.previewItem(category, name, agent),
     onPreview: () => void preview(),
     onBackToSelect: () => setExportPreview(undefined),
     onSave: () => void save(),

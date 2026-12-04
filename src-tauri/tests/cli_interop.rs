@@ -1350,3 +1350,94 @@ fn a_partial_configuration_merge_can_retry_and_rollback_independently() -> migra
     assert!(home.join("config.toml").exists());
     Ok(())
 }
+
+#[test]
+fn migrates_claude_code_with_original_session_identity_and_selected_profile_files(
+) -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    let profile = fixture.home.join("claude-source");
+    let project = fixture.home.join("source workspace");
+    let nested = project.join("nested");
+    let id = "7c2f98d0-7c84-4d26-8bc4-274236d7619e";
+    let session = format!("projects/source/{id}.jsonl");
+    let archive_id = "abc5d32f-3aed-4b5e-affe-b9791385c835";
+    let archive = format!("projects/elsewhere/{archive_id}.jsonl");
+    fs::create_dir_all(&nested)?;
+    fs::write(nested.join("CLAUDE.md"), "project instructions\n")?;
+    git_fixture(
+        &project,
+        &[
+            &["init", "-b", "main"],
+            &["add", "."],
+            &["-c", "user.name=QA", "-c", "user.email=qa@example.test", "commit", "-m", "base"],
+        ],
+    )?;
+    fs::create_dir_all(profile.join("projects/source"))?;
+    fs::create_dir_all(profile.join("projects/elsewhere"))?;
+    fs::create_dir_all(profile.join("skills/fixture"))?;
+    fs::write(profile.join("CLAUDE.md"), "profile instructions")?;
+    fs::write(profile.join("skills/fixture/SKILL.md"), "fixture skill")?;
+    fs::write(profile.join("settings.json"), "NATIVE_SETTINGS_SENTINEL")?;
+    fs::write(profile.join(".credentials.json"), "PRIVATE_AUTH_SENTINEL")?;
+    let record = |id: &str, cwd: &Path| {
+        json!({
+            "type": "user", "sessionId": id, "cwd": cwd, "timestamp": "2026-12-01T10:00:00Z",
+            "message": {"role": "user", "content": "Keep this history"}
+        })
+    };
+    let original = format!(
+        "{}\n{}\n",
+        json!({"type":"queue-operation","sessionId":id}),
+        record(id, &nested)
+    );
+    fs::write(profile.join(&session), &original)?;
+    fs::write(profile.join(&archive), format!("{}\n", record(archive_id, &fixture.home.join("unmapped"))))?;
+    let profile = profile.to_str().unwrap();
+    let inventory = fixture.ok(&["inventory", "--agent", "claude-code", "--claude-home", profile]);
+    assert_eq!(inventory["agent"], "claude-code");
+    assert_eq!(inventory["session_locations"][&session]["git_root"], json!(project));
+    assert_eq!(inventory["guidance"], json!(["CLAUDE.md"]));
+    assert_eq!(inventory["skills"], json!(["fixture"]));
+    let preview = fixture.ok(&[
+        "export", "--agent", "claude-code", "--claude-home", profile, "--session", &session,
+    ]);
+    assert_eq!(preview["session_plan"][0]["status"], "archive_only");
+    assert_eq!(preview["session_plan"][0]["suggested_project"], json!(project));
+    fixture.export(
+        &[
+            "--agent", "claude-code", "--claude-home", profile, "--session", &session,
+            "--session", &archive, "--project", project.to_str().unwrap(), "--guidance", "--skill", "fixture",
+        ],
+        "claude.zip",
+    );
+    fs::rename(project, fixture.home.join("offline-project"))?;
+    let preview = fixture.ok(&["restore", "claude.zip", "--dest", "claude restored"]);
+    assert_eq!(preview["native_candidates"], json!([id]));
+    assert_eq!(preview["archive_only"], json!([archive_id]));
+    assert!(preview["claude_sessions"].as_array().unwrap().iter().all(|item| item["resume_command"].is_null()));
+    let restored = fixture.restore("claude.zip", "claude restored");
+    let destination = fixture.home.join("claude restored");
+    assert_eq!(restored["agent"], "claude-code");
+    assert_eq!(fs::read_to_string(destination.join("original/claude").join(&session))?, original);
+    assert_eq!(fs::read_to_string(destination.join("claude/CLAUDE.md"))?, "profile instructions");
+    assert_eq!(fs::read_to_string(destination.join("claude/skills/fixture/SKILL.md"))?, "fixture skill");
+    assert_eq!(fs::read_to_string(destination.join("project/nested/CLAUDE.md"))?, "project instructions\n");
+    assert!(!destination.join("codex").exists());
+    assert!(!destination.join("claude/.credentials.json").exists());
+    assert!(!destination.join("claude/settings.json").exists());
+    let file = fs::read_dir(destination.join("claude/projects"))?.next().unwrap()?.path().join(format!("{id}.jsonl"));
+    let copied = fs::read_to_string(file)?;
+    let user: Value = serde_json::from_str(copied.lines().nth(1).unwrap())?;
+    assert_eq!(user["sessionId"], id);
+    assert_eq!(user["cwd"], json!(destination.join("project/nested")));
+    let verified = fixture.ok(&["verify", "claude restored"]);
+    assert_eq!(verified["verification"], "local_files_only");
+    let command = verified["claude_sessions"].as_array().unwrap().iter()
+        .find(|item| item["id"] == id).unwrap()["resume_command"].as_str().unwrap();
+    assert!(command.contains("CLAUDE_CONFIG_DIR"));
+    assert!(command.contains(&format!("claude --resume '{id}'")));
+    let output = fixture.cli(&["sync", "claude.zip", "--dest", "claude restored"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Session sync currently supports Codex"));
+    Ok(())
+}

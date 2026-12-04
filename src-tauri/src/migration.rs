@@ -15,6 +15,7 @@ use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
+mod claude;
 mod configuration;
 mod continuation;
 mod history;
@@ -28,7 +29,7 @@ mod session_verification;
 pub use configuration::{manage as manage_configuration, ConfigurationAction};
 pub use continuation::restored_project_directory;
 pub use history::{restore_history, rollback_sync};
-pub use item_preview::{preview_item, PreviewCategory};
+pub use item_preview::{preview_item, preview_item_for, PreviewCategory};
 pub use memory::verify_restored_memories;
 pub use reconnect::{check_reconnection, dependency_inventory};
 pub use session_sync::{sync_sessions, sync_with_options, SyncOptions};
@@ -38,9 +39,20 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 const SESSION_ROOTS: [&str; 2] = ["sessions", "archived_sessions"];
 const ARTIFACT_ROOTS: [&str; 2] = ["attachments", "generated_images"];
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "kebab-case")]
+pub enum Agent {
+    #[default]
+    Codex,
+    ClaudeCode,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Selection {
+    #[serde(default)]
+    pub agent: Agent,
     pub sessions: Vec<String>,
     pub artifacts: Vec<String>,
     pub skills: Vec<String>,
@@ -62,6 +74,7 @@ pub struct Selection {
 pub struct Roots {
     codex: PathBuf,
     skills: PathBuf,
+    claude: PathBuf,
 }
 
 impl Roots {
@@ -69,6 +82,7 @@ impl Roots {
         Self {
             codex: env::var_os("CODEX_HOME").map_or_else(|| home.join(".codex"), PathBuf::from),
             skills: home.join(".agents/skills"),
+            claude: env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from),
         }
     }
 
@@ -78,6 +92,13 @@ impl Roots {
         }
         if let Some(skills) = skills {
             self.skills = skills;
+        }
+        self
+    }
+
+    pub fn with_claude_home(mut self, home: Option<PathBuf>) -> Self {
+        if let Some(home) = home {
+            self.claude = home;
         }
         self
     }
@@ -101,6 +122,8 @@ struct Entry {
 #[derive(Serialize, Deserialize)]
 struct Manifest {
     format: u32,
+    #[serde(default, skip_serializing_if = "is_codex")]
+    agent: Agent,
     #[serde(default)]
     source_os: String,
     codex_home: String,
@@ -110,6 +133,10 @@ struct Manifest {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     knowledge: BTreeMap<String, String>,
     files: BTreeMap<String, Entry>,
+}
+
+fn is_codex(agent: &Agent) -> bool {
+    *agent == Agent::Codex
 }
 
 fn parts(name: &str) -> Result<Vec<&str>> {
@@ -228,10 +255,10 @@ fn discover(base: &Path, folders: &[&str], session: bool) -> Result<Vec<String>>
     Ok(paths)
 }
 
-pub fn inventory(roots: Roots) -> Result<Value> {
+fn available_skills(root: &Path) -> Result<Vec<String>> {
     let mut skills = Vec::new();
-    if roots.skills.is_dir() {
-        for skill in fs::read_dir(&roots.skills)? {
+    if root.is_dir() {
+        for skill in fs::read_dir(root)? {
             let skill = skill?;
             if skill.path().join("SKILL.md").is_file() {
                 skills.push(
@@ -244,6 +271,18 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         }
     }
     skills.sort();
+    Ok(skills)
+}
+
+pub fn inventory_for(roots: Roots, agent: Agent) -> Result<Value> {
+    match agent {
+        Agent::Codex => inventory(roots),
+        Agent::ClaudeCode => claude::inventory(&roots.claude),
+    }
+}
+
+pub fn inventory(roots: Roots) -> Result<Value> {
+    let skills = available_skills(&roots.skills)?;
     let sessions = discover(&roots.codex, &SESSION_ROOTS, true)?;
     let state = local_project_state(&roots.codex).unwrap_or_default();
     let mut project_for_cwd = BTreeMap::new();
@@ -292,6 +331,7 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         .collect::<Vec<_>>();
     let (memories, memory_sizes) = memory::inventory(&roots.codex)?;
     Ok(json!({
+        "agent": Agent::Codex,
         "skills": skills,
         "sessions": sessions,
         "session_projects": session_projects,
@@ -356,6 +396,7 @@ fn skill_directory(root: &Path, name: &str) -> Result<PathBuf> {
 }
 
 struct Selected {
+    agent: Agent,
     files: BTreeMap<String, PathBuf>,
     projects: Vec<PathBuf>,
     knowledge: BTreeMap<String, String>,
@@ -363,11 +404,18 @@ struct Selected {
 }
 
 fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> {
-    let codex = if roots.codex.is_dir() {
-        roots.codex.canonicalize()?
-    } else {
-        roots.codex
+    let is_claude = chosen.agent == Agent::ClaudeCode;
+    let (home, skill_root) = match chosen.agent {
+        Agent::Codex => (roots.codex, roots.skills),
+        Agent::ClaudeCode => {
+            if !chosen.artifacts.is_empty() || !chosen.memories.is_empty() || !chosen.configuration.is_empty() || chosen.include_dependencies {
+                return Err("Claude Code export supports sessions, instructions, skills, and Git workspaces".into());
+            }
+            let skills = roots.claude.join("skills");
+            (roots.claude, skills)
+        }
     };
+    let codex = if home.is_dir() { home.canonicalize()? } else { home };
     let mut projects = Vec::new();
     for path in chosen.project.into_iter().chain(chosen.workspaces) {
         let path = path.canonicalize()?;
@@ -377,7 +425,17 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
     }
     let mut knowledge = BTreeMap::new();
     let mut files = BTreeMap::new();
+    let mut claude_ids = BTreeSet::new();
     for name in chosen.sessions {
+        if is_claude {
+            let file = disk_file(&codex, &name)?;
+            let (id, _) = claude::session_meta(&file, &name)?;
+            if !claude_ids.insert(id) {
+                return Err("The bundle contains duplicate Claude Code session IDs".into());
+            }
+            files.insert(format!("{}{name}", claude::ORIGINAL), file);
+            continue;
+        }
         if !SESSION_ROOTS.contains(&parts(&name)?[0]) || !is_rollout(&name) {
             return Err(format!("Unsupported session path: {name}").into());
         }
@@ -395,7 +453,8 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
         files.insert(format!("codex/{name}"), disk_file(&codex, &name)?);
     }
     if chosen.guidance {
-        files.insert("codex/AGENTS.md".into(), disk_file(&codex, "AGENTS.md")?);
+        let (target, name) = if is_claude { ("claude/CLAUDE.md", "CLAUDE.md") } else { ("codex/AGENTS.md", "AGENTS.md") };
+        files.insert(target.into(), disk_file(&codex, name)?);
     }
     configuration::collect(&codex, chosen.configuration, cache.path(), &mut files)?;
     if chosen.include_dependencies {
@@ -416,7 +475,8 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
         files.insert(format!("worktree/{name}"), path);
     }
     for name in chosen.skills {
-        let skill = skill_directory(&roots.skills, &name)?;
+        let skill = skill_directory(&skill_root, &name)?;
+        let prefix = if is_claude { "claude/skills" } else { "shared/skills" };
         for entry in WalkDir::new(&skill).follow_links(false) {
             let entry = entry?;
             if entry.path_is_symlink() {
@@ -427,7 +487,7 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
             if entry.file_type().is_file() {
                 let relative = relative_name(entry.path(), &skill)?;
                 files.insert(
-                    format!("shared/skills/{name}/{relative}"),
+                    format!("{prefix}/{name}/{relative}"),
                     disk_file(&skill, &relative)?,
                 );
             }
@@ -446,6 +506,7 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
         }
     }
     Ok(Selected {
+        agent: chosen.agent,
         files,
         projects,
         knowledge,
@@ -525,7 +586,7 @@ pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) 
     let mut entries = BTreeMap::new();
     let mut sessions = Vec::new();
     for (name, file) in &selected.files {
-        let relative = name.strip_prefix("original/");
+        let relative = if selected.agent == Agent::Codex { name.strip_prefix("original/") } else { None };
         let mut metadata = Vec::new();
         let entry = export_entry(
             file,
@@ -538,9 +599,16 @@ pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) 
             let (id, cwd) = session_meta_record(file, &serde_json::from_slice(&metadata)?)?;
             sessions.push((relative, id, cwd));
         }
+        if let Some(relative) = name.strip_prefix(claude::ORIGINAL) {
+            let (id, cwd) = claude::session_meta(file, relative)?;
+            sessions.push((relative, id, cwd));
+        }
         entries.insert(name.clone(), entry);
     }
-    let session_plan = continuation::export_sessions(&selected, sessions)?;
+    let session_plan = match selected.agent {
+        Agent::Codex => continuation::export_sessions(&selected, sessions)?,
+        Agent::ClaudeCode => claude::export_sessions(&selected, sessions)?,
+    };
     let plan_id = export_plan_id(
         &selected,
         &project,
@@ -549,6 +617,7 @@ pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) 
         recipient.as_ref(),
     )?;
     Ok(json!({
+        "agent": selected.agent,
         "plan_id": plan_id,
         "files": explicit_files,
         "project": selected.projects.first(),
@@ -809,6 +878,7 @@ fn export_plan_id(
         .collect::<Vec<_>>();
     plan_id(json!([
         "export-v2",
+        selected.agent,
         env::consts::OS,
         selected.codex,
         project,
@@ -837,7 +907,9 @@ pub fn export(
     let cache = tempfile::tempdir()?;
     let mut selected = select(roots, chosen, &cache)?;
     let (project, workspaces, _) = snapshot_projects(&mut selected, &cache, true)?;
-    let format = if !workspaces.is_empty()
+    let format = if selected.agent == Agent::ClaudeCode {
+        4
+    } else if !workspaces.is_empty()
         || selected.files.keys().any(|name| {
             name.starts_with("configuration/")
                 || name.starts_with("knowledge/")
@@ -851,6 +923,7 @@ pub fn export(
     };
     let mut manifest = Manifest {
         format,
+        agent: selected.agent,
         source_os: env::consts::OS.into(),
         codex_home: path_name(&selected.codex)?,
         project,
@@ -898,7 +971,7 @@ pub fn export(
     bundle.as_file().sync_all()?;
     bundle.persist_noclobber(&output)?;
     Ok(json!({
-        "bundle": output, "files": manifest.files.keys().collect::<Vec<_>>(),
+        "agent": manifest.agent, "bundle": output, "files": manifest.files.keys().collect::<Vec<_>>(),
         "memory_files": memory_files(&manifest.files),
     }))
 }
@@ -922,10 +995,10 @@ fn verify(archive: &mut ZipArchive<fs::File>, stage: Option<&Path>) -> Result<Ma
         return Err("The bundle manifest is too large".into());
     }
     let manifest: Manifest = serde_json::from_reader(header)?;
-    if !matches!(manifest.format, 1..=3) {
+    if !matches!((manifest.agent, manifest.format), (Agent::Codex, 1..=3) | (Agent::ClaudeCode, 4)) {
         return Err("Unsupported bundle version".into());
     }
-    if (!manifest.workspaces.is_empty() || !manifest.knowledge.is_empty()) && manifest.format != 3 {
+    if (!manifest.workspaces.is_empty() || !manifest.knowledge.is_empty()) && manifest.format < 3 {
         return Err("Unsupported bundle version".into());
     }
     if manifest.project.is_none() && !manifest.workspaces.is_empty() {
@@ -944,26 +1017,28 @@ fn verify(archive: &mut ZipArchive<fs::File>, stage: Option<&Path>) -> Result<Ma
     }
     for (index, (name, entry)) in manifest.files.iter().enumerate() {
         let path = parts(name)?;
+        let codex = manifest.agent == Agent::Codex;
         let allowed = match path.as_slice() {
-            ["codex", "AGENTS.md"] => true,
-            ["codex", group, _, ..] => {
+            ["codex", "AGENTS.md"] => codex,
+            ["codex", group, _, ..] if codex => {
                 ARTIFACT_ROOTS.contains(group)
                     || (manifest.format >= 2 && memory::supported(&path[1..]))
             }
-            ["original", group, _, ..] => SESSION_ROOTS.contains(group) && is_rollout(name),
-            ["shared", "skills", _, _, ..] | ["worktree", _, ..] => true,
+            ["original", group, _, ..] if codex => SESSION_ROOTS.contains(group) && is_rollout(name),
+            ["shared", "skills", _, _, ..] => codex,
+            ["worktree", _, ..] => true,
             ["git", "project.bundle" | "staged.diff" | "unstaged.diff"] => true,
             ["workspaces", number, "git", "project.bundle" | "staged.diff" | "unstaged.diff"] => {
-                manifest.format == 3
+                manifest.format >= 3
                     && number.parse::<usize>().is_ok_and(|index| {
                         (1..=manifest.workspaces.len()).contains(&index)
                             && index.to_string() == *number
                     })
             }
-            ["knowledge", _, _] => manifest.format == 3 && manifest.knowledge.contains_key(name),
+            ["knowledge", _, _] => manifest.format >= 3 && manifest.knowledge.contains_key(name),
             ["reconnect", "dependencies.json"] => manifest.format == 3,
             ["configuration", rest @ ..] => manifest.format == 3 && configuration::supported(rest),
-            _ => false,
+            _ => !codex && claude::allowed(&path),
         };
         if !allowed || entry.member != format!("objects/{index}") || entry.mode > 0o777 {
             return Err(format!("Unsupported bundle entry: {name}").into());
@@ -1370,6 +1445,12 @@ pub fn load_restore_report(dest: &Path) -> Result<Value> {
     if report["destination"].as_str().map(Path::new) != Some(dest.as_path()) {
         return Err("The restore folder moved or does not match its restore report".into());
     }
+    if report["agent"] == "claude-code" {
+        let project = continuation::restored_project_directory(&dest, 0).ok();
+        report["project_directory"] = json!(project);
+        claude::refresh_report(&dest, &mut report, project.as_deref())?;
+        return Ok(report);
+    }
     let mut candidates = report["native_candidates"]
         .as_array()
         .cloned()
@@ -1396,6 +1477,19 @@ pub fn load_restore_report(dest: &Path) -> Result<Value> {
     }
     memory::refresh_launch_commands(&mut report, &dest, cwd)?;
     Ok(report)
+}
+
+pub fn verify_restored(dest: PathBuf, codex_bin: Option<PathBuf>) -> Result<Value> {
+    let report = load_restore_report(&dest)?;
+    if report["agent"] == "claude-code" {
+        return Ok(json!({
+            "agent": Agent::ClaudeCode,
+            "verification": "local_files_only",
+            "claude_sessions": report["claude_sessions"],
+            "archive_only": report["archive_only"],
+        }));
+    }
+    verify_restored_sessions(dest, codex_bin)
 }
 
 pub fn restore_with_relinks(
@@ -1441,6 +1535,10 @@ pub fn restore_with_relinks(
         .then(|| tempdir_in(&base))
         .transpose()?;
     let manifest = verify(&mut archive, stage.as_ref().map(TempDir::path))?;
+    let is_claude = manifest.agent == Agent::ClaudeCode;
+    if is_claude && !relinks.is_empty() {
+        return Err("Attachment relinking is currently available for Codex bundles".into());
+    }
     if let Some(linked) = &linked {
         let primary = manifest.project.as_ref()
             .ok_or("The bundle has no primary Git workspace to link")?;
@@ -1449,8 +1547,14 @@ pub fn restore_with_relinks(
         }
     }
     let projects = continuation::project_paths(&manifest, &dest, linked.as_ref().map(|item| item.path.as_path()));
-    let (native_candidates, archive_only) =
-        continuation::bundle_sessions(&mut archive, &manifest, &dest, &projects)?;
+    let mut claude_sessions = Vec::new();
+    let (native_candidates, archive_only) = if is_claude {
+        claude_sessions = claude::plan(&mut archive, &manifest, &projects)?;
+        let (mapped, archived) = claude::session_status(&claude_sessions);
+        (mapped.into_iter().map(str::to_owned).collect(), archived.into_iter().map(str::to_owned).collect())
+    } else {
+        continuation::bundle_sessions(&mut archive, &manifest, &dest, &projects)?
+    };
     let codex_home = dest.join("codex");
     let project_directory = manifest.project.as_ref().map(|_| {
         linked.as_ref().map(|item| item.path.clone()).unwrap_or_else(|| dest.join("project"))
@@ -1463,7 +1567,9 @@ pub fn restore_with_relinks(
         approved_plan.is_some(),
     )?;
     let references = references::Targets::new(&manifest, &dest, relinks);
-    let reference_plan = references.report(&mut archive, &manifest, &native_candidates)?;
+    let reference_plan = if is_claude { Vec::new() } else {
+        references.report(&mut archive, &manifest, &native_candidates)?
+    };
     let configuration = manifest
         .files
         .keys()
@@ -1488,6 +1594,7 @@ pub fn restore_with_relinks(
         .map(|entry| reconnect::decode(archive.by_name(&entry.member)?))
         .transpose()?;
     let mut report = json!({
+        "agent": manifest.agent,
         "plan_id": plan_id,
         "restored_at": approved_plan.is_some().then(|| std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()),
@@ -1511,7 +1618,6 @@ pub fn restore_with_relinks(
             else { "no_sessions" },
         "native_candidates": native_candidates,
         "archive_only": archive_only,
-        "codex_home": codex_home,
         "project_directory": project_directory,
         "memory_stores": memory_stores,
         "next_step": if approved_plan.is_none() { "confirm_restore" }
@@ -1521,6 +1627,12 @@ pub fn restore_with_relinks(
             else { "review_restored_files" },
         "command_shell": if cfg!(windows) { "powershell" } else { "posix" },
     });
+    if is_claude {
+        report["claude_home"] = json!(dest.join("claude"));
+        report["claude_sessions"] = json!(claude_sessions);
+    } else {
+        report["codex_home"] = json!(codex_home);
+    }
     if let Some(stage) = stage {
         restore_project(stage.path(), manifest.project.as_ref())?;
         for (index, project) in manifest.workspaces.iter().enumerate() {
@@ -1530,12 +1642,26 @@ pub fn restore_with_relinks(
             )?;
         }
         let cwd = project_directory.as_deref().unwrap_or(&dest);
-        report["continue_command"] = json!(continuation::codex_command(&codex_home, cwd, None, None)?);
-        fs::create_dir_all(stage.path().join("codex"))?;
-        restore_sessions(stage.path(), &dest, &manifest, &references, &projects)?;
-        references.restore_documents(stage.path(), &manifest)?;
-        restore_skills(stage.path(), &mut report)?;
-        memory::archive_inactive(stage.path(), &memory_stores)?;
+        if is_claude {
+            let stage_root = stage.path().canonicalize()?;
+            claude::restore(&stage_root, &dest, &manifest, &projects, &mut claude_sessions)?;
+            let (mapped, archived) = claude::session_status(&claude_sessions);
+            report["native_candidates"] = json!(mapped);
+            report["archive_only"] = json!(archived);
+            report["session_status"] = json!(if !mapped.is_empty() { "resume_command_ready" }
+                else if !archived.is_empty() { "archive_only" } else { "no_sessions" });
+            report["next_step"] = json!(if !mapped.is_empty() { "resume_in_claude_code" }
+                else if project_directory.is_some() { "open_restored_project" } else { "review_restored_files" });
+            report["claude_sessions"] = json!(claude_sessions);
+            report["continue_command"] = json!(claude::command(&dest.join("claude"), cwd, None)?);
+        } else {
+            report["continue_command"] = json!(continuation::codex_command(&codex_home, cwd, None, None)?);
+            fs::create_dir_all(stage.path().join("codex"))?;
+            restore_sessions(stage.path(), &dest, &manifest, &references, &projects)?;
+            references.restore_documents(stage.path(), &manifest)?;
+            restore_skills(stage.path(), &mut report)?;
+            memory::archive_inactive(stage.path(), &memory_stores)?;
+        }
         fs::write(
             stage.path().join("restore-report.json"),
             serde_json::to_vec_pretty(&report)?,
@@ -1619,7 +1745,7 @@ mod tests {
             "unselected artifact",
         )?;
         fs::write(codex.join("auth.json"), "unselected credentials")?;
-        Ok(Roots { codex, skills })
+        Ok(Roots { codex, skills, claude: temp.join(".claude") })
     }
 
     fn recipient(key: &Path) -> Result<String> {
@@ -1732,6 +1858,7 @@ mod tests {
         let inventory_roots = || Roots {
             codex: roots.codex.clone(),
             skills: roots.skills.clone(),
+            claude: roots.claude.clone(),
         };
         assert_eq!(
             inventory(inventory_roots())?["session_projects"][0]["project"],

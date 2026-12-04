@@ -1,8 +1,8 @@
 import "./export.css";
 import { DependencyPanel } from "../restore/DependencyPanel";
 import { useLanguage } from "../i18n/i18n";
-import { Button, Checkbox, Textarea, TextInput } from "@mantine/core";
-import { type RefObject, useMemo, useState } from "react";
+import { Button, Checkbox, NativeSelect, Textarea, TextInput } from "@mantine/core";
+import { type RefObject, useEffect, useMemo, useState } from "react";
 import { ItemPreviewModal, type PreviewItem } from "./ItemPreviewModal";
 import {
   CATEGORIES,
@@ -30,9 +30,11 @@ import {
   IconSparkles,
   IconTrash,
 } from "../shared/icons";
-import type { Desktop, ExportPreview, Inventory, ItemPreview, Selection } from "../tauri/protocol";
+import type { Agent, Desktop, ExportPreview, Inventory, ItemPreview, Selection } from "../tauri/protocol";
 
 export interface ExportViewProps {
+  agent: Agent;
+  onAgentChange: (agent: Agent) => void;
   inventory: Inventory;
   selected: ExportSelectionState;
   query: string;
@@ -131,6 +133,8 @@ function PreviewFileGroup({
 }
 
 export function ExportView({
+  agent,
+  onAgentChange,
   inventory,
   selected,
   query,
@@ -163,7 +167,7 @@ export function ExportView({
   onBackToSelect,
   onSave,
 }: ExportViewProps) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [activeTab, setActiveTab] = useState<ExportTab>("skills");
   const [toggledGroups, setToggledGroups] = useState<Record<string, boolean>>({});
   const [itemPreview, setItemPreview] = useState<{
@@ -171,6 +175,33 @@ export function ExportView({
     result?: ItemPreview;
     error?: string;
   }>();
+  const isClaude = agent === "claude-code";
+  const categories = isClaude
+    ? CATEGORIES.filter(([key]) => key === "skills" || key === "sessions" || key === "guidance")
+    : CATEGORIES;
+  function categoryLabel(key: CategoryKey, title: string) {
+    if (isClaude && key === "sessions") return t("Claude Code sessions");
+    if (isClaude && key === "skills") return t("Claude Code skills");
+    if (isClaude && key === "guidance") return "CLAUDE.md";
+    return t(title);
+  }
+  function displaySession(file: string, id?: string) {
+    const parsed = parseSessionPath(file, id);
+    if (!isClaude) return parsed;
+    const timestamp = inventory.session_dates?.[file];
+    const date = timestamp ? new Date(timestamp) : undefined;
+    return {
+      ...parsed,
+      title: date && !Number.isNaN(date.getTime()) ? date.toLocaleString(language) : t("Claude Code session"),
+      shortId: parsed.filename.replace(/\.jsonl$/, "").slice(0, 8),
+    };
+  }
+
+  useEffect(() => {
+    setActiveTab(agent === "claude-code" ? "sessions" : "skills");
+    setToggledGroups({});
+    setItemPreview(undefined);
+  }, [agent]);
 
   async function openItemPreview(item: PreviewItem) {
     setItemPreview({ item });
@@ -286,7 +317,7 @@ export function ExportView({
             <div className="review-banner-text">
               <h2 tabIndex={-1} ref={exportHeading}>{t("Export preview")}</h2>
               <span className="view-subtitle">
-                {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
+                {isClaude ? "Claude Code" : "Codex"} · {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
               </span>
             </div>
             <span className="pill" data-tone="neutral">{t("{0} selected", count)}</span>
@@ -422,6 +453,9 @@ export function ExportView({
           <h1>{t("Export workspace")}</h1>
         </div>
         <div className="view-head-actions">
+          <NativeSelect size="xs" aria-label={t("Source agent")} value={agent} disabled={disabled}
+            data={[{ value: "codex", label: "Codex" }, { value: "claude-code", label: "Claude Code" }]}
+            onChange={event => onAgentChange(event.currentTarget.value as Agent)} />
           <Button
             size="xs"
             variant="default"
@@ -457,7 +491,7 @@ export function ExportView({
           </div>
 
           <div className="category-tabs" role="tablist" aria-label={t("Export categories")}>
-            {CATEGORIES.map(([key, title]) => {
+            {categories.map(([key, title]) => {
               const TabIcon = categoryIcons[key];
               const visibleCount = filteredByCategory[key].length;
               const selectedCount = selected[key].length;
@@ -472,7 +506,7 @@ export function ExportView({
                   onClick={() => setActiveTab(key)}
                 >
                   <TabIcon size={14} />
-                  <span>{t(title)}</span>
+                  <span>{categoryLabel(key, title)}</span>
                   <span className="tab-count">{visibleCount}</span>
                   {selectedCount > 0 && (
                     <span className="tab-selected-badge">{selectedCount}</span>
@@ -604,7 +638,7 @@ export function ExportView({
                           {isExpanded && (
                             <div className="session-group-items">
                               {group.sessions.map(file => {
-                                const parsed = parseSessionPath(file);
+                                const parsed = displaySession(file);
                                 const checked = activeSelectedSet.has(file);
                                 const location = inventory.session_locations?.[file];
                                 return (
@@ -843,20 +877,20 @@ export function ExportView({
                     </div>
                   </div>
                 )}
-                {CATEGORIES.map(([key, title]) => {
+                {categories.map(([key, title]) => {
                   const items = selected[key];
                   if (!items.length) return null;
                   return (
                     <div key={key} className="inspector-group">
                       <div className="inspector-group-title">
-                        <span>{t(title)}</span>
+                        <span>{categoryLabel(key, title)}</span>
                         <span>{items.length}</span>
                       </div>
                       <ul className="inspector-items">
                         {items.map(item => (
                           <li key={item} className="inspector-chip">
                             <span className="inspector-chip-text" title={item}>
-                              {key === "sessions" ? parseSessionPath(item).title : pathName(item)}
+                              {key === "sessions" ? displaySession(item).title : pathName(item)}
                             </span>
                             <button
                               type="button"
@@ -922,8 +956,8 @@ export function ExportView({
           </div>
 
           <div className="inspector-footer">
-            <Checkbox label={t("Include Codex reconnect checklist")} checked={includeDependencies}
-              disabled={disabled} onChange={event => onDependenciesChange(event.currentTarget.checked)} />
+            {!isClaude && <Checkbox label={t("Include Codex reconnect checklist")} checked={includeDependencies}
+              disabled={disabled} onChange={event => onDependenciesChange(event.currentTarget.checked)} />}
             {encryptionControls}
             <Button fullWidth disabled={!count || disabled || (encrypt && !isValidRecipient(recipient))} onClick={onPreview}>{t("Preview export")}</Button>
           </div>

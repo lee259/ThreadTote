@@ -296,7 +296,9 @@ export function RestoreView({
     Boolean(paths.bundle) &&
     Boolean(paths.destination) &&
     (!bundleEncrypted || Boolean(paths.identity));
-  const needsVerification = Boolean(restored?.native_candidates?.length && !sessionCheck);
+  const isClaude = (restored ?? restorePreview)?.agent === "claude-code";
+  const needsVerification = Boolean(!isClaude && restored?.native_candidates?.length && !sessionCheck);
+  const claudeResume = restored?.claude_sessions?.filter(item => item.resume_command) ?? [];
 
   return (
     <section className="view-shell" aria-label={t("Restore bundle")}>
@@ -362,6 +364,7 @@ export function RestoreView({
                   <div className="stage-header-row">
                     <div className="stage-title-group">
                       <h2 tabIndex={-1} ref={restoreHeading}>{t("Restore preview")}</h2>
+                      <span className="pill" data-tone="neutral">{isClaude ? "Claude Code" : "Codex"}</span>
                       <span className="pill" data-tone="neutral">{t("Files: {0}", restorePreview.selected_files.length)}</span>
                     </div>
                   </div>
@@ -371,7 +374,9 @@ export function RestoreView({
                   {(restorePreview.native_candidates?.length || restorePreview.archive_only?.length) ? (
                     <div className="verify-results">
                       {Boolean(restorePreview.native_candidates?.length) && (
-                        <p className="view-subtitle">{t("Mapped sessions: {0}. You can verify them with Codex after restoring.", restorePreview.native_candidates?.length)}</p>
+                        <p className="view-subtitle">{t(isClaude
+                          ? "Mapped sessions: {0}. Resume them in Claude Code after restoring."
+                          : "Mapped sessions: {0}. You can verify them with Codex after restoring.", restorePreview.native_candidates?.length)}</p>
                       )}
                       <VerificationList
                         label={t("Will be archived only")}
@@ -438,8 +443,9 @@ export function RestoreView({
                   {restored.linked_checkout && <LinkedCheckout checkout={restored.linked_checkout} />}
 
                   <div className="metric-pills">
+                    <span className="pill" data-tone="neutral">{isClaude ? "Claude Code" : "Codex"}</span>
                     <span className="pill" data-tone="success">{t("Files restored: {0}", restored.selected_files.length)}</span>
-                    {!sessionCheck && restored.native_candidates?.length ? (
+                    {!isClaude && !sessionCheck && restored.native_candidates?.length ? (
                       <span className="pill" data-tone="neutral">{t("Awaiting verification: {0}", restored.native_candidates.length)}</span>
                     ) : null}
                     {restored.archive_only?.length ? (
@@ -461,7 +467,29 @@ export function RestoreView({
                     </div>
                   ) : null}
 
-                  {restored.native_candidates?.length ? (
+                  {isClaude && claudeResume.length > 0 && (
+                    <section className="verify-panel" aria-label={t("Resume in Claude Code")}>
+                      <div className="verify-panel-head">
+                        <div>
+                          <h3>{t("Resume in Claude Code")}</h3>
+                          <p className="view-subtitle">{t("Run a resume command in your terminal and sign in to Claude Code if prompted.")}</p>
+                        </div>
+                      </div>
+                      <ul className="mono-file-list restore-file-scroll">
+                        {claudeResume.map(item => (
+                          <li key={item.id} className="restore-resume-item">
+                            <div className="restore-session-meta">
+                              <strong>{pathName(item.cwd ?? "")}</strong>
+                              <span className="mono item-preview-path">{item.id}</span>
+                            </div>
+                            <CopyCommand primary command={item.resume_command!} label={t("Copy resume command")}
+                              ariaLabel={t("Copy resume command for {0}", item.id)} />
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  )}
+                  {!isClaude && restored.native_candidates?.length ? (
                     <section className="verify-panel" aria-label={t("Verify restored sessions")}>
                       <div className="verify-panel-head">
                         <div>

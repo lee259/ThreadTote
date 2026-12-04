@@ -1,4 +1,11 @@
 export const zhCN: Readonly<Record<string, string>> = {
+  "Source agent": "来源 Agent",
+  "Claude Code session": "Claude Code 会话",
+  "Claude Code sessions": "Claude Code 会话",
+  "Claude Code skills": "Claude Code Skill",
+  "Mapped sessions: {0}. Resume them in Claude Code after restoring.": "已关联 {0} 个会话，恢复后可在 Claude Code 中续接。",
+  "Resume in Claude Code": "在 Claude Code 中续接",
+  "Run a resume command in your terminal and sign in to Claude Code if prompted.": "在终端运行续接命令，并按 Claude Code 提示登录。",
   "Linked Git checkout": "已关联的 Git 仓库",
   "Matching commit {0} on {1}": "分支 {1} 与迁移包的基准提交一致：{0}",
   "Incoming project files and changes are saved in {0}.": "来源项目的文件和改动保存在 {0}。",

@@ -4,9 +4,9 @@
 
 English · [简体中文](README.zh-CN.md)
 
-**Resume your Codex session on another device.** ThreadTote bundles the session with your Git workspace, skills, and attachments. It runs locally as a desktop app or a scriptable CLI.
+**Resume your Codex or Claude Code session on another device.** ThreadTote bundles the session with its Git workspace and selected skills. It runs locally as a desktop app or a scriptable CLI.
 
-[Install](#install) · [Desktop quick start](#desktop-quick-start) · [CLI quick start](#cli-quick-start) · [Report an issue](https://github.com/lee259/threadtote/issues)
+[Install](#install) · [Desktop quick start](#desktop-quick-start) · [CLI quick start](#cli-quick-start) · [Claude Code](#resume-a-claude-code-session) · [Report an issue](https://github.com/lee259/threadtote/issues)
 
 ## Desktop quick start
 
@@ -142,6 +142,23 @@ On macOS, with a CLI and desktop build that both support bundle handoff, use `th
 - **Skills and files.** Select shared skills, user-level `AGENTS.md`, attachments, and generated files. Use a ZIP bundle or encrypt it with the receiving device's age public key.
 
 Restores use a separate `CODEX_HOME`. Follow any Codex sign-in prompts in that environment, and configure a Git remote if you need to push. Existing Codex homes are not merged. Attachment references are not rewritten. Extra branches, worktrees, submodules, and other agent runtimes are outside the current scope.
+
+## Resume a Claude Code session
+
+In the desktop app, choose **Claude Code** in the export header. Select the session and include its suggested Git workspace. You can also select your user-level `CLAUDE.md` and skills. Project instructions and skills travel with Git. Add any untracked project files you want to include.
+
+```sh
+threadtote inventory --agent claude-code
+threadtote export --agent claude-code --session SESSION_PATH --project /work/example --guidance --skill my-skill
+threadtote export --agent claude-code --session SESSION_PATH --project /work/example --guidance --skill my-skill --apply PLAN_ID --output claude.zip
+threadtote restore claude.zip --dest restored
+threadtote restore claude.zip --dest restored --apply RESTORE_PLAN_ID
+threadtote verify restored
+```
+
+Use a path from `inventory` for `SESSION_PATH`. For a custom source profile, set `CLAUDE_CONFIG_DIR` or pass `--claude-home PATH` to inventory and export. Restore detects the bundle's agent. To continue, copy the per-session resume command from the app or use `claude_sessions[].resume_command` in the CLI report. It starts Claude Code in the mapped project with the isolated `restored/claude` profile. Sign in or configure your model provider on the receiving device. The `verify` command checks local files for Claude Code. Running the resume command opens the conversation.
+
+Original transcripts are kept under `original/claude/`. A transcript without a mapped, available working directory is archived. The first Claude Code slice covers local top-level sessions, Git workspaces, instructions, and selected user skills. Claude Code settings, credentials, auto memory, plugin connections, subagent transcripts, attachment relinking, and incremental sync are outside that scope. [Claude Code session storage and resume](https://code.claude.com/docs/en/how-claude-code-works) · [Claude Code skills](https://code.claude.com/docs/en/skills)
 
 ## Reconnect Codex tools
 

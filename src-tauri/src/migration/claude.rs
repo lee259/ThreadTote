@@ -1,0 +1,464 @@
+use super::{
+    continuation, disk_file, parent, parts, path_name, rebase_source_path, split_absolute,
+    Manifest, Result,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File},
+    io::{BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
+};
+use zip::ZipArchive;
+
+pub(super) const ORIGINAL: &str = "original/claude/";
+const SCAN_LIMIT: u64 = 8 * 1024 * 1024;
+const RECORD_LIMIT: u64 = 32 * 1024 * 1024;
+
+pub(super) fn session_id(name: &str) -> Result<uuid::Uuid> {
+    let segments = parts(name)?;
+    let ["projects", _, leaf] = segments.as_slice() else {
+        return Err("Invalid Claude Code session path".into());
+    };
+    let id = leaf
+        .strip_suffix(".jsonl")
+        .ok_or("Invalid Claude Code session path")?;
+    let parsed = uuid::Uuid::parse_str(id)?;
+    if parsed.to_string() != id {
+        return Err("Invalid Claude Code session path".into());
+    }
+    Ok(parsed)
+}
+
+struct Metadata {
+    cwd: String,
+    timestamp: Option<String>,
+    text: Option<String>,
+}
+
+fn metadata(source: impl Read, name: &str, find_text: bool) -> Result<Metadata> {
+    let id = session_id(name)?.to_string();
+    let mut first = None;
+    let mut reader = BufReader::new(source.take(SCAN_LIMIT));
+    let mut line = Vec::new();
+    while reader.read_until(b'\n', &mut line)? != 0 {
+        if let Ok(row) = serde_json::from_slice::<Value>(&line) {
+            if row["sessionId"].as_str() == Some(&id)
+                && matches!(row["type"].as_str(), Some("user" | "assistant"))
+                && row["isSidechain"] != true
+            {
+                if let Some(cwd) = row["cwd"]
+                    .as_str()
+                    .filter(|cwd| split_absolute(cwd).is_some())
+                {
+                    let timestamp = row["timestamp"].as_str().map(str::to_owned);
+                    if !find_text {
+                        return Ok(Metadata {
+                            cwd: cwd.into(),
+                            timestamp,
+                            text: None,
+                        });
+                    }
+                    first.get_or_insert_with(|| Metadata {
+                        cwd: cwd.into(),
+                        timestamp,
+                        text: None,
+                    });
+                    if row["type"] == "user" && row["isMeta"] != true {
+                        let content = &row["message"]["content"];
+                        let text = content.as_str().or_else(|| {
+                            content.as_array()?.iter().find_map(|item| {
+                                (item["type"] == "text")
+                                    .then(|| item["text"].as_str())
+                                    .flatten()
+                            })
+                        });
+                        if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
+                            let mut found = first.take().unwrap();
+                            found.text = Some(text.chars().take(4_000).collect());
+                            return Ok(found);
+                        }
+                    }
+                }
+            }
+        }
+        line.clear();
+    }
+    first.ok_or_else(|| "No readable Claude Code message with a working directory was found".into())
+}
+
+pub(super) fn session_meta(file: &Path, name: &str) -> Result<(String, String)> {
+    let data = metadata(File::open(file)?, name, false)?;
+    Ok((session_id(name)?.to_string(), data.cwd))
+}
+
+pub(super) fn preview_session(file: &Path, name: &str) -> Result<Value> {
+    let file = File::open(file)?;
+    let scan_limited = file.metadata()?.len() > SCAN_LIMIT;
+    let data = metadata(file, name, true)?;
+    Ok(json!({
+        "kind": "session", "cwd": data.cwd, "text": data.text, "timestamp": data.timestamp,
+        "scanLimited": scan_limited, "truncated": data.text.as_ref().is_some_and(|text| text.chars().count() == 4_000),
+    }))
+}
+
+pub(super) fn inventory(home: &Path) -> Result<Value> {
+    let mut sessions = Vec::new();
+    let mut groups = BTreeMap::<String, Vec<String>>::new();
+    let mut locations = BTreeMap::new();
+    let mut roots = BTreeMap::new();
+    let mut dates = BTreeMap::new();
+    if home.is_dir() {
+        let home = home.canonicalize()?;
+        let projects = home.join("projects");
+        if projects.is_dir() && projects.canonicalize()? == projects {
+            for folder in fs::read_dir(projects)? {
+                let folder = folder?;
+                if !folder.file_type()?.is_dir() {
+                    continue;
+                }
+                for file in fs::read_dir(folder.path())? {
+                    let file = file?;
+                    if !file.file_type()?.is_file() {
+                        continue;
+                    }
+                    let path = file.path();
+                    let Ok(name) = super::relative_name(&path, &home) else {
+                        continue;
+                    };
+                    let Ok(data) = File::open(&path)
+                        .map_err(Into::into)
+                        .and_then(|file| metadata(file, &name, false))
+                    else {
+                        continue;
+                    };
+                    let cwd = data.cwd;
+                    let git_root = roots
+                        .entry(cwd.clone())
+                        .or_insert_with(|| continuation::git_root(&cwd));
+                    let group = git_root
+                        .as_deref()
+                        .map(path_name)
+                        .transpose()?
+                        .unwrap_or(cwd);
+                    groups.entry(group).or_default().push(name.clone());
+                    locations.insert(
+                        name.clone(),
+                        json!({"git_root": git_root, "within_codex_home": false}),
+                    );
+                    dates.insert(name.clone(), data.timestamp);
+                    sessions.push(name);
+                }
+            }
+        }
+    }
+    sessions.sort();
+    let session_projects = groups
+        .into_iter()
+        .map(|(project, mut sessions)| {
+            sessions.sort();
+            json!({"project": project, "sessions": sessions})
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "agent": "claude-code", "sessions": sessions, "session_projects": session_projects,
+        "session_locations": locations, "session_dates": dates,
+        "skills": super::available_skills(&home.join("skills"))?,
+        "guidance": if home.join("CLAUDE.md").is_file() { vec!["CLAUDE.md"] } else { vec![] },
+        "memories": [], "configuration": [], "artifacts": [],
+    }))
+}
+
+pub(super) fn allowed(path: &[&str]) -> bool {
+    match path {
+        ["original", "claude", rest @ ..] => session_id(&rest.join("/")).is_ok(),
+        ["claude", "CLAUDE.md"] | ["claude", "skills", _, _, ..] => true,
+        _ => false,
+    }
+}
+
+fn mapped_cwd(
+    path: &str,
+    projects: &continuation::ProjectPaths,
+    source_os: &str,
+) -> Option<PathBuf> {
+    projects
+        .iter()
+        .filter_map(|(root, dest)| {
+            rebase_source_path(path, root, dest, source_os).map(|cwd| (root.len(), cwd))
+        })
+        .max_by_key(|(len, _)| *len)
+        .map(|(_, path)| PathBuf::from(path))
+}
+
+pub(super) fn export_sessions(
+    selected: &super::Selected,
+    records: Vec<(&str, String, String)>,
+) -> Result<Vec<Value>> {
+    let projects = selected
+        .projects
+        .iter()
+        .enumerate()
+        .map(|(index, project)| {
+            Ok((
+                path_name(project)?,
+                Path::new(&super::workspace_prefix(index)).join("project"),
+            ))
+        })
+        .collect::<Result<continuation::ProjectPaths>>()?;
+    Ok(records
+        .into_iter()
+        .map(|(path, id, cwd)| {
+            let mapped = mapped_cwd(&cwd, &projects, std::env::consts::OS).is_some();
+            let suggested = if mapped {
+                None
+            } else {
+                continuation::git_root(&cwd)
+            };
+            json!({
+                "id": id, "path": path, "cwd": cwd,
+                "status": if mapped { "pending_native_verification" } else { "archive_only" },
+                "suggested_project": suggested,
+            })
+        })
+        .collect())
+}
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct Session {
+    id: String,
+    source: String,
+    cwd: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resume_command: Option<String>,
+}
+
+pub(super) fn plan(
+    archive: &mut ZipArchive<File>,
+    manifest: &Manifest,
+    projects: &continuation::ProjectPaths,
+) -> Result<Vec<Session>> {
+    let mut ids = BTreeSet::new();
+    let mut sessions = Vec::new();
+    for (name, entry) in &manifest.files {
+        let Some(relative) = name.strip_prefix(ORIGINAL) else {
+            continue;
+        };
+        let id = session_id(relative)?.to_string();
+        if !ids.insert(id.clone()) {
+            return Err("The bundle contains duplicate Claude Code session IDs".into());
+        }
+        let data = metadata(archive.by_name(&entry.member)?, relative, false)?;
+        sessions.push(Session {
+            id,
+            source: name.into(),
+            cwd: mapped_cwd(&data.cwd, projects, &manifest.source_os),
+            resume_command: None,
+        });
+    }
+    Ok(sessions)
+}
+
+pub(super) fn session_status(sessions: &[Session]) -> (Vec<&str>, Vec<&str>) {
+    let (mapped, archived): (Vec<_>, Vec<_>) = sessions.iter().partition(|item| item.cwd.is_some());
+    (
+        mapped.into_iter().map(|item| item.id.as_str()).collect(),
+        archived.into_iter().map(|item| item.id.as_str()).collect(),
+    )
+}
+
+fn project_key(cwd: &str) -> String {
+    // Claude Code 2.1 uses a UTF-16 path key and a signed 31-based hash for long paths.
+    let mut key: String = cwd
+        .encode_utf16()
+        .map(|unit| {
+            let ascii = (unit <= 127)
+                .then_some(unit as u8)
+                .filter(u8::is_ascii_alphanumeric);
+            ascii.map_or('-', char::from)
+        })
+        .collect();
+    if key.len() > 200 {
+        let hash = cwd.encode_utf16().fold(0i32, |hash, unit| {
+            hash.wrapping_mul(31).wrapping_add(i32::from(unit))
+        });
+        let mut number = hash.unsigned_abs();
+        let mut digits = Vec::new();
+        loop {
+            digits.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(number % 36) as usize] as char);
+            number /= 36;
+            if number == 0 {
+                break;
+            }
+        }
+        key.truncate(200);
+        key.push('-');
+        key.extend(digits.into_iter().rev());
+    }
+    key
+}
+
+fn native_path(cwd: &Path, id: &str) -> Result<PathBuf> {
+    Ok(Path::new("claude/projects")
+        .join(project_key(&path_name(cwd)?))
+        .join(format!("{id}.jsonl")))
+}
+
+pub(super) fn restore(
+    stage: &Path,
+    dest: &Path,
+    manifest: &Manifest,
+    projects: &continuation::ProjectPaths,
+    sessions: &mut [Session],
+) -> Result<()> {
+    let home = dest.join("claude");
+    fs::create_dir_all(stage.join("claude"))?;
+    for item in sessions {
+        let Some(cwd) = item.cwd.as_deref() else {
+            continue;
+        };
+        let directory = cwd
+            .strip_prefix(dest)
+            .map_or_else(|_| cwd.to_path_buf(), |relative| stage.join(relative));
+        if !directory.canonicalize().is_ok_and(|path| path == directory) || !directory.is_dir() {
+            item.cwd = None;
+            continue;
+        }
+        let target = stage.join(native_path(cwd, &item.id)?);
+        fs::create_dir_all(parent(&target))?;
+        let mut output = fs::File::options()
+            .write(true)
+            .create_new(true)
+            .open(target)?;
+        let mut input = BufReader::new(File::open(disk_file(stage, &item.source)?)?);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let bytes = (&mut input)
+                .take(RECORD_LIMIT + 1)
+                .read_until(b'\n', &mut line)?;
+            if bytes == 0 {
+                break;
+            }
+            if bytes as u64 > RECORD_LIMIT {
+                return Err("A Claude Code session record is too large".into());
+            }
+            if let Ok(mut row) = serde_json::from_slice::<Value>(&line) {
+                if let Some(mapped) = row["cwd"]
+                    .as_str()
+                    .and_then(|path| mapped_cwd(path, projects, &manifest.source_os))
+                {
+                    row["cwd"] = json!(mapped);
+                    serde_json::to_writer(&mut output, &row)?;
+                    output.write_all(b"\n")?;
+                    continue;
+                }
+            }
+            output.write_all(&line)?;
+        }
+        item.resume_command = Some(command(&home, cwd, Some(&item.id))?);
+    }
+    Ok(())
+}
+
+pub(super) fn refresh_report(
+    dest: &Path,
+    report: &mut Value,
+    project: Option<&Path>,
+) -> Result<()> {
+    let home = dest.join("claude");
+    if home.canonicalize()? != home {
+        return Err("The restore folder moved or does not match its restore report".into());
+    }
+    let mut sessions: Vec<Session> = serde_json::from_value(report["claude_sessions"].take())?;
+    let workspaces = report["workspaces"]
+        .as_array()
+        .ok_or("Invalid Claude Code restore report")?;
+    for item in &mut sessions {
+        item.resume_command = None;
+        let Some(cwd) = item.cwd.as_deref() else {
+            continue;
+        };
+        let Some(relative) = item.source.strip_prefix(ORIGINAL) else {
+            return Err("Invalid Claude Code restore report".into());
+        };
+        let declared = workspaces.iter().any(|workspace| {
+            workspace["destination"]
+                .as_str()
+                .map(Path::new)
+                .is_some_and(|root| {
+                    (root.starts_with(dest) || Some(root) == project) && cwd.starts_with(root)
+                })
+        });
+        let native = super::relative_name(&native_path(cwd, &item.id)?, Path::new(""))?;
+        if session_id(relative)?.to_string() == item.id
+            && declared
+            && cwd.is_dir()
+            && cwd.canonicalize().is_ok_and(|path| path == cwd)
+            && disk_file(dest, &native)
+                .ok()
+                .and_then(|file| session_meta(&file, relative).ok())
+                .is_some_and(|(_, saved_cwd)| Path::new(&saved_cwd) == cwd)
+        {
+            item.resume_command = Some(command(&home, cwd, Some(&item.id))?);
+        } else {
+            item.cwd = None;
+        }
+    }
+    let (mapped, archive) = session_status(&sessions);
+    report["native_candidates"] = json!(mapped);
+    report["archive_only"] = json!(archive);
+    report["session_status"] = json!(if !mapped.is_empty() {
+        "resume_command_ready"
+    } else if !archive.is_empty() {
+        "archive_only"
+    } else {
+        "no_sessions"
+    });
+    report["next_step"] = json!(if !mapped.is_empty() {
+        "resume_in_claude_code"
+    } else if project.is_some() {
+        "open_restored_project"
+    } else {
+        "review_restored_files"
+    });
+    report["claude_sessions"] = json!(sessions);
+    report["claude_home"] = json!(home);
+    if project.is_some() || !report["linked_checkout"].is_object() {
+        report["continue_command"] = json!(command(&home, project.unwrap_or(dest), None)?);
+    } else if let Some(object) = report.as_object_mut() {
+        object.remove("continue_command");
+    }
+    Ok(())
+}
+
+pub(super) fn command(home: &Path, cwd: &Path, id: Option<&str>) -> Result<String> {
+    let home = path_name(home)?;
+    let cwd = path_name(cwd)?;
+    if cfg!(windows) {
+        let quote = |value: &str| {
+            format!(
+                "'{}'",
+                value
+                    .replace('\'', "''")
+                    .replace('‘', "‘‘")
+                    .replace('’', "’’")
+            )
+        };
+        let args = id.map_or_else(String::new, |id| format!(" --resume {}", quote(id)));
+        Ok(format!(
+            "& {{ $previous = $env:CLAUDE_CONFIG_DIR; Push-Location -LiteralPath {} -ErrorAction Stop; try {{ $env:CLAUDE_CONFIG_DIR = {}; & claude{} }} finally {{ $env:CLAUDE_CONFIG_DIR = $previous; Pop-Location }} }}",
+            quote(&cwd), quote(&home), args
+        ))
+    } else {
+        let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
+        let args = id.map_or_else(String::new, |id| format!(" --resume {}", quote(id)));
+        Ok(format!(
+            "(cd -- {} && CLAUDE_CONFIG_DIR={} claude{})",
+            quote(&cwd),
+            quote(&home),
+            args
+        ))
+    }
+}

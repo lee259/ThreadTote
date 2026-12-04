@@ -1,4 +1,7 @@
+export type Agent = "codex" | "claude-code";
+
 export interface Inventory {
+  agent?: Agent;
   sessions: string[];
   artifacts: string[];
   skills: string[];
@@ -8,9 +11,11 @@ export interface Inventory {
   memory_sizes?: Record<string, number>;
   session_projects: { project: string | null; sessions: string[] }[];
   session_locations?: Record<string, { git_root: string | null; within_codex_home: boolean }>;
+  session_dates?: Record<string, string | null>;
 }
 
 export interface Selection {
+  agent?: Agent;
   sessions: string[];
   artifacts: string[];
   skills: string[];
@@ -65,6 +70,7 @@ export interface SyncRollback {
 }
 
 export interface ExportPreview {
+  agent?: Agent;
   dependencies?: DependencyChecklist | null;
   plan_id: string;
   files: string[];
@@ -92,6 +98,8 @@ export type ItemPreview =
   | { kind: "metadata"; fileType: string | null; bytes: number; imageTooLarge?: boolean };
 
 export interface RestoreReport {
+  agent?: Agent;
+  claude_sessions?: { id: string; source: string; cwd: string | null; resume_command?: string }[];
   dependencies?: DependencyChecklist | null;
   plan_id: string;
   destination: string;
@@ -177,13 +185,13 @@ export type UpdateStatus =
   | { status: "available"; current_version: string; version: string; asset_name: string };
 
 export interface Desktop {
-  inventory(): Promise<Inventory>;
+  inventory(agent?: Agent): Promise<Inventory>;
   onBundleOpened(notify: () => void): Promise<() => void>;
   takeOpenedBundle(): Promise<string | null>;
   checkUpdate(): Promise<UpdateStatus>;
   downloadUpdate(offer: Extract<UpdateStatus, { status: "available" }>): Promise<boolean>;
   pick(kind: Pick): Promise<string | null>;
-  previewItem(category: "skills" | "sessions" | "artifacts" | "guidance" | "memories" | "configuration", name: string): Promise<ItemPreview>;
+  previewItem(category: "skills" | "sessions" | "artifacts" | "guidance" | "memories" | "configuration", name: string, agent?: Agent): Promise<ItemPreview>;
   previewExport(selection: Selection, recipient?: string): Promise<ExportPreview>;
   saveExport(selection: Selection, approvedPlan: string, recipient?: string): Promise<{ bundle: string } | null>;
   generateKey(): Promise<{ identity: string; recipient: string } | null>;

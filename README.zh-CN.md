@@ -4,9 +4,9 @@
 
 [English](README.md) · 简体中文
 
-**跨设备续接 Codex 会话。** ThreadTote 将会话、Git 工作区、Skill 和附件打包，在另一台设备上恢复后，可以接着原来的会话继续工作。
+**跨设备续接 Codex 或 Claude Code 会话。** ThreadTote 将会话、Git 工作区和选定的 Skill 打包，在另一台设备上恢复后，可以接着原来的会话继续工作。
 
-[安装](#安装) · [桌面端快速上手](#桌面端快速上手) · [CLI 快速上手](#cli-快速上手)
+[安装](#安装) · [桌面端快速上手](#桌面端快速上手) · [CLI 快速上手](#cli-快速上手) · [Claude Code](#续接-claude-code-会话)
 
 ## 桌面端快速上手
 
@@ -152,6 +152,23 @@ gh skill install /path/to/threadtote threadtote --from-local --agent codex --sco
 在 Codex 里试一句：`$threadtote 帮我导出这个 Git 项目的 Codex 会话，先给我看预览。`
 
 在 macOS 上，如果 CLI 和桌面端版本都支持交接，运行 `threadtote open move.zip` 会打开「导入并恢复」并选好本机的迁移包。你也可以让 Skill 执行这一步，接着在 App 里选恢复目录、预览并确认。
+
+## 续接 Claude Code 会话
+
+在桌面端的导出页选择「Claude Code」，选中会话并加入建议的 Git 工作区。也可以选中用户级的 `CLAUDE.md` 和 Skill。项目级指令和 Skill 随 Git 内容一起恢复，未跟踪文件可另外选入。
+
+```sh
+threadtote inventory --agent claude-code
+threadtote export --agent claude-code --session SESSION_PATH --project /work/example --guidance --skill my-skill
+threadtote export --agent claude-code --session SESSION_PATH --project /work/example --guidance --skill my-skill --apply PLAN_ID --output claude.zip
+threadtote restore claude.zip --dest restored
+threadtote restore claude.zip --dest restored --apply RESTORE_PLAN_ID
+threadtote verify restored
+```
+
+`SESSION_PATH` 使用 `inventory` 返回的路径。若来源端用了自定义配置目录，可设置 `CLAUDE_CONFIG_DIR` 或在盘点和导出时传入 `--claude-home PATH`。恢复时自动识别包所属的 Agent。从桌面端复制对应会话的续接命令，或使用 CLI 报告中的 `claude_sessions[].resume_command`。命令会进入映射后的工作目录，用隔离的 `restored/claude` 配置目录启动 Claude Code。按需在接收端登录或配置模型服务。CLI 的 `verify` 检查本地文件，运行续接命令后才会在 Claude Code 中打开会话。
+
+原始记录保存在 `original/claude/`，无法映射到有效目录的会话会归档。首版覆盖本地顶层会话、Git 工作区、指令和选定的用户 Skill。Claude Code 设置、凭证、自动记忆、插件连接、子 Agent 会话、附件重绑和增量同步暂不在本次范围内。[Claude Code 会话存储与续接](https://code.claude.com/docs/en/how-claude-code-works) · [Claude Code Skills](https://code.claude.com/docs/en/skills)
 
 ## 重连 Codex 工具
 

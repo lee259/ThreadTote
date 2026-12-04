@@ -17,7 +17,7 @@ const pickers: Record<Pick, () => Promise<string | null>> = {
 };
 
 export const desktop: Desktop = {
-  inventory: () => invoke<Inventory>("inventory"),
+  inventory: agent => invoke<Inventory>("inventory", { agent }),
   onBundleOpened: notify => listen("bundle-opened", notify),
   takeOpenedBundle: () => invoke<string | null>("take_opened_bundle"),
   checkUpdate: () => invoke<UpdateStatus>("check_update"),
@@ -32,7 +32,7 @@ export const desktop: Desktop = {
     return true;
   },
   pick: (kind) => pickers[kind](),
-  previewItem: (category, name) => invoke<ItemPreview>("preview_item", { category, name }),
+  previewItem: (category, name, agent) => invoke<ItemPreview>("preview_item", { category, name, agent }),
   previewExport: (selection, recipient) => invoke<ExportPreview>("preview_export", { selection, recipient }),
   async saveExport(selection, approvedPlan, recipient) {
     const filter = recipient

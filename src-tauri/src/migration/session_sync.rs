@@ -100,6 +100,9 @@ pub fn sync_with_options(
     let input = scratch.path().canonicalize()?.join("input");
     let mut archive = open_bundle(bundle, key)?;
     let manifest = verify(&mut archive, Some(&input))?;
+    if manifest.agent != super::Agent::Codex || report["agent"] == "claude-code" {
+        return Err("Session sync currently supports Codex restores and bundles".into());
+    }
     let original = input.join("original");
     let incoming = discover(&original, &SESSION_ROOTS, true)?;
     if incoming.is_empty() && !options.merge_configuration {
