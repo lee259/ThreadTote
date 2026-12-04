@@ -21,8 +21,10 @@ vi.mock("./tauri/native", () => ({
     bundleEncrypted: vi.fn(),
     restore: vi.fn(),
     openRestoredProject: vi.fn(),
+    loadRestoreReport: vi.fn(),
     verifyRestoredSessions: vi.fn(),
     verifyRestoredMemories: vi.fn(),
+    manageConfiguration: vi.fn(),
     syncSessions: vi.fn(),
   },
 }));
@@ -53,6 +55,7 @@ beforeEach(() => {
     artifacts: ["generated_images/skip.png"],
     guidance: [],
     memories: [],
+    configuration: [],
     session_projects: [
       { project: "/work/example-project", sessions: ["sessions/a.jsonl"] },
     ],
@@ -100,7 +103,7 @@ describe("桌面迁移", () => {
     const store = { version: "v1" as const, directory: "memories", path: "/tmp/restored/codex/memories", files: 1, bytes: 17 };
     api.inventory.mockResolvedValue({
       sessions: [], artifacts: [], skills: [], guidance: [], session_projects: [],
-      memories: [file], memory_sizes: { [file]: 17 },
+      memories: [file], configuration: [], memory_sizes: { [file]: 17 },
     });
     api.previewItem.mockResolvedValue({ kind: "text", text: "synthetic memory", truncated: false });
     api.previewExport.mockResolvedValue({
@@ -145,6 +148,58 @@ describe("桌面迁移", () => {
     expect(api.verifyRestoredMemories).toHaveBeenCalledWith("/tmp/restored", undefined);
     await user.click(screen.getByRole("button", { name: "复制 v1 记忆启动命令" }));
     expect(await navigator.clipboard.readText()).toBe(command);
+  });
+
+  it("重绑缺失文件后携带新计划恢复，再单独确认配置启用", async () => {
+    const user = userEvent.setup();
+    const source = "/old/guide.pdf";
+    const target = "/new/guide.pdf";
+    const base = { destination: "/tmp/restored", selected_files: ["configuration/config.toml"] };
+    const reference = { session_id: "thread-1", source, target: null, status: "missing" as const };
+    api.bundleEncrypted.mockResolvedValue(false);
+    api.pick.mockResolvedValueOnce("/tmp/workspaces.zip").mockResolvedValueOnce("/tmp/restored").mockResolvedValueOnce(target);
+    api.restore.mockResolvedValueOnce({ ...base, plan_id: "base", references: [reference] })
+      .mockResolvedValueOnce({ ...base, plan_id: "relinked", references: [{ ...reference, target, status: "linked" }] })
+      .mockResolvedValueOnce({ ...base, plan_id: "relinked", configuration: ["config.toml"] });
+    const plan = {
+      plan_id: "settings", action: "activate" as const, rollback_available: false, changed: [],
+      items: [{ path: "config.toml", status: "create" as const, preview: 'model = "fixture"' }],
+    };
+    api.manageConfiguration.mockResolvedValueOnce(plan).mockResolvedValueOnce({ ...plan, changed: ["config.toml"], rollback_available: true });
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: "导入并恢复" }));
+    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await screen.findByText("workspaces.zip");
+    await user.click(screen.getByRole("button", { name: "设置位置" }));
+    await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
+    await user.click(await screen.findByRole("button", { name: "重新关联文件" }));
+    await screen.findByText(target);
+    await user.click(screen.getByRole("button", { name: "确认恢复" }));
+    expect(api.restore).toHaveBeenLastCalledWith("/tmp/workspaces.zip", undefined, "/tmp/restored", "relinked", { [source]: target });
+    await user.click(await screen.findByRole("button", { name: "预览启用" }));
+    expect(api.manageConfiguration).toHaveBeenLastCalledWith("/tmp/restored", "activate", undefined);
+    await user.click(await screen.findByRole("button", { name: "确认启用" }));
+    expect(api.manageConfiguration).toHaveBeenLastCalledWith("/tmp/restored", "activate", "settings");
+  });
+
+  it("重新打开已有恢复目录后仍能预览配置回滚", async () => {
+    const user = userEvent.setup();
+    api.pick.mockResolvedValueOnce("/tmp/restored");
+    api.loadRestoreReport.mockResolvedValue({
+      plan_id: "recorded", destination: "/tmp/restored", selected_files: [], configuration: ["config.toml"],
+    });
+    api.manageConfiguration.mockResolvedValue({
+      plan_id: "rollback", action: "rollback", rollback_available: true, changed: [],
+      items: [{ path: "config.toml", status: "remove" }],
+    });
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: "导入并恢复" }));
+    await user.click(screen.getByRole("button", { name: "打开已有恢复目录" }));
+    await user.click(await screen.findByRole("button", { name: "预览回滚" }));
+    await screen.findByRole("button", { name: "确认回滚" });
+    expect(api.loadRestoreReport).toHaveBeenCalledWith("/tmp/restored");
+    expect(api.manageConfiguration).toHaveBeenLastCalledWith("/tmp/restored", "rollback", undefined);
+    expect(api.restore).not.toHaveBeenCalled();
   });
 
   it("同步到已有目录时先展示写入范围，确认时提交同一个方案", async () => {
@@ -371,6 +426,7 @@ describe("桌面迁移", () => {
       skills: ["keep-skill"],
       guidance: false,
       memories: [],
+      configuration: [],
       project: undefined,
       projectFiles: [],
     }, undefined);
@@ -549,6 +605,8 @@ describe("桌面迁移", () => {
       destination: "/tmp/restored",
       syncDestination: null,
       codex: null,
+      knowledge: null,
+      reference: null,
     };
     api.pick.mockImplementation((kind: Parameters<Desktop["pick"]>[0]) =>
       Promise.resolve(selected[kind]),

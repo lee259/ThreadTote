@@ -16,15 +16,36 @@ pub(super) fn git_root(cwd: &str) -> Option<PathBuf> {
     })
 }
 
+pub(super) type ProjectPaths = BTreeMap<String, PathBuf>;
+
+pub(super) fn project_paths(manifest: &Manifest, dest: &Path) -> ProjectPaths {
+    manifest
+        .project
+        .iter()
+        .chain(&manifest.workspaces)
+        .enumerate()
+        .map(|(index, project)| {
+            (
+                project.cwd.clone(),
+                dest.join(super::workspace_prefix(index)).join("project"),
+            )
+        })
+        .collect()
+}
+
 pub(super) fn map_session_cwd(
     path: &str,
     source_codex: &str,
-    source_project: Option<&str>,
     codex: &Path,
-    project: &Path,
+    projects: &ProjectPaths,
 ) -> Option<String> {
-    source_project
-        .and_then(|root| rebase_path(path, root, project))
+    projects
+        .iter()
+        .filter_map(|(root, target)| {
+            rebase_path(path, root, target).map(|value| (root.len(), value))
+        })
+        .max_by_key(|(length, _)| *length)
+        .map(|(_, value)| value)
         .or_else(|| rebase_path(path, source_codex, codex))
 }
 
@@ -33,22 +54,21 @@ pub(super) fn export_sessions(
     records: Vec<(&str, String, String)>,
 ) -> Result<Vec<Value>> {
     let source_codex = super::path_name(&selected.codex)?;
-    let source_project = selected
-        .project
-        .as_deref()
-        .map(super::path_name)
-        .transpose()?;
+    let projects = selected
+        .projects
+        .iter()
+        .enumerate()
+        .map(|(index, path)| {
+            Ok((
+                super::path_name(path)?,
+                Path::new(&super::workspace_prefix(index)).join("project"),
+            ))
+        })
+        .collect::<Result<ProjectPaths>>()?;
     let mut git_roots = BTreeMap::new();
     let mut sessions = Vec::new();
     for (path, id, cwd) in records {
-        let mapped = map_session_cwd(
-            &cwd,
-            &source_codex,
-            source_project.as_deref(),
-            Path::new("codex"),
-            Path::new("project"),
-        )
-        .is_some();
+        let mapped = map_session_cwd(&cwd, &source_codex, Path::new("codex"), &projects).is_some();
         let suggested_project = if mapped {
             None
         } else {
@@ -78,7 +98,7 @@ pub(super) fn bundle_sessions(
     destination: &Path,
 ) -> Result<(Vec<String>, Vec<String>)> {
     let codex = destination.join("codex");
-    let project = destination.join("project");
+    let projects = project_paths(manifest, destination);
     let mut native = Vec::new();
     let mut archived = Vec::new();
     for (name, entry) in &manifest.files {
@@ -90,17 +110,7 @@ pub(super) fn bundle_sessions(
         let mut line = Vec::new();
         reader.read_until(b'\n', &mut line)?;
         let (id, cwd) = session_meta_record(Path::new(path), &serde_json::from_slice(&line)?)?;
-        let mapped = map_session_cwd(
-            &cwd,
-            &manifest.codex_home,
-            manifest
-                .project
-                .as_ref()
-                .map(|project| project.cwd.as_str()),
-            &codex,
-            &project,
-        )
-        .is_some();
+        let mapped = map_session_cwd(&cwd, &manifest.codex_home, &codex, &projects).is_some();
         if mapped {
             native.push(id);
         } else {
@@ -110,12 +120,22 @@ pub(super) fn bundle_sessions(
     Ok((native, archived))
 }
 
-pub fn restored_project_directory(destination: &Path) -> Result<PathBuf> {
+pub fn restored_project_directory(destination: &Path, index: usize) -> Result<PathBuf> {
     let destination = destination.canonicalize()?;
     let report = disk_file(&destination, "restore-report.json")?;
     let report: Value = serde_json::from_reader(fs::File::open(report)?)?;
-    let project = destination.join("project");
-    if !report["project"].is_string() || !project.is_dir() || project.canonicalize()? != project {
+    let project = destination
+        .join(super::workspace_prefix(index))
+        .join("project");
+    let declared = if index == 0 {
+        report["project"].is_string()
+    } else {
+        report["workspaces"][index]["destination"]
+            .as_str()
+            .map(Path::new)
+            == Some(project.as_path())
+    };
+    if !declared || !project.is_dir() || project.canonicalize()? != project {
         return Err("Restored Git project not found".into());
     }
     Ok(project)

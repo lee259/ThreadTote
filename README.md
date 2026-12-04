@@ -96,6 +96,31 @@ Restore keeps v1 and v2 separate under the isolated `codex/` directory. Selected
 
 Use a build that supports memory bundles on both devices. Memory bundles use format 2. Existing format 1 bundles still open in the new build.
 
+### Restore a Codex working environment
+
+Use `--project` for the first Git workspace and repeat `--workspace` for others. Include external documents with `--knowledge PATH` and portable Codex files with `--configuration PATH`. Configuration paths are relative to Codex home. The desktop app offers the same selections under **Git project** and **Configuration**.
+
+```sh
+threadtote export --project /work/one --workspace /work/two \
+  --knowledge /notes/guide.md --configuration config.toml \
+  --configuration agents/reviewer.toml
+threadtote export --project /work/one --workspace /work/two \
+  --knowledge /notes/guide.md --configuration config.toml \
+  --configuration agents/reviewer.toml --apply EXPORT_PLAN_ID --output work.zip
+threadtote restore work.zip --dest restored
+threadtote restore work.zip --dest restored --apply RESTORE_PLAN_ID
+threadtote configuration restored activate
+threadtote configuration restored activate --apply CONFIG_PLAN_ID
+threadtote configuration restored rollback
+threadtote configuration restored rollback --apply ROLLBACK_PLAN_ID
+```
+
+- Export a session with `--session` and its attachments with `--artifact`. Restore reports local image and Markdown file references, including relative links in selected Markdown documents. It rebinds links to included files and keeps original session logs and changed documents. To connect a missing link to a file on the receiving device, add `--relink 'SOURCE=FILE'` to both restore commands or select **Relink file** in the desktop preview.
+- The first repository restores under `project/` and additional repositories under `workspaces/N/project/`. Each keeps its own branch and tracked working changes. `--project-file` selects an untracked file in the first repository. A bundle with multiple workspaces, knowledge, or configuration uses format 3. The new build also reads existing format 1 and 2 bundles.
+- Reopen a restore folder from the desktop **Restore bundle** page to activate or roll back configuration later. Configuration is staged under `configuration/`. Use `preview-configuration PATH` to inspect the portable copy before exporting. Preferences and profiles use an allowlist, and agent definitions keep their identity, instructions, and basic model options. Rules are preserved for review. After restore, preview and confirm activation in the isolated Codex home. Conflicts are skipped, and rollback removes only unchanged files installed by ThreadTote. [Codex configuration](https://learn.chatgpt.com/docs/config-file/config-basic) · [Custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) · [Rules](https://learn.chatgpt.com/docs/agent-configuration/rules)
+
+Start a new Codex process using the restored home after activating or rolling back configuration. Rebinding covers the supported local image and Markdown link fields. Other history text and link formats are preserved as written.
+
 ### Use the CLI with Codex
 
 The [ThreadTote skill](skills/threadtote/SKILL.md) guides Codex through selecting sessions, previewing an export or restore, and finding the resume command. Install the CLI first, then install the skill from a local checkout into the project where you want to use it:

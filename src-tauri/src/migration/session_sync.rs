@@ -77,14 +77,32 @@ pub fn sync_sessions(
         }
         None => None,
     };
-    let project_mapping = source_project.filter(|root| {
-        project.is_dir()
-            && project.canonicalize().is_ok_and(|path| path == project)
-            && manifest
-                .project
-                .as_ref()
-                .is_none_or(|entry| entry.cwd == *root)
-    });
+    let mut mappings = super::continuation::ProjectPaths::new();
+    if let Some(root) = source_project {
+        if project.canonicalize().is_ok_and(|path| path == project)
+            && manifest.project.as_ref().is_none_or(|entry| {
+                entry.cwd == root || manifest.workspaces.iter().any(|entry| entry.cwd == root)
+            })
+        {
+            mappings.insert(root.to_string(), project);
+        }
+    }
+    for (index, item) in report["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .skip(1)
+    {
+        let directory = dest.join(super::workspace_prefix(index)).join("project");
+        if let Some(source) = item["source"]
+            .as_str()
+            .filter(|_| directory.canonicalize().is_ok_and(|path| path == directory))
+        {
+            mappings.insert(source.to_owned(), directory);
+        }
+    }
+    let references = super::references::Targets::from_report(&report, &dest);
     let mut existing = BTreeMap::<String, Vec<String>>::new();
     for path in discover(&codex, &SESSION_ROOTS, true)? {
         disk_file(&dest, &format!("codex/{path}"))?;
@@ -104,11 +122,11 @@ pub fn sync_sessions(
         let (id, mapped) = rewrite_session(
             &source,
             &staged,
-            &manifest.codex_home,
-            project_mapping,
-            &codex,
-            &project,
+            |path| {
+                super::continuation::map_session_cwd(path, &manifest.codex_home, &codex, &mappings)
+            },
             portable_history,
+            references.as_ref(),
         )?;
         let id = uuid::Uuid::parse_str(&id)?.to_string();
         if !seen.insert(id.clone()) {

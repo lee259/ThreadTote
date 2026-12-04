@@ -224,13 +224,34 @@ pub(super) fn bundle_report(
 }
 
 pub(super) fn archive_inactive(stage: &Path, reports: &[MemoryReport]) -> Result<()> {
-    for store in reports
-        .iter()
-        .filter(|store| !store.can_launch())
-    {
+    for store in reports.iter().filter(|store| !store.can_launch()) {
         let archive = stage.join("original/memory").join(store.directory);
         fs::create_dir_all(parent(&archive))?;
         fs::rename(stage.join("codex").join(store.directory), archive)?;
+    }
+    Ok(())
+}
+
+pub(super) fn refresh_launch_commands(report: &mut Value, dest: &Path, cwd: &Path) -> Result<()> {
+    for item in report["memory_stores"].as_array_mut().into_iter().flatten() {
+        let Some(object) = item.as_object_mut() else {
+            continue;
+        };
+        object.remove("launch_command");
+        let Some(store) = STORES
+            .iter()
+            .find(|store| object.get("version").and_then(Value::as_str) == Some(store.version))
+        else {
+            continue;
+        };
+        if object.get("status").and_then(Value::as_str) == Some("restored_unverified")
+            && disk_file(dest, &format!("codex/{}", store.summary())).is_ok()
+        {
+            object.insert(
+                "launch_command".into(),
+                json!(store.launch_command(&dest.join("codex"), cwd, None)?),
+            );
+        }
     }
     Ok(())
 }

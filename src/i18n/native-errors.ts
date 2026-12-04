@@ -1,4 +1,16 @@
 export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
+  "Choose an individual knowledge file": "请选择单个知识文件",
+  "Invalid knowledge file mapping": "知识文件映射无效",
+  "A reference source must be an absolute path": "引用的源地址必须是绝对路径",
+  "A reference destination must be a file": "请将引用关联到文件",
+  "A configuration file is too large": "配置文件过大",
+  "Invalid TOML configuration: {0}": "TOML 配置无效：{0}",
+  "A custom agent needs a name, description, and instructions: {0}": "自定义 Agent 需要名称、说明和指令：{0}",
+  "Unsupported Codex configuration path: {0}": "不支持的 Codex 配置路径：{0}",
+  "Invalid restored configuration path": "恢复的配置路径无效",
+  "The configuration destination must be a regular directory": "配置目标必须是常规目录",
+  "The configuration changed. Refresh the preview.": "配置已变化，请重新预览。",
+
   "Choose a regular migration bundle file.": "请选择一个常规迁移包文件。",
   "Could not read ThreadTote release information from GitHub.": "无法从 GitHub 获取 ThreadTote 的发布信息。",
   "The update checksum is missing or invalid.": "更新包的校验和缺失或无效。",

@@ -114,6 +114,31 @@ v1 和 v2 分别放在隔离的 `codex/` 目录中。未选择摘要或摘要格
 
 记忆包采用格式 2，两台设备都要使用支持记忆包的构建。新构建也能打开已有的格式 1 迁移包。
 
+### 恢复 Codex 工作环境
+
+用 `--project` 选首个 Git 工作区，其余用可重复的 `--workspace`。用 `--knowledge PATH` 加入外部知识文件，用 `--configuration PATH` 选取相对于 Codex 用户目录的配置文件。桌面端可在「Git 项目」和「配置」中完成同样的选择。
+
+```sh
+threadtote export --project /work/one --workspace /work/two \
+  --knowledge /notes/guide.md --configuration config.toml \
+  --configuration agents/reviewer.toml
+threadtote export --project /work/one --workspace /work/two \
+  --knowledge /notes/guide.md --configuration config.toml \
+  --configuration agents/reviewer.toml --apply EXPORT_PLAN_ID --output work.zip
+threadtote restore work.zip --dest restored
+threadtote restore work.zip --dest restored --apply RESTORE_PLAN_ID
+threadtote configuration restored activate
+threadtote configuration restored activate --apply CONFIG_PLAN_ID
+threadtote configuration restored rollback
+threadtote configuration restored rollback --apply ROLLBACK_PLAN_ID
+```
+
+- 会话和附件分别用 `--session`、`--artifact` 选取。恢复报告列出会话里的本地图片和 Markdown 文件链接，也支持选中 Markdown 文档里的相对链接。已打包的引用会重绑，原会话记录和改写前的文档会保留。缺失文件可在恢复预览中点「重新关联文件」，CLI 则在预览和确认命令都加上 `--relink 'SOURCE=FILE'`。
+- 首个仓库恢复到 `project/`，其他仓库恢复到 `workspaces/N/project/`，分别保留分支和已跟踪文件的改动。`--project-file` 用于选择首个仓库的未跟踪文件。带多工作区、知识文件或配置的包使用格式 3，新构建也能读取已有的格式 1 和 2。
+- 之后也可以在桌面端的「导入并恢复」页打开已有恢复目录，再启用或回滚配置。配置会先放到 `configuration/`。导出前可用 `preview-configuration PATH` 查看可移植副本。常用偏好和 profile 按白名单筛选，自定义 Agent 保留名称、指令和基础模型选项，规则文件保留供检查。恢复后可预览并确认启用到隔离的 Codex 目录。同名冲突会跳过，回滚只移除 ThreadTote 启用且之后未修改的副本。[Codex 配置](https://learn.chatgpt.com/docs/config-file/config-basic) · [自定义 Agent](https://learn.chatgpt.com/docs/agent-configuration/subagents) · [规则](https://learn.chatgpt.com/docs/agent-configuration/rules)
+
+启用或回滚配置后，用恢复出的 Codex 目录启动新的 Codex 进程。引用重绑覆盖受支持的本地图片和 Markdown 链接，其他历史正文和链接格式按原样保留。
+
 ### 在 Codex 中使用 CLI
 
 [ThreadTote Skill](skills/threadtote/SKILL.md) 可以帮你找会话、预览导出或恢复，并找到对应的续用命令。先安装 CLI，再在要使用的项目目录里运行下面的命令，把路径替换为 ThreadTote 的本地仓库路径。

@@ -15,11 +15,14 @@ use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
+mod configuration;
 mod continuation;
 mod item_preview;
 mod memory;
+mod references;
 mod session_sync;
 mod session_verification;
+pub use configuration::{manage as manage_configuration, ConfigurationAction};
 pub use continuation::restored_project_directory;
 pub use item_preview::{preview_item, PreviewCategory};
 pub use memory::verify_restored_memories;
@@ -40,6 +43,12 @@ pub struct Selection {
     #[serde(default)]
     pub memories: Vec<String>,
     pub project: Option<PathBuf>,
+    #[serde(default)]
+    pub workspaces: Vec<PathBuf>,
+    #[serde(default)]
+    pub knowledge: Vec<PathBuf>,
+    #[serde(default)]
+    pub configuration: Vec<String>,
     pub project_files: Vec<String>,
 }
 
@@ -87,6 +96,10 @@ struct Manifest {
     format: u32,
     codex_home: String,
     project: Option<Project>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    workspaces: Vec<Project>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    knowledge: BTreeMap<String, String>,
     files: BTreeMap<String, Entry>,
 }
 
@@ -276,6 +289,7 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         "session_locations": locations,
         "memories": memories,
         "memory_sizes": memory_sizes,
+        "configuration": configuration::inventory(&roots.codex)?,
         "artifacts": discover(&roots.codex, &ARTIFACT_ROOTS, false)?,
         "guidance": if roots.codex.join("AGENTS.md").is_file() { vec!["AGENTS.md"] } else { vec![] },
     }))
@@ -334,17 +348,25 @@ fn skill_directory(root: &Path, name: &str) -> Result<PathBuf> {
 
 struct Selected {
     files: BTreeMap<String, PathBuf>,
-    project: Option<PathBuf>,
+    projects: Vec<PathBuf>,
+    knowledge: BTreeMap<String, String>,
     codex: PathBuf,
 }
 
-fn select(roots: Roots, chosen: Selection) -> Result<Selected> {
+fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> {
     let codex = if roots.codex.is_dir() {
         roots.codex.canonicalize()?
     } else {
         roots.codex
     };
-    let project = chosen.project.map(fs::canonicalize).transpose()?;
+    let mut projects = Vec::new();
+    for path in chosen.project.into_iter().chain(chosen.workspaces) {
+        let path = path.canonicalize()?;
+        if !projects.contains(&path) {
+            projects.push(path);
+        }
+    }
+    let mut knowledge = BTreeMap::new();
     let mut files = BTreeMap::new();
     for name in chosen.sessions {
         if !SESSION_ROOTS.contains(&parts(&name)?[0]) || !is_rollout(&name) {
@@ -366,9 +388,11 @@ fn select(roots: Roots, chosen: Selection) -> Result<Selected> {
     if chosen.guidance {
         files.insert("codex/AGENTS.md".into(), disk_file(&codex, "AGENTS.md")?);
     }
+    configuration::collect(&codex, chosen.configuration, cache.path(), &mut files)?;
+    references::collect_knowledge(chosen.knowledge, &mut knowledge, &mut files)?;
     for name in chosen.project_files {
-        let repo = project
-            .as_ref()
+        let repo = projects
+            .first()
             .ok_or("Choose a Git project before selecting untracked files")?;
         let path = disk_file(repo, &name)?;
         if !git(repo, &["--literal-pathspecs", "ls-files", "--", &name])?.is_empty() {
@@ -394,11 +418,11 @@ fn select(roots: Roots, chosen: Selection) -> Result<Selected> {
             }
         }
     }
-    if files.is_empty() && project.is_none() {
+    if files.is_empty() && projects.is_empty() {
         return Err("Select at least one item to export".into());
     }
     validate_names(files.keys().map(String::as_str))?;
-    if let Some(project) = &project {
+    for project in &projects {
         let top = PathBuf::from(
             String::from_utf8(git(project, &["rev-parse", "--show-toplevel"])?)?.trim(),
         );
@@ -408,7 +432,8 @@ fn select(roots: Roots, chosen: Selection) -> Result<Selected> {
     }
     Ok(Selected {
         files,
-        project,
+        projects,
+        knowledge,
         codex,
     })
 }
@@ -472,18 +497,11 @@ fn changes(project: &Path) -> Result<String> {
 
 pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) -> Result<Value> {
     let recipient = export_recipient(recipient)?;
-    let mut selected = select(roots, chosen)?;
-    let explicit_files = selected.files.keys().cloned().collect::<Vec<_>>();
     let cache = tempfile::tempdir()?;
-    let snapshot = selected
-        .project
-        .as_ref()
-        .map(|repo| snapshot(repo, &cache, &mut selected.files, false))
-        .transpose()?;
-    let (project, files, status) = match snapshot {
-        Some((project, files, status)) => (Some(project), files, status),
-        None => (None, Vec::new(), String::new()),
-    };
+    let mut selected = select(roots, chosen, &cache)?;
+    let explicit_files = selected.files.keys().cloned().collect::<Vec<_>>();
+    let (project, workspaces, workspace_plan) = snapshot_projects(&mut selected, &cache, false)?;
+    let primary = workspace_plan.first();
     let mut entries = BTreeMap::new();
     let mut sessions = Vec::new();
     for (name, file) in &selected.files {
@@ -503,24 +521,72 @@ pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) 
         entries.insert(name.clone(), entry);
     }
     let session_plan = continuation::export_sessions(&selected, sessions)?;
-    let plan_id = export_plan_id(&selected.codex, &project, &entries, recipient.as_ref())?;
+    let plan_id = export_plan_id(
+        &selected,
+        &project,
+        &workspaces,
+        &entries,
+        recipient.as_ref(),
+    )?;
     Ok(json!({
         "plan_id": plan_id,
         "files": explicit_files,
-        "project": selected.project,
+        "project": selected.projects.first(),
+        "workspaces": workspace_plan,
         "project_head": project.as_ref().map(|repo| &repo.head),
         "project_branch": project.as_ref().map(|repo| &repo.branch),
-        "project_tracked_files": files,
-        "project_tracked_changes": status.lines().collect::<Vec<_>>(),
+        "project_tracked_files": primary.map(|item| &item["tracked_files"]).cloned().unwrap_or(json!([])),
+        "project_tracked_changes": primary.map(|item| &item["changes"]).cloned().unwrap_or(json!([])),
+        "knowledge": selected.knowledge,
         "session_plan": session_plan,
         "encrypted": recipient.is_some(),
         "memory_files": memory_files(&entries),
     }))
 }
 
+fn workspace_prefix(index: usize) -> String {
+    if index == 0 {
+        String::new()
+    } else {
+        format!("workspaces/{index}/")
+    }
+}
+
+fn snapshot_projects(
+    selected: &mut Selected,
+    cache: &TempDir,
+    include_bundle: bool,
+) -> Result<(Option<Project>, Vec<Project>, Vec<Value>)> {
+    let mut primary = None;
+    let mut workspaces = Vec::new();
+    let mut plan = Vec::new();
+    for (index, path) in selected.projects.iter().enumerate() {
+        let temp = cache.path().join(format!("workspace-snapshot-{index}"));
+        fs::create_dir(&temp)?;
+        let mut files = BTreeMap::new();
+        let (project, tracked, changes) = snapshot(path, &temp, &mut files, include_bundle)?;
+        let prefix = workspace_prefix(index);
+        selected.files.extend(
+            files
+                .into_iter()
+                .map(|(name, path)| (format!("{prefix}{name}"), path)),
+        );
+        plan.push(json!({
+            "source": project.cwd, "head": project.head, "branch": project.branch,
+            "tracked_files": tracked, "changes": changes.lines().collect::<Vec<_>>(),
+        }));
+        if index == 0 {
+            primary = Some(project);
+        } else {
+            workspaces.push(project);
+        }
+    }
+    Ok((primary, workspaces, plan))
+}
+
 fn snapshot(
     project: &Path,
-    temp: &TempDir,
+    temp: &Path,
     files: &mut BTreeMap<String, PathBuf>,
     include_bundle: bool,
 ) -> Result<(Project, Vec<String>, String)> {
@@ -552,7 +618,7 @@ fn snapshot(
     let branch = read_branch()?;
     let status = changes(project)?;
     if include_bundle {
-        let bundle = temp.path().join("project.bundle");
+        let bundle = temp.join("project.bundle");
         git(project, &["bundle", "create", &path_name(&bundle)?, "HEAD"])?;
         let heads = git(project, &["bundle", "list-heads", &path_name(&bundle)?])?;
         if heads != format!("{head} HEAD\n").as_bytes() {
@@ -585,12 +651,12 @@ fn snapshot(
         ),
     ];
     for (name, args) in &patches {
-        let patch = temp.path().join(format!("{name}.diff"));
+        let patch = temp.join(format!("{name}.diff"));
         fs::write(&patch, git(project, args)?)?;
         files.insert(format!("git/{name}.diff"), patch);
     }
     for (name, args) in &patches {
-        if fs::read(temp.path().join(format!("{name}.diff")))? != git(project, args)? {
+        if fs::read(temp.join(format!("{name}.diff")))? != git(project, args)? {
             return Err("The working changes were modified during export. Try again.".into());
         }
     }
@@ -705,21 +771,27 @@ fn export_entry(
 }
 
 fn export_plan_id(
-    codex: &Path,
+    selected: &Selected,
     project: &Option<Project>,
+    workspaces: &[Project],
     entries: &BTreeMap<String, Entry>,
     recipient: Option<&x25519::Recipient>,
 ) -> Result<String> {
     // A bundle's pack encoding can vary. Its checked HEAD identifies the reachable Git history.
     let files = entries
         .iter()
-        .filter(|(name, _)| name.as_str() != "git/project.bundle")
+        .filter(|(name, _)| {
+            name.as_str() != "git/project.bundle"
+                && !(name.starts_with("workspaces/") && name.ends_with("/git/project.bundle"))
+        })
         .map(|(name, entry)| (name, &entry.sha256, entry.bytes, entry.mode))
         .collect::<Vec<_>>();
     plan_id(json!([
         "export-v1",
-        codex,
+        selected.codex,
         project,
+        workspaces,
+        selected.knowledge,
         files,
         recipient.map(ToString::to_string)
     ]))
@@ -740,16 +812,17 @@ pub fn export(
     approved_plan: &str,
 ) -> Result<Value> {
     let recipient = export_recipient(recipient)?;
-    let mut selected = select(roots, chosen)?;
     let cache = tempfile::tempdir()?;
-    let project = selected
-        .project
-        .as_ref()
-        .map(|repo| {
-            snapshot(repo, &cache, &mut selected.files, true).map(|(project, _, _)| project)
-        })
-        .transpose()?;
-    let format = if selected.files.keys().any(|name| is_memory_file(name)) {
+    let mut selected = select(roots, chosen, &cache)?;
+    let (project, workspaces, _) = snapshot_projects(&mut selected, &cache, true)?;
+    let format = if !workspaces.is_empty()
+        || selected
+            .files
+            .keys()
+            .any(|name| name.starts_with("configuration/") || name.starts_with("knowledge/"))
+    {
+        3
+    } else if selected.files.keys().any(|name| is_memory_file(name)) {
         2
     } else {
         1
@@ -758,6 +831,8 @@ pub fn export(
         format,
         codex_home: path_name(&selected.codex)?,
         project,
+        workspaces,
+        knowledge: selected.knowledge.clone(),
         files: BTreeMap::new(),
     };
     let mut archive = ZipWriter::new(tempfile()?);
@@ -773,8 +848,9 @@ pub fn export(
         );
     }
     if export_plan_id(
-        &selected.codex,
+        &selected,
         &manifest.project,
+        &manifest.workspaces,
         &manifest.files,
         recipient.as_ref(),
     )? != approved_plan
@@ -823,9 +899,22 @@ fn verify(archive: &mut ZipArchive<fs::File>, stage: Option<&Path>) -> Result<Ma
         return Err("The bundle manifest is too large".into());
     }
     let manifest: Manifest = serde_json::from_reader(header)?;
-    if !matches!(manifest.format, 1 | 2) {
+    if !matches!(manifest.format, 1..=3) {
         return Err("Unsupported bundle version".into());
     }
+    if (!manifest.workspaces.is_empty() || !manifest.knowledge.is_empty()) && manifest.format != 3 {
+        return Err("Unsupported bundle version".into());
+    }
+    if manifest.project.is_none() && !manifest.workspaces.is_empty() {
+        return Err("The project files are missing metadata".into());
+    }
+    let mut workspace_roots = BTreeSet::new();
+    for project in manifest.project.iter().chain(&manifest.workspaces) {
+        if split_absolute(&project.cwd).is_none() || !workspace_roots.insert(&project.cwd) {
+            return Err("Invalid workspace mapping".into());
+        }
+    }
+    references::validate_knowledge(&manifest)?;
     validate_names(manifest.files.keys().map(String::as_str))?;
     if archive.len() != manifest.files.len() + 1 {
         return Err("The bundle contains unlisted or duplicate objects".into());
@@ -836,11 +925,20 @@ fn verify(archive: &mut ZipArchive<fs::File>, stage: Option<&Path>) -> Result<Ma
             ["codex", "AGENTS.md"] => true,
             ["codex", group, _, ..] => {
                 ARTIFACT_ROOTS.contains(group)
-                    || (manifest.format == 2 && memory::supported(&path[1..]))
+                    || (manifest.format >= 2 && memory::supported(&path[1..]))
             }
             ["original", group, _, ..] => SESSION_ROOTS.contains(group) && is_rollout(name),
             ["shared", "skills", _, _, ..] | ["worktree", _, ..] => true,
             ["git", "project.bundle" | "staged.diff" | "unstaged.diff"] => true,
+            ["workspaces", number, "git", "project.bundle" | "staged.diff" | "unstaged.diff"] => {
+                manifest.format == 3
+                    && number.parse::<usize>().is_ok_and(|index| {
+                        (1..=manifest.workspaces.len()).contains(&index)
+                            && index.to_string() == *number
+                    })
+            }
+            ["knowledge", _, _] => manifest.format == 3 && manifest.knowledge.contains_key(name),
+            ["configuration", rest @ ..] => manifest.format == 3 && configuration::supported(rest),
             _ => false,
         };
         if !allowed || entry.member != format!("objects/{index}") || entry.mode > 0o777 {
@@ -1007,9 +1105,14 @@ fn rebase_path(value: &str, old: &str, new: &Path) -> Option<String> {
     path_name(&dest).ok()
 }
 
-fn restore_sessions(stage: &Path, dest: &Path, manifest: &Manifest) -> Result<()> {
+fn restore_sessions(
+    stage: &Path,
+    dest: &Path,
+    manifest: &Manifest,
+    references: &references::Targets,
+) -> Result<()> {
     let codex = dest.join("codex");
-    let project = dest.join("project");
+    let projects = continuation::project_paths(manifest, dest);
     let original = stage.join("original");
     for relative in discover(&original, &SESSION_ROOTS, true)? {
         let source = original.join(&relative);
@@ -1017,14 +1120,9 @@ fn restore_sessions(stage: &Path, dest: &Path, manifest: &Manifest) -> Result<()
         rewrite_session(
             &source,
             &target,
-            &manifest.codex_home,
-            manifest
-                .project
-                .as_ref()
-                .map(|project| project.cwd.as_str()),
-            &codex,
-            &project,
+            |path| continuation::map_session_cwd(path, &manifest.codex_home, &codex, &projects),
             true,
+            Some(references),
         )?;
     }
     Ok(())
@@ -1053,15 +1151,10 @@ fn rebase_session_settings(settings: &mut Value, map: impl Fn(&str) -> Option<St
 fn rewrite_session(
     source: &Path,
     target: &Path,
-    source_codex: &str,
-    source_project: Option<&str>,
-    codex: &Path,
-    project: &Path,
+    map: impl Fn(&str) -> Option<String>,
     portable_history: bool,
+    references: Option<&references::Targets>,
 ) -> Result<(String, bool)> {
-    let map = |path: &str| {
-        continuation::map_session_cwd(path, source_codex, source_project, codex, project)
-    };
     let (id, cwd) = session_meta(source)?;
     if map(&cwd).is_none() {
         return Ok((id, false));
@@ -1083,7 +1176,7 @@ fn rewrite_session(
                 payload["history_mode"] = "legacy".into();
                 changed = true;
             }
-            changed |= rebase_session_settings(payload, map);
+            changed |= rebase_session_settings(payload, &map);
             // Keep the previous normal form for syncs into older restore folders.
             if !portable_history && payload.get("runtime_workspace_roots").is_none() {
                 payload["runtime_workspace_roots"] = Value::Null;
@@ -1094,18 +1187,21 @@ fn rewrite_session(
             && record["payload"]["type"] == "thread_settings_applied"
         {
             if let Some(settings) = record.pointer_mut("/payload/thread_settings") {
-                changed |= rebase_session_settings(settings, map);
+                changed |= rebase_session_settings(settings, &map);
             }
         }
         if portable_history && record["type"] == "world_state" {
             if let Some(cwd) =
                 record.pointer_mut("/payload/state/environments/environments/local/cwd")
             {
-                if let Some(mapped) = cwd.as_str().and_then(map) {
+                if let Some(mapped) = cwd.as_str().and_then(&map) {
                     *cwd = mapped.into();
                     changed = true;
                 }
             }
+        }
+        if let Some(references) = references {
+            changed |= references.rewrite(&mut record);
         }
         if changed {
             serde_json::to_writer(&mut output, &record)?;
@@ -1210,6 +1306,38 @@ pub fn restore(
     dest: PathBuf,
     approved_plan: Option<&str>,
 ) -> Result<Value> {
+    restore_with_relinks(bundle, key, dest, approved_plan, BTreeMap::new())
+}
+
+pub fn load_restore_report(dest: &Path) -> Result<Value> {
+    let dest = dest.canonicalize()?;
+    let mut report: Value = serde_json::from_reader(fs::File::open(
+        disk_file(&dest, "restore-report.json")
+            .map_err(|_| "Choose a restore folder created by ThreadTote")?,
+    )?)?;
+    if report["destination"].as_str().map(Path::new) != Some(dest.as_path()) {
+        return Err("The restore folder moved or does not match its restore report".into());
+    }
+    let codex_home = dest.join("codex");
+    if codex_home.canonicalize()? != codex_home {
+        return Err("The restore folder moved or does not match its restore report".into());
+    }
+    let project = continuation::restored_project_directory(&dest, 0).ok();
+    let cwd = project.as_deref().unwrap_or(&dest);
+    report["project_directory"] = json!(project);
+    report["continue_command"] = json!(continuation::codex_command(&codex_home, cwd, None, None)?);
+    memory::refresh_launch_commands(&mut report, &dest, cwd)?;
+    Ok(report)
+}
+
+pub fn restore_with_relinks(
+    bundle: PathBuf,
+    key: Option<PathBuf>,
+    dest: PathBuf,
+    approved_plan: Option<&str>,
+    relinks: BTreeMap<String, PathBuf>,
+) -> Result<Value> {
+    let relinks = references::resolve_relinks(&relinks)?;
     let leaf = dest
         .file_name()
         .ok_or("Choose a new folder for the restore")?;
@@ -1221,7 +1349,7 @@ pub fn restore(
     let bundle = bundle.canonicalize()?;
     let mut snapshot = tempfile()?;
     let (digest, _) = hash_copy(&mut fs::File::open(&bundle)?, &mut snapshot)?;
-    let plan_id = plan_id(json!(["restore-v1", bundle, dest, digest]))?;
+    let plan_id = plan_id(json!(["restore-v2", bundle, dest, digest, relinks]))?;
     if approved_plan.is_some_and(|approved| approved != plan_id) {
         return Err("The bundle or restore destination changed. Refresh the preview.".into());
     }
@@ -1243,12 +1371,36 @@ pub fn restore(
         project_directory.as_deref().unwrap_or(&dest),
         approved_plan.is_some(),
     )?;
+    let references = references::Targets::new(&manifest, &dest, relinks);
+    let reference_plan = references.report(&mut archive, &manifest, &native_candidates)?;
+    let configuration = manifest
+        .files
+        .keys()
+        .filter_map(|name| name.strip_prefix("configuration/"))
+        .collect::<Vec<_>>();
+    let workspaces = manifest
+        .project
+        .iter()
+        .chain(&manifest.workspaces)
+        .enumerate()
+        .map(|(index, project)| {
+            json!({
+                "source": project.cwd, "branch": project.branch, "head": project.head,
+                "destination": dest.join(workspace_prefix(index)).join("project"),
+            })
+        })
+        .collect::<Vec<_>>();
     let mut report = json!({
         "plan_id": plan_id,
         "destination": dest, "selected_files": manifest.files.keys().collect::<Vec<_>>(),
         "project": manifest.project.as_ref().map(|repo| &repo.head),
         "source_project": manifest.project.as_ref().map(|repo| &repo.cwd),
         "session_rewrite_version": 2,
+        "workspaces": workspaces,
+        "configuration": configuration,
+        "references": reference_plan,
+        "reference_source_home": manifest.codex_home,
+        "reference_files": references.files(),
         "session_status": if !native_candidates.is_empty() { "pending_native_verification" }
             else if !archive_only.is_empty() { "archive_only" }
             else { "no_sessions" },
@@ -1266,6 +1418,12 @@ pub fn restore(
     });
     if let Some(stage) = stage {
         restore_project(stage.path(), manifest.project.as_ref())?;
+        for (index, project) in manifest.workspaces.iter().enumerate() {
+            restore_project(
+                &stage.path().join(workspace_prefix(index + 1)),
+                Some(project),
+            )?;
+        }
         let command = continuation::codex_command(
             &codex_home,
             project_directory.as_deref().unwrap_or(&dest),
@@ -1274,7 +1432,8 @@ pub fn restore(
         )?;
         report["continue_command"] = json!(command);
         fs::create_dir_all(stage.path().join("codex"))?;
-        restore_sessions(stage.path(), &dest, &manifest)?;
+        restore_sessions(stage.path(), &dest, &manifest, &references)?;
+        references.restore_documents(stage.path(), &manifest)?;
         restore_skills(stage.path(), &mut report)?;
         memory::archive_inactive(stage.path(), &memory_stores)?;
         fs::write(

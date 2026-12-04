@@ -11,6 +11,7 @@ const emptySelection: ExportSelectionState = {
   skills: [],
   guidance: [],
   memories: [],
+  configuration: [],
 };
 const emptyInventory: Inventory = { ...emptySelection, session_projects: [] };
 
@@ -27,7 +28,9 @@ export function useExportFlow({
   const [inventory, setInventory] = useState<Inventory>(emptyInventory);
   const [selected, setSelected] = useState<ExportSelectionState>(emptySelection);
   const [query, setQuery] = useState("");
-  const [project, setProject] = useState<string>();
+  const [projects, setProjects] = useState<string[]>([]);
+  const [knowledge, setKnowledge] = useState<string[]>([]);
+  const [project, ...workspaces] = projects;
   const [extras, setExtras] = useState("");
   const [encrypt, setEncrypt] = useState(false);
   const [recipient, setRecipient] = useState("");
@@ -48,6 +51,7 @@ export function useExportFlow({
         artifacts: old.artifacts.filter(item => items.artifacts.includes(item)),
         guidance: old.guidance.filter(item => items.guidance.includes(item)),
         memories: old.memories.filter(item => items.memories.includes(item)),
+        configuration: old.configuration.filter(item => (items.configuration ?? []).includes(item)),
       }));
       setExportPreview(undefined);
     });
@@ -61,9 +65,14 @@ export function useExportFlow({
     exportHeading.current?.focus({ preventScroll: true });
   }, [exportPreview]);
 
-  function chooseProject(path?: string) {
-    setProject(path);
-    setExtras("");
+  function includeProject(path: string) {
+    setProjects(old => old.includes(path) ? old : [...old, path]);
+    setExportPreview(undefined);
+  }
+
+  function removeProject(path: string) {
+    setProjects(old => old.filter(item => item !== path));
+    if (path === project) setExtras("");
     setExportPreview(undefined);
   }
 
@@ -85,6 +94,8 @@ export function useExportFlow({
         ...selected,
         guidance: selected.guidance.length > 0,
         project,
+        ...(workspaces.length && { workspaces }),
+        ...(knowledge.length && { knowledge }),
         projectFiles: project ? parseExtraProjectFiles(extras) : [],
       };
       const approvedRecipient = encrypt ? recipient.trim() : undefined;
@@ -123,13 +134,16 @@ export function useExportFlow({
     selected.artifacts.length +
     selected.guidance.length +
     selected.memories.length +
-    Number(Boolean(project));
+    selected.configuration.length +
+    projects.length + knowledge.length;
 
   const viewProps: ExportViewProps = {
     inventory,
     selected,
     query,
     project,
+    projects,
+    knowledge,
     extras,
     encrypt,
     recipient,
@@ -144,19 +158,32 @@ export function useExportFlow({
     },
     onClearAll: () => {
       setSelected(emptySelection);
-      chooseProject();
+      setProjects([]);
+      setKnowledge([]);
+      setExtras("");
+      setExportPreview(undefined);
     },
     onPickProject: () =>
       void work(
         t("Waiting for a project…"),
         async () => {
           const path = await desktop.pick("project");
-          if (path) chooseProject(path);
+          if (path) includeProject(path);
         },
         { isPicker: true },
       ),
-    onIncludeProject: chooseProject,
-    onRemoveProject: () => chooseProject(),
+    onIncludeProject: includeProject,
+    onRemoveProject: removeProject,
+    onPickKnowledge: () => void work(t("Waiting for a location…"), async () => {
+      const path = await desktop.pick("knowledge");
+      if (!path) return;
+      setKnowledge(old => old.includes(path) ? old : [...old, path]);
+      setExportPreview(undefined);
+    }, { isPicker: true }),
+    onRemoveKnowledge: path => {
+      setKnowledge(old => old.filter(item => item !== path));
+      setExportPreview(undefined);
+    },
     onExtrasChange: value => {
       setExtras(value);
       setExportPreview(undefined);

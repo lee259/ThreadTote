@@ -24,10 +24,12 @@ pub enum PreviewCategory {
     Skills,
     Guidance,
     Memories,
+    Configuration,
 }
 
 pub fn preview_item(roots: Roots, category: PreviewCategory, name: &str) -> Result<Value> {
     let path = match category {
+        PreviewCategory::Configuration => return super::configuration::preview(&roots.codex, name),
         PreviewCategory::Skills => disk_file(&skill_directory(&roots.skills, name)?, "SKILL.md")?,
         PreviewCategory::Guidance if name == "AGENTS.md" => {
             disk_file(&roots.codex.canonicalize()?, name)?

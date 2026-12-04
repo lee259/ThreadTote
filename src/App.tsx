@@ -21,6 +21,8 @@ import {
 } from "./shared/icons";
 import { desktop } from "./tauri/native";
 import type {
+  ConfigurationAction,
+  ConfigurationPlan,
   MemoryVerification,
   RestoreReport,
   SessionVerification,
@@ -56,6 +58,8 @@ export function App() {
   const [bundleEncrypted, setBundleEncrypted] = useState(false);
   const [incomingBundle, setIncomingBundle] = useState<string>();
   const [restorePreview, setRestorePreview] = useState<RestoreReport>();
+  const [relinks, setRelinks] = useState<Record<string, string>>({});
+  const [configuration, setConfiguration] = useState<ConfigurationPlan>();
   const [restored, setRestored] = useState<RestoreReport>();
   const [sessionCheck, setSessionCheck] = useState<SessionVerification>();
   const [memoryCheck, setMemoryCheck] = useState<MemoryVerification>();
@@ -151,6 +155,8 @@ export function App() {
 
   function setRestorePath(key: keyof typeof paths, value: string) {
     setPaths(previous => ({ ...previous, [key]: value }));
+    if (key === "bundle") setRelinks({});
+    setConfiguration(undefined);
     setRestorePreview(undefined);
     setRestored(undefined);
     setSessionCheck(undefined);
@@ -158,6 +164,29 @@ export function App() {
     setSyncPreview(undefined);
     setSyncResult(undefined);
     setSyncError(undefined);
+  }
+
+  async function previewRestore(links: Record<string, string>) {
+    const identity = bundleEncrypted ? paths.identity : undefined;
+    setRestored(undefined);
+    setSessionCheck(undefined);
+    setMemoryCheck(undefined);
+    setConfiguration(undefined);
+    setRestorePreview(undefined);
+    const args = [paths.bundle, identity, paths.destination] as const;
+    setRestorePreview(await (Object.keys(links).length
+      ? desktop.restore(...args, undefined, links)
+      : desktop.restore(...args)));
+  }
+
+  function manageConfiguration(action: ConfigurationAction, plan?: string) {
+    return work(t("Checking Codex configuration…"), async () => {
+      if (!restored) return;
+      setConfiguration(undefined);
+      const result = await desktop.manageConfiguration(restored.destination, action, plan);
+      if (plan) setNotice({ text: t("Configuration files changed: {0}", result.changed.length) });
+      else setConfiguration(result);
+    });
   }
 
   function rememberSyncDestination(path: string) {
@@ -387,6 +416,7 @@ export function App() {
             bundleEncrypted={bundleEncrypted}
             restorePreview={restorePreview}
             restored={restored}
+            configuration={configuration}
             sessionCheck={sessionCheck}
             memoryCheck={memoryCheck}
             codexBin={codexBin}
@@ -396,28 +426,33 @@ export function App() {
             onPickIdentity={() => void pickRestorePath("identity", "restore")}
             onPickCodex={() => void pickCodexCli()}
             onOpenKeyModal={() => setKeyModalOpen(true)}
-            onPreview={() =>
-              void work(t("Checking the bundle…"), async () => {
-                const identity = bundleEncrypted ? paths.identity : undefined;
-                setRestored(undefined);
-                setSessionCheck(undefined);
-                setMemoryCheck(undefined);
-                setRestorePreview(undefined);
-                setRestorePreview(
-                  await desktop.restore(paths.bundle, identity, paths.destination),
-                );
-              })
-            }
+            onOpenRestoreFolder={() => void work(t("Waiting for a location…"), async () => {
+              const folder = await desktop.pick("syncDestination");
+              if (!folder) return;
+              const report = await desktop.loadRestoreReport(folder);
+              setRestorePreview(undefined);
+              setSessionCheck(undefined);
+              setMemoryCheck(undefined);
+              setConfiguration(undefined);
+              setRestored(report);
+              rememberSyncDestination(report.destination);
+            }, { isPicker: true })}
+            onPreview={() => void work(t("Checking the bundle…"), () => previewRestore(relinks))}
+            onRelink={source => void work(t("Waiting for a location…"), async () => {
+              const path = await desktop.pick("reference");
+              if (!path) return;
+              const updated = { ...relinks, [source]: path };
+              await previewRestore(updated);
+              setRelinks(updated);
+            }, { isPicker: true })}
+            onConfiguration={(action, plan) => void manageConfiguration(action, plan)}
             onConfirm={() =>
               void work(t("Restoring the workspace…"), async () => {
                 if (!restorePreview) return;
                 setRestorePreview(undefined);
-                const result = await desktop.restore(
-                  paths.bundle,
-                  bundleEncrypted ? paths.identity : undefined,
-                  paths.destination,
-                  restorePreview.plan_id,
-                );
+                const args = [paths.bundle, bundleEncrypted ? paths.identity : undefined, paths.destination, restorePreview.plan_id] as const;
+                const result = await (Object.keys(relinks).length ? desktop.restore(...args, relinks) : desktop.restore(...args));
+                setConfiguration(undefined);
                 setRestored(result);
                 setSessionCheck(undefined);
                 setMemoryCheck(undefined);
@@ -435,9 +470,11 @@ export function App() {
                 setNotice({ text: lines.join("\n") });
               })
             }
-            onOpenProject={() =>
+            onOpenProject={index =>
               void work(t("Opening the project folder…"), async () => {
-                if (restored) await desktop.openRestoredProject(restored.destination);
+                if (!restored) return;
+                if (index) await desktop.openRestoredProject(restored.destination, index);
+                else await desktop.openRestoredProject(restored.destination);
               })
             }
             onVerify={() =>
@@ -457,6 +494,7 @@ export function App() {
               })
             }
             onReset={() => {
+              setConfiguration(undefined);
               setRestorePreview(undefined);
               setRestored(undefined);
               setSessionCheck(undefined);

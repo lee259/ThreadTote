@@ -2,7 +2,7 @@ import "./restore.css";
 import { useLanguage } from "../i18n/i18n";
 import { Button, CopyButton } from "@mantine/core";
 import { RouteCard } from "../shared/RouteCard";
-import { formatSize } from "../shared/format";
+import { formatSize, pathName } from "../shared/format";
 import {
   IconAlertTriangle,
   IconCheck,
@@ -11,13 +11,14 @@ import {
   IconRestore,
   IconTerminal,
 } from "../shared/icons";
-import type { MemoryStore, MemoryVerification, RestoreReport, SessionVerification } from "../tauri/protocol";
+import type { ConfigurationAction, ConfigurationPlan, FileReference, MemoryStore, MemoryVerification, RestoreReport, SessionVerification } from "../tauri/protocol";
 
 export interface RestoreViewProps {
   paths: { bundle: string; identity: string; destination: string };
   bundleEncrypted: boolean;
   restorePreview?: RestoreReport;
   restored?: RestoreReport;
+  configuration?: ConfigurationPlan;
   sessionCheck?: SessionVerification;
   memoryCheck?: MemoryVerification;
   codexBin?: string;
@@ -27,9 +28,12 @@ export interface RestoreViewProps {
   onPickIdentity: () => void;
   onPickCodex: () => void;
   onOpenKeyModal: () => void;
+  onOpenRestoreFolder: () => void;
   onPreview: () => void;
   onConfirm: () => void;
-  onOpenProject: () => void;
+  onOpenProject: (index?: number) => void;
+  onRelink: (source: string) => void;
+  onConfiguration: (action: ConfigurationAction, plan?: string) => void;
   onVerify: () => void;
   onVerifyMemories: () => void;
   onReset: () => void;
@@ -137,11 +141,95 @@ function VerificationList({
   );
 }
 
+function ReferenceList({ references, onRelink, disabled }: {
+  references: FileReference[];
+  onRelink?: (source: string) => void;
+  disabled: boolean;
+}) {
+  const { t } = useLanguage();
+  const bySource = new Map<string, FileReference>();
+  for (const item of references) {
+    if (!bySource.has(item.source) || item.status !== "archive_only") bySource.set(item.source, item);
+  }
+  const sources = [...bySource.values()];
+  if (!sources.length) return null;
+  return (
+    <section className="verify-panel">
+      <h3>{t("Knowledge and attachment links")}</h3>
+      <ul className="mono-file-list restore-file-scroll" aria-label={t("Knowledge and attachment links")}>
+        {sources.map(item => (
+          <li key={item.source} className="restore-resume-item">
+            <div>
+              <div className="item-preview-path mono">{item.source}</div>
+              <p className="view-subtitle item-preview-path">{item.target || (item.status === "archive_only" ? t("Archive-only session") : t("Source file needs a link"))}</p>
+            </div>
+            {onRelink && item.status !== "archive_only" ? (
+              <Button size="xs" variant="default" disabled={disabled} onClick={() => onRelink(item.source)}>{t("Relink file")}</Button>
+            ) : item.target ? (
+              <CopyCommand command={item.target} label={t("Copy file path")} />
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function ConfigurationPanel({ files, plan, onPlan, disabled }: {
+  files: string[];
+  plan?: ConfigurationPlan;
+  onPlan: (action: ConfigurationAction, plan?: string) => void;
+  disabled: boolean;
+}) {
+  const { t } = useLanguage();
+  if (!files.length) return null;
+  const changeable = plan?.items.some(item => ["create", "remove", "already_missing"].includes(item.status));
+  return (
+    <section className="verify-panel" aria-label={t("Restored configuration")}>
+      <div className="verify-panel-head">
+        <div>
+          <h3>{t("Restored configuration")}</h3>
+          <p className="view-subtitle">{t("Review configuration before activating it in the isolated Codex home. Existing files are kept.")}</p>
+        </div>
+        <div className="verify-panel-actions">
+          <Button size="xs" variant="default" disabled={disabled} onClick={() => onPlan("activate")}>{t("Preview activation")}</Button>
+          <Button size="xs" variant="default" disabled={disabled} onClick={() => onPlan("rollback")}>{t("Preview rollback")}</Button>
+        </div>
+      </div>
+      {plan && (
+        <>
+          {plan.items.length === 0 && <p className="view-subtitle" role="status">{t("No configuration files to change.")}</p>}
+          <ul className="mono-file-list restore-file-scroll">
+            {plan.items.map(item => (
+              <li key={item.path}>
+                <span className="mono item-preview-path">{item.path}</span>
+                <p className="view-subtitle">{t({
+                  create: "Will activate",
+                  unchanged: "Already present",
+                  conflict_skipped: "Conflict. Existing file kept.",
+                  remove: "Will remove the activated copy",
+                  already_missing: "Activated copy already missing",
+                  edited_skipped: "File edited since activation. Kept.",
+                }[item.status])}</p>
+                {item.preview && <details><summary>{t("View configuration")}</summary><pre className="item-preview-text">{item.preview}</pre></details>}
+              </li>
+            ))}
+          </ul>
+          {changeable && <Button size="xs" disabled={disabled} onClick={() => onPlan(plan.action, plan.plan_id)}>
+            {plan.action === "activate" ? t("Confirm activation") : t("Confirm rollback")}
+          </Button>}
+        </>
+      )}
+    </section>
+  );
+}
+
 export function RestoreView({
   paths,
   bundleEncrypted,
   restorePreview,
   restored,
+  configuration,
   sessionCheck,
   memoryCheck,
   codexBin,
@@ -151,9 +239,12 @@ export function RestoreView({
   onPickIdentity,
   onPickCodex,
   onOpenKeyModal,
+  onOpenRestoreFolder,
   onPreview,
   onConfirm,
   onOpenProject,
+  onRelink,
+  onConfiguration,
   onVerify,
   onVerifyMemories,
   onReset,
@@ -171,6 +262,9 @@ export function RestoreView({
           <h1>{t("Restore bundle")}</h1>
           <p className="view-subtitle">{t("Restore to a separate folder and keep your current setup intact.")}</p>
         </div>
+        <Button size="xs" variant="default" disabled={disabled} onClick={onOpenRestoreFolder}>
+          {t("Open existing restore folder")}
+        </Button>
       </header>
 
       <div className="flow-scroll">
@@ -217,6 +311,11 @@ export function RestoreView({
                     </div>
                   ) : null}
 
+                  {!!restorePreview.workspaces?.length && (
+                    <VerificationList label={t("Workspace destinations")}
+                      values={restorePreview.workspaces.map(workspace => `${workspace.source} → ${workspace.destination}`)} />
+                  )}
+                  <ReferenceList references={restorePreview.references ?? []} onRelink={onRelink} disabled={disabled} />
                   <MemoryPanel stores={restorePreview.memory_stores ?? []} disabled={disabled} />
                   {restorePreview.selected_files.length > 0 ? (
                     <div className="restore-file-box">
@@ -368,6 +467,18 @@ export function RestoreView({
                   <MemoryPanel stores={restored.memory_stores ?? []} check={memoryCheck}
                     onVerify={onVerifyMemories} onPickCodex={onPickCodex} codexBin={codexBin} disabled={disabled} />
 
+                  <ReferenceList references={restored.references ?? []} disabled={disabled} />
+                  <ConfigurationPanel files={restored.configuration ?? []} plan={configuration}
+                    onPlan={onConfiguration} disabled={disabled} />
+                  {restored.workspaces?.slice(1).map((workspace, index) => (
+                    <section key={workspace.destination} className="verify-panel">
+                      <div className="verify-panel-head">
+                        <div><h3>{pathName(workspace.source)}</h3><p className="view-subtitle item-preview-path">{workspace.destination}</p></div>
+                        <Button size="xs" variant="default" disabled={disabled} onClick={() => onOpenProject(index + 1)}>{t("Open project")}</Button>
+                      </div>
+                    </section>
+                  ))}
+
                   {(restored.project_directory || restored.continue_command) && (
                     <section className="verify-panel" aria-label={t("Open restored workspace")}>
                       <div className="verify-panel-head">
@@ -382,7 +493,7 @@ export function RestoreView({
                         </div>
                         <div className="verify-panel-actions">
                           {restored.project_directory && (
-                            <Button size="xs" variant="default" disabled={disabled} onClick={onOpenProject}>{t("Open project")}</Button>
+                            <Button size="xs" variant="default" disabled={disabled} onClick={() => onOpenProject()}>{t("Open project")}</Button>
                           )}
                           {restored.continue_command && (
                             <CopyCommand command={restored.continue_command} label={t("Copy launch command")} />

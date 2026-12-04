@@ -134,14 +134,31 @@ async fn restore(
     identity: Option<PathBuf>,
     dest: PathBuf,
     approved_plan: Option<String>,
+    relinks: Option<std::collections::BTreeMap<String, PathBuf>>,
 ) -> Result<Value, String> {
-    work(move || migration::restore(bundle, identity, dest, approved_plan.as_deref())).await
+    work(move || migration::restore_with_relinks(
+        bundle, identity, dest, approved_plan.as_deref(), relinks.unwrap_or_default(),
+    )).await
 }
 
 #[tauri::command]
-async fn open_restored_project(dest: PathBuf) -> Result<Value, String> {
+async fn load_restore_report(dest: PathBuf) -> Result<Value, String> {
+    work(move || migration::load_restore_report(&dest)).await
+}
+
+#[tauri::command]
+async fn manage_configuration(
+    dest: PathBuf,
+    action: migration::ConfigurationAction,
+    approved_plan: Option<String>,
+) -> Result<Value, String> {
+    work(move || migration::manage_configuration(dest, action, approved_plan.as_deref())).await
+}
+
+#[tauri::command]
+async fn open_restored_project(dest: PathBuf, index: Option<usize>) -> Result<Value, String> {
     work(move || {
-        let project = migration::restored_project_directory(&dest)?;
+        let project = migration::restored_project_directory(&dest, index.unwrap_or(0))?;
         #[cfg(target_os = "macos")]
         let opener = "/usr/bin/open";
         #[cfg(target_os = "windows")]
@@ -199,6 +216,8 @@ fn main() {
             verify_restored_memories,
             sync_sessions,
             open_restored_project,
+            manage_configuration,
+            load_restore_report,
             check_update,
             download_update,
             take_opened_bundle,

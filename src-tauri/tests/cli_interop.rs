@@ -566,3 +566,318 @@ fn cli_can_restore_a_bundle_from_the_desktop_backend() -> migration::Result<()> 
     assert_eq!(fixture.cli(&apply).status.code(), Some(1));
     assert_restored(&dest)
 }
+
+fn git_fixture(root: &Path, commands: &[&[&str]]) -> migration::Result<()> {
+    for args in commands {
+        let output = Command::new("git").current_dir(root).args(*args).output()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn restores_two_workspaces_and_relinks_selected_files() -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    for name in ["first", "second"] {
+        let project = fixture.home.join(name);
+        fs::create_dir(&project)?;
+        fs::write(project.join("tracked.txt"), "base\n")?;
+        git_fixture(
+            &project,
+            &[
+                &["init", "-b", name],
+                &["add", "."],
+                &[
+                    "-c",
+                    "user.name=QA",
+                    "-c",
+                    "user.email=qa@example.test",
+                    "commit",
+                    "-m",
+                    "base",
+                ],
+            ],
+        )?;
+        fs::write(project.join("tracked.txt"), format!("change {name}\n"))?;
+    }
+    let note = fixture.home.join("Project knowledge.md");
+    let original_note = "[reference](Reference.md#details)\n";
+    fs::write(&note, original_note)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&note, fs::Permissions::from_mode(0o444))?;
+    }
+    fs::write(fixture.home.join("Reference.md"), "# Details\n")?;
+    let attachment = fixture.codex.join("attachments/example.png");
+    fs::create_dir_all(attachment.parent().unwrap())?;
+    fs::write(&attachment, "synthetic image\n")?;
+    let missing = fixture.home.join("old.pdf");
+    let replacement = fixture.home.join("new.pdf");
+    fs::write(&replacement, "replacement\n")?;
+    fs::create_dir_all(fixture.codex.join("sessions"))?;
+    let ids = [
+        "0bc5d32f-3aed-4b5e-affe-b9791385c835",
+        "1bc5d32f-3aed-4b5e-affe-b9791385c835",
+    ];
+    let mut sessions = Vec::new();
+    for (name, id) in ["first", "second"].into_iter().zip(ids) {
+        let relative = format!("sessions/rollout-2026-12-04T00-00-00-{id}.jsonl");
+        let source = fixture.home.join(name);
+        let links = format!(
+            "[notes](<{}>) [external]({}) [website](https://example.test/guide)",
+            note.display(),
+            missing.display()
+        );
+        let records = [
+            json!({"type":"session_meta","payload":{"id":id,"cwd":source}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[
+                {"type":"input_text","text":links},
+                {"type":"input_image","image_url":url::Url::from_file_path(&attachment).unwrap().to_string()}
+            ]}}),
+        ];
+        fs::write(
+            fixture.codex.join(&relative),
+            format!("{}\n{}\n", records[0], records[1]),
+        )?;
+        sessions.push(relative);
+    }
+    let selection = [
+        "--project",
+        "first",
+        "--workspace",
+        "second",
+        "--session",
+        &sessions[0],
+        "--session",
+        &sessions[1],
+        "--knowledge",
+        "Project knowledge.md",
+        "--knowledge",
+        "Reference.md",
+        "--artifact",
+        "attachments/example.png",
+    ];
+    fixture.export(&selection, "workspaces.zip");
+    let preview = fixture.ok(&["restore", "workspaces.zip", "--dest", "restored"]);
+    assert_eq!(preview["workspaces"].as_array().unwrap().len(), 2);
+    assert_eq!(preview["native_candidates"], json!(ids));
+    assert_eq!(
+        preview["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["status"] == "missing")
+            .count(),
+        2
+    );
+    assert!(!fixture.home.join("restored").exists());
+    let link = format!("{}={}", missing.display(), replacement.display());
+    assert!(!fixture
+        .cli(&[
+            "restore",
+            "workspaces.zip",
+            "--dest",
+            "restored",
+            "--relink",
+            &link,
+            "--apply",
+            plan_id(&preview),
+        ])
+        .status
+        .success());
+    let preview = fixture.ok(&[
+        "restore",
+        "workspaces.zip",
+        "--dest",
+        "restored",
+        "--relink",
+        &link,
+    ]);
+    let report = fixture.ok(&[
+        "restore",
+        "workspaces.zip",
+        "--dest",
+        "restored",
+        "--relink",
+        &link,
+        "--apply",
+        plan_id(&preview),
+    ]);
+    let dest = fixture.home.join("restored");
+    for (index, (name, relative)) in ["first", "second"].into_iter().zip(&sessions).enumerate() {
+        let project = if index == 0 {
+            dest.join("project")
+        } else {
+            dest.join("workspaces/1/project")
+        };
+        assert_eq!(
+            fs::read_to_string(project.join("tracked.txt"))?,
+            format!("change {name}\n")
+        );
+        let original = fs::read_to_string(dest.join("original").join(relative))?;
+        assert_eq!(fs::read_to_string(fixture.codex.join(relative))?, original);
+        let restored = fs::read_to_string(dest.join("codex").join(relative))?;
+        let records = restored
+            .lines()
+            .map(serde_json::from_str::<Value>)
+            .collect::<serde_json::Result<Vec<_>>>()?;
+        assert_eq!(records[0]["payload"]["cwd"], json!(project));
+        let text = records[1]["payload"]["content"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(text.contains("knowledge/1/Project%20knowledge.md"));
+        assert!(text.contains(&url::Url::from_file_path(&replacement).unwrap().to_string()));
+        assert!(text.contains("https://example.test/guide"));
+        let uri = records[1]["payload"]["content"][1]["image_url"]
+            .as_str()
+            .unwrap();
+        let path = url::Url::parse(uri)?.to_file_path().unwrap();
+        assert_eq!(fs::read_to_string(path)?, "synthetic image\n");
+        assert!(
+            fs::read_to_string(dest.join("knowledge/1/Project knowledge.md"))?
+                .contains("knowledge/2/Reference.md#details")
+        );
+        assert_eq!(
+            fs::read_to_string(dest.join("original/documents/knowledge/1/Project knowledge.md"))?,
+            original_note
+        );
+    }
+    assert!(report["references"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item["status"] == "linked"));
+    let sync = fixture.ok(&["sync", "workspaces.zip", "--dest", "restored"]);
+    assert!(sync["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item["action"] == "unchanged"));
+    Ok(())
+}
+
+#[test]
+fn configuration_is_filtered_and_conflicts_and_edits_survive_rollback() -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    fs::create_dir_all(fixture.codex.join("agents"))?;
+    fs::create_dir_all(fixture.codex.join("rules"))?;
+    fs::write(
+        fixture.codex.join("config.toml"),
+        r#"
+model = "gpt-5.4"
+model_provider = "fixture_provider"
+approval_policy = "never"
+project_doc_fallback_filenames = ["GUIDE.md"]
+[model_providers.fixture_provider]
+api_key = "a fixture secret"
+"#,
+    )?;
+    fs::write(
+        fixture.codex.join("review.config.toml"),
+        "model_reasoning_effort = \"high\"\n",
+    )?;
+    fs::write(
+        fixture.codex.join("agents/reviewer.toml"),
+        r#"
+name = "reviewer"
+description = "Synthetic reviewer"
+developer_instructions = "Review carefully."
+[mcp_servers.example]
+command = "/old/path"
+"#,
+    )?;
+    fs::write(
+        fixture.codex.join("rules/default.rules"),
+        "prefix_rule(pattern=[\"echo\"], decision=\"forbidden\")\n",
+    )?;
+    fixture.export(
+        &[
+            "--configuration",
+            "config.toml",
+            "--configuration",
+            "review.config.toml",
+            "--configuration",
+            "agents/reviewer.toml",
+            "--configuration",
+            "rules/default.rules",
+        ],
+        "settings.zip",
+    );
+    let restore = fixture.restore("settings.zip", "restored");
+    assert_eq!(restore["configuration"].as_array().unwrap().len(), 4);
+    let dest = fixture.home.join("restored");
+    assert_eq!(
+        migration::load_restore_report(&dest)?["configuration"],
+        restore["configuration"]
+    );
+    let codex = dest.join("codex");
+    let draft = fs::read_to_string(dest.join("configuration/config.toml"))?;
+    assert!(draft.contains("gpt-5.4"));
+    for omitted in ["fixture secret", "model_provider", "approval_policy"] {
+        assert!(!draft.contains(omitted));
+    }
+    assert!(!codex.join("config.toml").exists());
+    fs::create_dir(codex.join("rules"))?;
+    let rules = codex.join("rules/default.rules");
+    fs::write(&rules, "# target rules\n")?;
+    let plan = fixture.ok(&["configuration", "restored", "activate"]);
+    assert_eq!(
+        plan["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["path"] == "rules/default.rules")
+            .unwrap()["status"],
+        "conflict_skipped"
+    );
+    fs::write(&rules, "# edited target rules\n")?;
+    assert!(!fixture
+        .cli(&[
+            "configuration",
+            "restored",
+            "activate",
+            "--apply",
+            plan_id(&plan)
+        ])
+        .status
+        .success());
+    assert!(!codex.join("config.toml").exists());
+    let plan = fixture.ok(&["configuration", "restored", "activate"]);
+    let activated = fixture.ok(&[
+        "configuration",
+        "restored",
+        "activate",
+        "--apply",
+        plan_id(&plan),
+    ]);
+    assert_eq!(activated["changed"].as_array().unwrap().len(), 3);
+    assert_eq!(activated["rollback_available"], true);
+    assert_eq!(fs::read_to_string(&rules)?, "# edited target rules\n");
+    let agent = codex.join("agents/reviewer.toml");
+    assert!(!fs::read_to_string(&agent)?.contains("old/path"));
+    fs::write(&agent, "# edited agent")?;
+    let plan = fixture.ok(&["configuration", "restored", "rollback"]);
+    assert!(plan["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["status"] == "edited_skipped"));
+    fixture.ok(&[
+        "configuration",
+        "restored",
+        "rollback",
+        "--apply",
+        plan_id(&plan),
+    ]);
+    assert!(!codex.join("config.toml").exists());
+    assert!(!codex.join("review.config.toml").exists());
+    assert_eq!(fs::read_to_string(&rules)?, "# edited target rules\n");
+    assert_eq!(fs::read_to_string(agent)?, "# edited agent");
+    assert!(dest.join("configuration/config.toml").is_file());
+    Ok(())
+}

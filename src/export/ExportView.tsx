@@ -37,6 +37,8 @@ export interface ExportViewProps {
   selected: ExportSelectionState;
   query: string;
   project?: string;
+  projects: string[];
+  knowledge: string[];
   extras: string;
   encrypt: boolean;
   recipient: string;
@@ -49,7 +51,9 @@ export interface ExportViewProps {
   onClearAll: () => void;
   onPickProject: () => void;
   onIncludeProject: (path: string) => void;
-  onRemoveProject: () => void;
+  onRemoveProject: (path: string) => void;
+  onPickKnowledge: () => void;
+  onRemoveKnowledge: (path: string) => void;
   onExtrasChange: (value: string) => void;
   onEncryptChange: (checked: boolean) => void;
   onRecipientChange: (value: string) => void;
@@ -68,6 +72,7 @@ const categoryIcons: Record<CategoryKey, typeof IconSparkles> = {
   artifacts: IconImage,
   guidance: IconFileText,
   memories: IconSparkles,
+  configuration: IconFileText,
 };
 
 function PreviewFileGroup({
@@ -128,6 +133,8 @@ export function ExportView({
   selected,
   query,
   project,
+  projects,
+  knowledge,
   extras,
   encrypt,
   recipient,
@@ -141,6 +148,8 @@ export function ExportView({
   onPickProject,
   onIncludeProject,
   onRemoveProject,
+  onPickKnowledge,
+  onRemoveKnowledge,
   onExtrasChange,
   onEncryptChange,
   onRecipientChange,
@@ -208,19 +217,20 @@ export function ExportView({
       artifacts: inventory.artifacts.filter(file => file.toLowerCase().includes(search)),
       guidance: inventory.guidance.filter(file => file.toLowerCase().includes(search)),
       memories: inventory.memories.filter(file => file.toLowerCase().includes(search)),
+      configuration: (inventory.configuration ?? []).filter(file => file.toLowerCase().includes(search)),
     }),
     [inventory.skills, inventory.artifacts, inventory.guidance, sessionProjects, search],
   );
 
   const count = CATEGORIES.reduce(
     (sum, [key]) => sum + selected[key].length,
-    Number(Boolean(project)),
+    projects.length + knowledge.length,
   );
   const suggestedRoots = Array.from(new Set(selected.sessions.flatMap(path => {
     const location = inventory.session_locations?.[path];
     return location?.git_root && !location.within_codex_home ? [location.git_root] : [];
   })));
-  const projectSuggestions = suggestedRoots.filter(path => path !== project);
+  const projectSuggestions = suggestedRoots.filter(path => !projects.includes(path));
 
   const trimmedRecipient = recipient.trim();
   const recipientError =
@@ -311,7 +321,7 @@ export function ExportView({
                     disabled={disabled}
                     onClick={() => onIncludeProject(path)}
                   >
-                    {project ? t("Change project") : t("Include project")} {pathName(path)}
+                    {project ? t("Add Git project") : t("Include project")} {pathName(path)}
                   </Button>
                 ))}
               </section>
@@ -333,6 +343,15 @@ export function ExportView({
                 <p className="view-subtitle">{t("Includes the current commit and its reachable history.")}</p>
               </section>
             )}
+
+            {exportPreview.plan.workspaces?.slice(1).map(workspace => (
+              <section key={workspace.source} className="review-project-card">
+                <strong>{pathName(workspace.source)} · {workspace.branch} · {workspace.head.slice(0, 12)}</strong>
+                <p className="view-subtitle item-preview-path">{workspace.source}</p>
+                <PreviewFileGroup label={t("Tracked project files")} paths={workspace.tracked_files} collapsible />
+                <PreviewFileGroup label={t("Uncommitted tracked changes")} paths={workspace.changes} tone="warning" />
+              </section>
+            ))}
 
             <PreviewFileGroup
               label={t("Tracked project files")}
@@ -618,7 +637,7 @@ export function ExportView({
                                           <span className="item-subpath mono" title={file}>
                                             {file}
                                           </span>
-                                          {checked && location && !location.within_codex_home && location.git_root !== (project ?? null) && (
+                                          {checked && location && !location.within_codex_home && location.git_root && !projects.includes(location.git_root) && (
                                             <span className="item-subpath">
                                               {t("Project association needed")}
                                             </span>
@@ -708,17 +727,40 @@ export function ExportView({
                     </div>
                   </div>
                   <div className="project-selector-actions">
-                    <Button size="xs" variant="default" disabled={disabled} onClick={onPickProject}>{t("Choose project")}</Button>
+                    <Button size="xs" variant="default" disabled={disabled} onClick={onPickProject}>{project ? t("Add Git project") : t("Choose project")}</Button>
                     {project && (
                       <Button
                         size="xs"
                         variant="subtle"
                         color="gray"
                         disabled={disabled}
-                        onClick={onRemoveProject}
+                        onClick={() => project && onRemoveProject(project)}
                       >{t("Remove")}</Button>
                     )}
                   </div>
+                </div>
+
+                {projects.slice(1).map(path => (
+                  <div key={path} className="project-selector-card">
+                    <div className="project-selector-text">
+                      <strong>{pathName(path)}</strong>
+                      <span className="item-subpath mono" title={path}>{path}</span>
+                    </div>
+                    <Button size="xs" variant="subtle" disabled={disabled} onClick={() => onRemoveProject(path)}>
+                      {t("Remove")}
+                    </Button>
+                  </div>
+                ))}
+                <div className="project-scope-notes">
+                  <h3>{t("Knowledge files")}</h3>
+                  <ul>{knowledge.map(path => (
+                    <li key={path}>
+                      <span className="item-preview-path">{path}</span>{" "}
+                      <Button size="compact-xs" variant="subtle" disabled={disabled}
+                        aria-label={t("Remove {0}", path)} onClick={() => onRemoveKnowledge(path)}>{t("Remove")}</Button>
+                    </li>
+                  ))}</ul>
+                  <Button size="xs" variant="default" disabled={disabled} onClick={onPickKnowledge}>{t("Add knowledge file")}</Button>
                 </div>
 
                 <div className="project-scope-notes">
@@ -736,7 +778,7 @@ export function ExportView({
                       <span className="pill" data-tone="neutral">{t("Paths entered: {0}", extraPaths.length)}</span>
                     </div>
                     <Textarea
-                      label={t("Additional untracked files")}
+                      label={t("Untracked files in the first project")}
                       placeholder={t("Enter one path relative to the project per line, such as .env.local")}
                       autosize
                       minRows={3}
@@ -818,22 +860,20 @@ export function ExportView({
                   <div className="inspector-group">
                     <div className="inspector-group-title">
                       <span>{t("Git project")}</span>
-                      <span>1</span>
+                      <span>{projects.length}</span>
                     </div>
-                    <div className="inspector-chip">
-                      <span className="inspector-chip-text" title={project}>
-                        {pathName(project)}
-                        {extraPaths.length > 0 && t(" (+{0} untracked)", extraPaths.length)}
-                      </span>
-                      <button
-                        type="button"
-                        className="inspector-remove-btn"
-                        aria-label={t("Remove {0}", project)}
-                        onClick={onRemoveProject}
-                      >
-                        <IconClose size={12} />
-                      </button>
-                    </div>
+                    {projects.map(path => (
+                      <div key={path} className="inspector-chip">
+                        <span className="inspector-chip-text" title={path}>
+                          {pathName(path)}
+                          {path === project && extraPaths.length > 0 && t(" (+{0} untracked)", extraPaths.length)}
+                        </span>
+                        <button type="button" className="inspector-remove-btn"
+                          aria-label={t("Remove {0}", path)} onClick={() => onRemoveProject(path)}>
+                          <IconClose size={12} />
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 ) : (
                   <Button
@@ -843,6 +883,22 @@ export function ExportView({
                     leftSection={<IconPlus size={13} />}
                     onClick={() => setActiveTab("project")}
                   >{t("Add Git project")}</Button>
+                )}
+                {knowledge.length > 0 && (
+                  <div className="inspector-group">
+                    <div className="inspector-group-title">
+                      <span>{t("Knowledge files")}</span><span>{knowledge.length}</span>
+                    </div>
+                    {knowledge.map(path => (
+                      <div key={path} className="inspector-chip">
+                        <span className="inspector-chip-text" title={path}>{pathName(path)}</span>
+                        <button type="button" className="inspector-remove-btn"
+                          aria-label={t("Remove {0}", path)} onClick={() => onRemoveKnowledge(path)}>
+                          <IconClose size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             )}
@@ -858,9 +914,7 @@ export function ExportView({
             {projectSuggestions.length > 0 && (
               <div className="inline-note" data-tone="warning">
                 <div>
-                  <div>{suggestedRoots.length > 1
-                    ? t("One Git project per export. Export other projects separately to resume their sessions.")
-                    : t("Include the suggested Git project to resume the selected sessions.")}</div>
+                  <div>{t("Add the suggested projects to resume the selected sessions.")}</div>
                   {projectSuggestions.map(path => (
                     <Button key={path} size="compact-xs" variant="subtle" title={path} disabled={disabled}
                       onClick={() => onIncludeProject(path)}>

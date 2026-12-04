@@ -4,6 +4,7 @@ export interface Inventory {
   skills: string[];
   guidance: string[];
   memories: string[];
+  configuration: string[];
   memory_sizes?: Record<string, number>;
   session_projects: { project: string | null; sessions: string[] }[];
   session_locations?: Record<string, { git_root: string | null; within_codex_home: boolean }>;
@@ -17,6 +18,9 @@ export interface Selection {
   memories: string[];
   project?: string;
   projectFiles: string[];
+  workspaces?: string[];
+  knowledge?: string[];
+  configuration?: string[];
 }
 
 export interface ExportPreview {
@@ -27,6 +31,8 @@ export interface ExportPreview {
   project_branch?: string | null;
   project_tracked_files: string[];
   project_tracked_changes: string[];
+  workspaces?: { source: string; head: string; branch: string; tracked_files: string[]; changes: string[] }[];
+  knowledge?: Record<string, string>;
   memory_files?: Record<string, number>;
   session_plan?: {
     id: string;
@@ -55,6 +61,27 @@ export interface RestoreReport {
   continue_command?: string;
   command_shell?: "posix" | "powershell";
   memory_stores?: MemoryStore[];
+  workspaces?: { source: string; destination: string; head: string; branch: string }[];
+  configuration?: string[];
+  references?: FileReference[];
+}
+
+export interface FileReference {
+  session_id?: string;
+  source_file?: string;
+  source: string;
+  target: string | null;
+  status: "linked" | "missing" | "archive_only";
+}
+
+export type ConfigurationAction = "activate" | "rollback";
+
+export interface ConfigurationPlan {
+  plan_id: string;
+  action: ConfigurationAction;
+  items: { path: string; status: "create" | "unchanged" | "conflict_skipped" | "remove" | "already_missing" | "edited_skipped"; preview?: string | null }[];
+  changed: string[];
+  rollback_available: boolean;
 }
 
 export interface MemoryStore {
@@ -90,7 +117,7 @@ export interface SyncReport {
   verification_error?: string;
 }
 
-export type Pick = "bundle" | "identity" | "project" | "destination" | "syncDestination" | "codex";
+export type Pick = "bundle" | "identity" | "project" | "destination" | "syncDestination" | "codex" | "knowledge" | "reference";
 export type UpdateStatus =
   | { status: "current" | "unsupported"; current_version: string }
   | { status: "unavailable"; current_version: string; version: string }
@@ -103,13 +130,15 @@ export interface Desktop {
   checkUpdate(): Promise<UpdateStatus>;
   downloadUpdate(offer: Extract<UpdateStatus, { status: "available" }>): Promise<boolean>;
   pick(kind: Pick): Promise<string | null>;
-  previewItem(category: "skills" | "sessions" | "artifacts" | "guidance" | "memories", name: string): Promise<ItemPreview>;
+  previewItem(category: "skills" | "sessions" | "artifacts" | "guidance" | "memories" | "configuration", name: string): Promise<ItemPreview>;
   previewExport(selection: Selection, recipient?: string): Promise<ExportPreview>;
   saveExport(selection: Selection, approvedPlan: string, recipient?: string): Promise<{ bundle: string } | null>;
   generateKey(): Promise<{ identity: string; recipient: string } | null>;
   bundleEncrypted(bundle: string): Promise<boolean>;
-  restore(bundle: string, identity: string | undefined, dest: string, approvedPlan?: string): Promise<RestoreReport>;
-  openRestoredProject(dest: string): Promise<void>;
+  restore(bundle: string, identity: string | undefined, dest: string, approvedPlan?: string, relinks?: Record<string, string>): Promise<RestoreReport>;
+  openRestoredProject(dest: string, index?: number): Promise<void>;
+  loadRestoreReport(dest: string): Promise<RestoreReport>;
+  manageConfiguration(dest: string, action: ConfigurationAction, plan?: string): Promise<ConfigurationPlan>;
   verifyRestoredSessions(dest: string, codexBin?: string): Promise<SessionVerification>;
   verifyRestoredMemories(dest: string, codexBin?: string): Promise<MemoryVerification>;
   syncSessions(bundle: string, identity: string | undefined, dest: string, plan?: string, codexBin?: string): Promise<SyncReport>;

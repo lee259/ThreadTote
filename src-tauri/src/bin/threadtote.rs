@@ -28,6 +28,8 @@ enum Action {
     Inventory,
     /// Read a selected Codex memory file. Output contains private text.
     PreviewMemory { path: String },
+    /// Preview the portable contents of a Codex configuration file before export.
+    PreviewConfiguration { path: String },
     /// Open a local migration bundle in ThreadTote Desktop on macOS.
     Open { bundle: PathBuf },
     /// Check for a newer release. Use --apply to replace a standalone installation.
@@ -60,6 +62,17 @@ enum Action {
         identity: Option<PathBuf>,
         #[arg(long)]
         dest: PathBuf,
+        #[arg(long, value_name = "PLAN_ID")]
+        apply: Option<String>,
+        /// Relink an absolute source reference to a file already on this device.
+        #[arg(long, value_name = "SOURCE=FILE")]
+        relink: Vec<String>,
+    },
+    /// Preview, activate, or roll back settings in an isolated restore folder.
+    Configuration {
+        dest: PathBuf,
+        #[arg(value_enum)]
+        action: migration::ConfigurationAction,
         #[arg(long, value_name = "PLAN_ID")]
         apply: Option<String>,
     },
@@ -110,6 +123,15 @@ struct Pick {
     /// Include the Git workspace and history reachable from its current commit.
     #[arg(long)]
     project: Option<PathBuf>,
+    /// Include another Git workspace. Repeat to add more.
+    #[arg(long = "workspace")]
+    workspaces: Vec<PathBuf>,
+    /// Include an external knowledge file. Repeat to add more.
+    #[arg(long = "knowledge")]
+    knowledge: Vec<PathBuf>,
+    /// Include a portable configuration file, custom agent, or rules file from Codex home.
+    #[arg(long = "configuration")]
+    configuration: Vec<String>,
     /// Include an untracked project file. Repeat to select more files.
     #[arg(long = "project-file", requires = "project")]
     project_files: Vec<String>,
@@ -124,6 +146,9 @@ impl From<Pick> for Selection {
             guidance: pick.guidance,
             memories: pick.memories,
             project: pick.project,
+            workspaces: pick.workspaces,
+            knowledge: pick.knowledge,
+            configuration: pick.configuration,
             project_files: pick.project_files,
         }
     }
@@ -137,6 +162,7 @@ fn run(cli: Cli) -> migration::Result<Value> {
     match cli.command {
         Action::Inventory => migration::inventory(roots()?),
         Action::PreviewMemory { path } => migration::preview_item(roots()?, migration::PreviewCategory::Memories, &path),
+        Action::PreviewConfiguration { path } => migration::preview_item(roots()?, migration::PreviewCategory::Configuration, &path),
         Action::Open { bundle } => handoff::open_bundle(bundle),
         Action::Update { apply: true } => update::apply_cli(),
         Action::Update { apply: false } => Ok(serde_json::to_value(update::check(update::Product::Cli)?)?),
@@ -164,7 +190,15 @@ fn run(cli: Cli) -> migration::Result<Value> {
             identity,
             dest,
             apply,
-        } => migration::restore(bundle, identity, dest, apply.as_deref()),
+            relink,
+        } => {
+            let relinks = relink.into_iter().map(|mapping| {
+                let (source, target) = mapping.split_once('=').ok_or("Use SOURCE=FILE for each reference")?;
+                Ok((source.to_owned(), PathBuf::from(target)))
+            }).collect::<migration::Result<_>>()?;
+            migration::restore_with_relinks(bundle, identity, dest, apply.as_deref(), relinks)
+        }
+        Action::Configuration { dest, action, apply } => migration::manage_configuration(dest, action, apply.as_deref()),
         Action::Sync {
             bundle,
             identity,

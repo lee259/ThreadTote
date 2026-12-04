@@ -2,7 +2,7 @@ import { currentLanguage, translate } from "../i18n/i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, Pick, RestoreReport, SessionVerification, SyncReport, UpdateStatus } from "./protocol";
+import type { ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, Pick, RestoreReport, SessionVerification, SyncReport, UpdateStatus } from "./protocol";
 
 const t = (message: string) => translate(currentLanguage(), message);
 const pickers: Record<Pick, () => Promise<string | null>> = {
@@ -11,6 +11,8 @@ const pickers: Record<Pick, () => Promise<string | null>> = {
   identity: () => open({ title: t("Choose receiving private key"), multiple: false }),
   destination: () => save({ title: t("Set a new restore folder"), defaultPath: "Agent-Recovery" }),
   syncDestination: () => open({ title: t("Select existing restore folder"), directory: true, multiple: false }),
+  knowledge: () => open({ title: t("Choose a knowledge file"), multiple: false }),
+  reference: () => open({ title: t("Choose a replacement file"), multiple: false }),
   codex: () => open({ title: t("Select Codex CLI executable"), multiple: false }),
 };
 
@@ -44,8 +46,10 @@ export const desktop: Desktop = {
     const identity = await save({ title: t("Save the receiving private key"), defaultPath: "threadtote.key" });
     return identity ? invoke<{ identity: string; recipient: string }>("generate_key", { identity }) : null;
   },
-  restore: (bundle, identity, dest, approvedPlan) => invoke<RestoreReport>("restore", { bundle, identity, dest, approvedPlan }),
-  openRestoredProject: dest => invoke<void>("open_restored_project", { dest }),
+  restore: (bundle, identity, dest, approvedPlan, relinks) => invoke<RestoreReport>("restore", { bundle, identity, dest, approvedPlan, relinks }),
+  openRestoredProject: (dest, index) => invoke<void>("open_restored_project", { dest, index }),
+  loadRestoreReport: dest => invoke<RestoreReport>("load_restore_report", { dest }),
+  manageConfiguration: (dest, action, approvedPlan) => invoke<ConfigurationPlan>("manage_configuration", { dest, action, approvedPlan }),
   verifyRestoredSessions: (dest, codexBin) => invoke<SessionVerification>("verify_restored_sessions", { dest, codexBin }),
   verifyRestoredMemories: (dest, codexBin) => invoke<MemoryVerification>("verify_restored_memories", { dest, codexBin }),
   syncSessions: (bundle, identity, dest, approvedPlan, codexBin) =>
