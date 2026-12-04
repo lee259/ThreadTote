@@ -1,6 +1,7 @@
+import "./settings.css";
 import { Modal, SegmentedControl, useMantineColorScheme } from "@mantine/core";
-import { IconMonitor, IconMoon, IconSettings, IconSun } from "./icons";
-import { useLanguage, type Language } from "./i18n";
+import { IconMonitor, IconMoon, IconSettings, IconSun } from "../shared/icons";
+import { useLanguage, type Language } from "../i18n/i18n";
 
 interface SettingsModalProps {
   opened: boolean;

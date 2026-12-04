@@ -1,4 +1,4 @@
-import { currentLanguage, translate } from "./i18n";
+import { currentLanguage, translate } from "../i18n/i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { Desktop, ExportPreview, Inventory, ItemPreview, Pick, RestoreReport, SessionVerification, SyncReport } from "./protocol";

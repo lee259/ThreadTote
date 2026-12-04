@@ -1,16 +1,16 @@
-import { useLanguage } from "./i18n";
+import "./export.css";
+import { useLanguage } from "../i18n/i18n";
 import { Button, Checkbox, Textarea, TextInput } from "@mantine/core";
 import { type RefObject, useMemo, useState } from "react";
 import { ItemPreviewModal, type PreviewItem } from "./ItemPreviewModal";
 import {
   CATEGORIES,
   type CategoryKey,
+  type ExportSelectionState,
   isValidRecipient,
-  parentPath,
   parseExtraProjectFiles,
-  parseSessionPath,
-  pathName,
-} from "./format";
+} from "./selection";
+import { parentPath, parseSessionPath, pathName } from "../shared/format";
 import {
   IconAlertTriangle,
   IconArrowLeft,
@@ -29,10 +29,8 @@ import {
   IconSearch,
   IconSparkles,
   IconTrash,
-} from "./icons";
-import type { Desktop, ExportPreview, Inventory, ItemPreview, Selection } from "./protocol";
-
-export type ExportSelectionState = Pick<Inventory, CategoryKey>;
+} from "../shared/icons";
+import type { Desktop, ExportPreview, Inventory, ItemPreview, Selection } from "../tauri/protocol";
 
 export interface ExportViewProps {
   inventory: Inventory;

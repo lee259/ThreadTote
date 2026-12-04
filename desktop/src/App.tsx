@@ -1,18 +1,14 @@
-import { LanguageProvider, useLanguage } from "./i18n";
+import { LanguageProvider, useLanguage } from "./i18n/i18n";
 import "@mantine/core/styles.css";
 import "./app.css";
 import { MantineProvider, createTheme } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
-import { ExportView, type ExportSelectionState } from "./ExportView";
-import { KeyModal } from "./KeyModal";
-import { RestoreView } from "./RestoreView";
-import { SettingsModal } from "./SettingsModal";
-import { SyncView } from "./SyncView";
-import {
-  type CategoryKey,
-  SYNC_DESTINATION_KEY,
-  parseExtraProjectFiles,
-} from "./format";
+import { ExportView } from "./export/ExportView";
+import { useExportFlow } from "./export/useExportFlow";
+import { KeyModal } from "./security/KeyModal";
+import { RestoreView } from "./restore/RestoreView";
+import { SettingsModal } from "./settings/SettingsModal";
+import { SyncView } from "./sync/SyncView";
 import {
   IconAlertTriangle,
   IconCheck,
@@ -23,24 +19,15 @@ import {
   IconSettings,
   IconSync,
   IconTransfer,
-} from "./icons";
-import { desktop } from "./native";
+} from "./shared/icons";
+import { desktop } from "./tauri/native";
 import type {
-  ExportPreview,
-  Inventory,
   RestoreReport,
-  Selection,
   SessionVerification,
   SyncReport,
-} from "./protocol";
+} from "./tauri/protocol";
 
-const emptySelection: ExportSelectionState = {
-  sessions: [],
-  artifacts: [],
-  skills: [],
-  guidance: [],
-};
-const emptyInventory: Inventory = { ...emptySelection, session_projects: [] };
+const SYNC_DESTINATION_KEY = "agent-move.last-sync-destination";
 
 const theme = createTheme({
   primaryColor: "blue",
@@ -60,19 +47,6 @@ export function App() {
   const [view, setView] = useState<View>("export");
   const [keyModalOpen, setKeyModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-
-  const [inventory, setInventory] = useState<Inventory>(emptyInventory);
-  const [selected, setSelected] = useState<ExportSelectionState>(emptySelection);
-  const [query, setQuery] = useState("");
-  const [project, setProject] = useState<string>();
-  const [extras, setExtras] = useState("");
-  const [encrypt, setEncrypt] = useState(false);
-  const [recipient, setRecipient] = useState("");
-  const [exportPreview, setExportPreview] = useState<{
-    selection: Selection;
-    plan: ExportPreview;
-  }>();
-  const exportHeading = useRef<HTMLHeadingElement>(null);
 
   const [generatedRecipient, setGeneratedRecipient] = useState("");
   const [generatedIdentity, setGeneratedIdentity] = useState("");
@@ -97,12 +71,6 @@ export function App() {
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
 
   const disabled = Boolean(busy || picking);
-  const selectedCount =
-    selected.skills.length +
-    selected.sessions.length +
-    selected.artifacts.length +
-    selected.guidance.length +
-    Number(Boolean(project));
 
   async function work(
     label: string,
@@ -130,40 +98,15 @@ export function App() {
     }
   }
 
-  function scan() {
-    return work(t("Scanning local data…"), async () => {
-      const items = await desktop.inventory();
-      setInventory(items);
-      setSelected(old => ({
-        skills: old.skills.filter(item => items.skills.includes(item)),
-        sessions: old.sessions.filter(item => items.sessions.includes(item)),
-        artifacts: old.artifacts.filter(item => items.artifacts.includes(item)),
-        guidance: old.guidance.filter(item => items.guidance.includes(item)),
-      }));
-      setExportPreview(undefined);
-    });
-  }
-
-  useEffect(() => {
-    void scan();
-  }, []);
+  const { selectedCount, viewProps: exportViewProps } = useExportFlow({
+    disabled,
+    work,
+    notify: text => setNotice({ text }),
+  });
 
   useEffect(() => {
     syncHeading.current?.focus({ preventScroll: true });
   }, [syncPreview, syncResult, syncError]);
-
-  useEffect(() => {
-    exportHeading.current?.focus({ preventScroll: true });
-  }, [exportPreview]);
-
-  function currentSelection(): Selection {
-    return {
-      ...selected,
-      guidance: selected.guidance.length > 0,
-      project,
-      projectFiles: project ? parseExtraProjectFiles(extras) : [],
-    };
-  }
 
   function setRestorePath(key: keyof typeof paths, value: string) {
     setPaths(previous => ({ ...previous, [key]: value }));
@@ -262,30 +205,6 @@ export function App() {
       },
       { onError: setSyncError },
     );
-  }
-
-  function toggleFile(key: CategoryKey, file: string, checked: boolean) {
-    setSelected(old => ({
-      ...old,
-      [key]: checked
-        ? old[key].includes(file)
-          ? old[key]
-          : [...old[key], file]
-        : old[key].filter(value => value !== file),
-    }));
-    setExportPreview(undefined);
-  }
-
-  function batchSetFiles(key: CategoryKey, files: string[]) {
-    setSelected(old => ({ ...old, [key]: files }));
-    setExportPreview(undefined);
-  }
-
-  function clearAllSelection() {
-    setSelected(emptySelection);
-    setProject(undefined);
-    setExtras("");
-    setExportPreview(undefined);
   }
 
   return (
@@ -414,78 +333,7 @@ export function App() {
           </div>
         )}
 
-        {view === "export" && (
-          <ExportView
-            inventory={inventory}
-            selected={selected}
-            query={query}
-            project={project}
-            extras={extras}
-            encrypt={encrypt}
-            recipient={recipient}
-            exportPreview={exportPreview}
-            exportHeading={exportHeading}
-            disabled={disabled}
-            onQueryChange={setQuery}
-            onToggleFile={toggleFile}
-            onBatchSetFiles={batchSetFiles}
-            onClearAll={clearAllSelection}
-            onPickProject={() =>
-              void work(
-                t("Waiting for a project…"),
-                async () => {
-                  const path = await desktop.pick("project");
-                  if (path) {
-                    setProject(path);
-                    setExtras("");
-                    setExportPreview(undefined);
-                  }
-                },
-                { isPicker: true },
-              )
-            }
-            onIncludeProject={path => {
-              setProject(path);
-              setExtras("");
-              setExportPreview(undefined);
-            }}
-            onRemoveProject={() => {
-              setProject(undefined);
-              setExtras("");
-              setExportPreview(undefined);
-            }}
-            onExtrasChange={value => {
-              setExtras(value);
-              setExportPreview(undefined);
-            }}
-            onEncryptChange={setEncrypt}
-            onRecipientChange={setRecipient}
-            onScan={() => void scan()}
-            onPreviewItem={desktop.previewItem}
-            onPreview={() =>
-              void work(t("Preparing the export preview…"), async () => {
-                const selection = currentSelection();
-                setExportPreview({
-                  selection,
-                  plan: await desktop.previewExport(selection),
-                });
-              })
-            }
-            onBackToSelect={() => setExportPreview(undefined)}
-            onSave={() =>
-              void work(t("Exporting the bundle…"), async () => {
-                if (!exportPreview) return;
-                const result = await desktop.saveExport(
-                  exportPreview.selection,
-                  encrypt ? recipient.trim() : undefined,
-                );
-                if (result) {
-                  setNotice({ text: t("Bundle saved\n{0}", result.bundle) });
-                }
-              })
-            }
-          />
-        )}
+        {view === "export" && <ExportView {...exportViewProps} />}
 
         {view === "restore" && (
           <RestoreView

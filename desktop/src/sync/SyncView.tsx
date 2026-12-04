@@ -1,8 +1,9 @@
-import { useLanguage } from "./i18n";
+import "./sync.css";
+import { useLanguage } from "../i18n/i18n";
 import { Button, CopyButton } from "@mantine/core";
 import { type RefObject, useState } from "react";
-import { RouteCard } from "./RouteCard";
-import { SYNC_LABELS, SYNC_ORDER, parseSessionPath } from "./format";
+import { RouteCard } from "../shared/RouteCard";
+import { parseSessionPath } from "../shared/format";
 import {
   IconAlertTriangle,
   IconCheck,
@@ -12,8 +13,26 @@ import {
   IconRefresh,
   IconSync,
   IconTerminal,
-} from "./icons";
-import type { SyncReport } from "./protocol";
+} from "../shared/icons";
+import type { SyncReport } from "../tauri/protocol";
+
+const SYNC_LABELS: Record<SyncReport["sessions"][number]["action"], string> = {
+  new: "New session",
+  fast_forward: "Update session",
+  unchanged: "Already synced",
+  target_ahead: "Destination is ahead",
+  conflict: "Conflict, destination kept",
+  unmapped: "Could not map work directory",
+};
+
+const SYNC_ORDER = [
+  "conflict",
+  "unmapped",
+  "target_ahead",
+  "new",
+  "fast_forward",
+  "unchanged",
+] as const;
 
 export interface SyncViewProps {
   bundlePath: string;

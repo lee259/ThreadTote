@@ -1,6 +1,7 @@
-import { useLanguage } from "./i18n";
+import "./restore.css";
+import { useLanguage } from "../i18n/i18n";
 import { Button, CopyButton } from "@mantine/core";
-import { RouteCard } from "./RouteCard";
+import { RouteCard } from "../shared/RouteCard";
 import {
   IconAlertTriangle,
   IconCheck,
@@ -8,8 +9,8 @@ import {
   IconRefresh,
   IconRestore,
   IconTerminal,
-} from "./icons";
-import type { RestoreReport, SessionVerification } from "./protocol";
+} from "../shared/icons";
+import type { RestoreReport, SessionVerification } from "../tauri/protocol";
 
 export interface RestoreViewProps {
   paths: { bundle: string; identity: string; destination: string };

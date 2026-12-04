@@ -2,11 +2,11 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Desktop, SyncReport } from "./protocol";
-import { DesktopApp } from "./app";
-import { desktop } from "./native";
+import type { Desktop, SyncReport } from "./tauri/protocol";
+import { DesktopApp } from "./App";
+import { desktop } from "./tauri/native";
 
-vi.mock("./native", () => ({
+vi.mock("./tauri/native", () => ({
   desktop: {
     inventory: vi.fn(),
     pick: vi.fn(),
@@ -354,6 +354,30 @@ describe("桌面迁移", () => {
     expect(api.previewExport).toHaveBeenLastCalledWith(
       expect.objectContaining({ skills: ["keep-skill", "skip-skill"] }),
     );
+  });
+
+  it("切换页面后保留导出预览，保存时沿用原选择", async () => {
+    const user = userEvent.setup();
+    api.previewExport.mockResolvedValue({
+      files: ["shared/skills/keep-skill/SKILL.md"],
+      project: null,
+      project_tracked_files: [],
+      project_tracked_changes: [],
+    });
+    api.saveExport.mockResolvedValue({ bundle: "/tmp/selected.zip" });
+    render(<DesktopApp />);
+
+    await user.click(await screen.findByRole("checkbox", { name: "keep-skill" }));
+    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
+    await screen.findByText("shared/skills/keep-skill/SKILL.md");
+    await user.click(screen.getByRole("button", { name: "导入并恢复" }));
+    await user.click(screen.getByRole("button", { name: /^导出工作环境/ }));
+    await user.click(screen.getByRole("button", { name: "保存迁移包" }));
+
+    expect(api.inventory).toHaveBeenCalledTimes(1);
+    expect(api.previewExport).toHaveBeenCalledTimes(1);
+    expect(api.saveExport).toHaveBeenCalledWith(api.previewExport.mock.calls[0]![0], undefined);
+    await screen.findByText(/已保存迁移包/);
   });
 
   it("普通迁移包直接预览并恢复，无需私钥", async () => {

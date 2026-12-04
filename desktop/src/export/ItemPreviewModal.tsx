@@ -1,8 +1,8 @@
-import { useLanguage } from "./i18n";
+import { useLanguage } from "../i18n/i18n";
 import { Modal, Stack, Text } from "@mantine/core";
 import { useState } from "react";
-import type { CategoryKey } from "./format";
-import type { ItemPreview } from "./protocol";
+import type { CategoryKey } from "./selection";
+import type { ItemPreview } from "../tauri/protocol";
 
 export interface PreviewItem {
   category: CategoryKey;

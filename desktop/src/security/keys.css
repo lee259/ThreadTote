@@ -1,0 +1,23 @@
+.key-result-box {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+}
+
+.key-saved-path {
+  display: grid;
+  gap: 3px;
+}
+
+.key-saved-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.key-saved-path code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--ink-muted);
+}
