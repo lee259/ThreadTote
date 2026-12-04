@@ -87,6 +87,16 @@ threadtote restore move.age --identity migration.key --dest restored --apply
 - 恢复结果的 `project_directory`、`codex_home` 和 `continue_command` 指向恢复出的环境。运行 `verify` 后，从 `verified[].resume_command` 取得对应会话的续用命令。Windows 上在 PowerShell 中运行这些命令。
 - 验证失败、同步部分写入失败或同步后的验证无法完成时，CLI 保留 JSON 报告并返回退出码 `3`。仅归档或同步有冲突时，查看报告中的逐项结果。
 
+### 在 Codex 中使用 CLI
+
+[ThreadTote Skill](skills/threadtote/SKILL.md) 可以帮你找会话、预览导出或恢复，并找到对应的续用命令。先安装 CLI，再在要使用的项目目录里运行下面的命令，把路径替换为 ThreadTote 的本地仓库路径。
+
+```sh
+gh skill install /path/to/threadtote threadtote --from-local --agent codex --scope project
+```
+
+在 Codex 里试一句：`$threadtote 帮我导出这个 Git 项目的 Codex 会话，先给我看预览。`
+
 ## 手动单向同步会话
 
 首次导入时正常恢复到新目录。来源电脑继续工作后，重新导出所选会话，把迁移包交给接收电脑。在接收端打开「同步会话」，选择或沿用上次的恢复目录，先预览，再确认。同步只处理迁移包中的会话。

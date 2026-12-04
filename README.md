@@ -71,6 +71,16 @@ Use repeatable `--session`, `--artifact`, or `--skill` flags to select items. `-
 
 Commands produce JSON. Export previews include `session_plan` with archive-only items and suggested project paths where available. Restore returns the project location and `continue_command`. Exit code 3 means a verification or sync step reported a failure while still returning a JSON report.
 
+### Use the CLI with Codex
+
+The [ThreadTote skill](skills/threadtote/SKILL.md) guides Codex through selecting sessions, previewing an export or restore, and finding the resume command. Install the CLI first, then install the skill from a local checkout into the project where you want to use it:
+
+```sh
+gh skill install /path/to/threadtote threadtote --from-local --agent codex --scope project
+```
+
+In Codex, try `$threadtote Export the Codex session for this Git project. Show me the preview first.`
+
 ## What moves
 
 - **Codex sessions.** Preview the first message before selecting a session. If the destination can map the working directory, you can verify the restored history with Codex and copy a resume command. Sessions without a mapping are preserved as originals.
