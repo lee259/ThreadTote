@@ -66,6 +66,7 @@ jobs:
           rustup default stable-x86_64-pc-windows-msvc
       - run: pnpm install --frozen-lockfile
       - name: Build the signed Windows x64 installer
+        if: github.event_name != 'push'
         shell: pwsh
         run: |
           $key = Join-Path $env:RUNNER_TEMP 'threadtote-verify.key'
@@ -75,6 +76,21 @@ jobs:
           $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw $key
           $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
           pnpm build:desktop:release
+      - name: Build the Windows release installer with the public update key
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $pubkey = (Get-Content -Raw src-tauri/updater.pub).Trim()
+          $config = Join-Path $env:RUNNER_TEMP 'threadtote-updater.json'
+          @{ plugins = @{ updater = @{ pubkey = $pubkey } } } | ConvertTo-Json -Depth 5 |
+            Set-Content -Path $config -Encoding utf8NoBOM
+          pnpm build:desktop --bundles nsis --ci --config $config -- --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bundles = Join-Path $PWD 'src-tauri/target/release/bundle'
+          $assets = New-Item -ItemType Directory -Force (Join-Path $bundles 'release-assets')
+          $source = Join-Path $bundles "nsis/ThreadTote_${version}_x64-setup.exe"
+          Copy-Item $source (Join-Path $assets.FullName "ThreadTote-${version}-windows-x64-setup.exe")
       - name: Smoke-test the NSIS installation
         shell: pwsh
         run: |
@@ -86,3 +102,15 @@ jobs:
           if ($result.ExitCode -ne 0) { throw "NSIS exited with code $($result.ExitCode)" }
           $app = Get-Item (Join-Path $destination 'threadtote-desktop.exe')
           if ($app.VersionInfo.ProductVersion -ne $version) { throw 'Wrong installed app version' }
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            $pubkey = (Get-Content -Raw src-tauri/updater.pub).Trim()
+            $binary = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($app.FullName))
+            if (!$binary.Contains($pubkey)) { throw 'Missing production updater public key' }
+          }
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: windows-x64-release-installer
+          path: src-tauri/target/release/bundle/release-assets/*-windows-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 7

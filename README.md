@@ -33,12 +33,13 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-Download the desktop app or the standalone CLI from the [v0.3.1 macOS release](https://github.com/lee259/ThreadTote/releases/tag/v0.3.1). The desktop app and CLI use the same bundle format.
+Download the desktop app or the standalone CLI from the [v0.3.2 release](https://github.com/lee259/ThreadTote/releases/tag/v0.3.2). The desktop app and CLI use the same bundle format.
 
 | Download | Install |
 | --- | --- |
-| `ThreadTote-0.3.1-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
-| `threadtote-0.3.1-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable somewhere on your `PATH`. |
+| `ThreadTote-0.3.2-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
+| `ThreadTote-0.3.2-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
+| `threadtote-0.3.2-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable somewhere on your `PATH`. |
 
 ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**.
 
@@ -195,7 +196,9 @@ In-app desktop updates support Apple Silicon Macs and Windows x64 and follow the
 
 ### Build a signed desktop release
 
-Run `pnpm build:desktop:release` on both an Apple Silicon Mac and a Windows x64 host. Set `TAURI_UPDATER_PUBLIC_KEY` to the contents of the project's Tauri updater public key, and set `TAURI_SIGNING_PRIVATE_KEY` to its matching private key or key file. Use `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` when the key is password-protected. Use the same key for both hosts and future releases.
+Use the public updater key in `src-tauri/updater.pub` for both platforms and future releases. Run `pnpm build:desktop:release` with its contents in `TAURI_UPDATER_PUBLIC_KEY` and the matching private key or key file in `TAURI_SIGNING_PRIVATE_KEY`. Use `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` when the key is password-protected.
+
+On pushes to `main`, Verify also builds and smoke-tests a Windows installer with the production public key and uploads it as `windows-x64-release-installer`. The maintainer can download that artifact and create its Tauri `.sig` locally with `pnpm exec tauri signer sign --app-version <version> <installer>`, using `TAURI_SIGNING_PRIVATE_KEY_PATH` for the local private key file.
 
 Collect both hosts' `release/bundle/release-assets` outputs in one folder. From the repository root, run `pnpm build:desktop:manifest <asset-directory>`. The resulting `latest.json` lists both platforms. Upload it with the DMG, the macOS updater archive, the Windows `ThreadTote-<version>-windows-x64-setup.exe`, and both updater `.sig` files to the matching `v<version>` release. Publish the release once all assets are present because the updater reads them from GitHub's latest stable release.
 

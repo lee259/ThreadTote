@@ -35,10 +35,11 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-桌面端和独立 CLI 可从 [v0.3.1 macOS 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.3.1) 下载，两者可以互读迁移包。
+桌面端和独立 CLI 可从 [v0.3.2 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.3.2) 下载，两者可以互读迁移包。
 
-- **桌面端**下载 `ThreadTote-0.3.1-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
-- **CLI** 下载 `threadtote-0.3.1-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`。也可以把 `threadtote` 移到 `PATH` 中使用。
+- **macOS 桌面端**下载 `ThreadTote-0.3.2-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
+- **Windows 桌面端**运行 `ThreadTote-0.3.2-windows-x64-setup.exe`，安装到当前用户。
+- **macOS CLI** 下载 `threadtote-0.3.2-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`。也可以把 `threadtote` 移到 `PATH` 中使用。
 
 下载安装包无需 Node.js 或 Rust。迁移 Git 项目时需要本机 Git。续接会话时，请在新设备安装对应的 Agent。Release 同时提供 `SHA256SUMS`，可用 `shasum -a 256` 计算下载文件的摘要，与清单核对。
 
@@ -223,7 +224,9 @@ Codex 迁移包会恢复到新的隔离目录。受支持的本地图片和 Mark
 
 ### 构建签名桌面发行包
 
-分别在 Apple Silicon Mac 和 Windows x64 上运行 `pnpm build:desktop:release`。将 `TAURI_UPDATER_PUBLIC_KEY` 设为项目的 Tauri Updater 公钥内容，将 `TAURI_SIGNING_PRIVATE_KEY` 设为对应的私钥内容或文件路径。私钥设有密码时再设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。两个平台和后续发行版都使用同一套密钥。
+两个平台和后续发行版都使用 `src-tauri/updater.pub` 里的公钥。运行 `pnpm build:desktop:release` 时，将公钥内容放入 `TAURI_UPDATER_PUBLIC_KEY`，将配对的私钥内容或文件路径放入 `TAURI_SIGNING_PRIVATE_KEY`。私钥设有密码时再设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
+
+推送到 `main` 时，Verify 会使用正式公钥构建并测试 Windows 安装器，产物名为 `windows-x64-release-installer`。下载产物后，可在本机通过 `pnpm exec tauri signer sign --app-version <版本> <安装器>` 生成 Tauri 的 `.sig`，并用 `TAURI_SIGNING_PRIVATE_KEY_PATH` 指定本地私钥文件。
 
 把两个平台的 `release/bundle/release-assets` 产物放到同一个目录，从仓库根目录运行 `pnpm build:desktop:manifest <产物目录>`，生成同时包含两个平台的 `latest.json`。将清单、DMG、macOS 更新包、Windows 的 `ThreadTote-<version>-windows-x64-setup.exe` 以及两份更新签名 `.sig` 上传到对应的 `v<version>` 发行版。资产齐全后再发布，应用会从 GitHub 的最新稳定发行版读取清单。
 
