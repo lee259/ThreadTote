@@ -6,6 +6,7 @@ These rules apply to changed React and TypeScript code in `src/` and to the desk
 
 - Keep app navigation, global shortcuts, and app-level coordination in the app shell. Place export, restore, and sync workflows in their feature directories. A feature should own its input changes, preview, confirmation, retry, and result transitions.
 - Put stateful orchestration in a feature hook or a reducer when transitions need coordination. A view renders the state and exposes actions. Keep pure operations such as filtering, sorting, and formatting in render or a focused pure function. Use a shared module when behavior is genuinely shared between features.
+- When a view gains a distinct responsibility, such as selecting items, presenting a preview, or displaying verification results, give it a feature-local component with the inputs and actions it needs. Keep the workflow's state with its existing owner. `pnpm check:frontend` flags production TSX files over 450 lines for review of their responsibilities.
 - Review the affected flow end to end. A new restore or sync action should have an identifiable owner for the request and the resulting state. File length alone is insufficient evidence for a refactor.
 
 Sources: [React, Thinking in React](https://react.dev/learn/thinking-in-react), [Custom Hooks](https://react.dev/learn/reusing-logic-with-custom-hooks), [Extracting State Logic into a Reducer](https://react.dev/learn/extracting-state-logic-into-a-reducer).
@@ -39,3 +40,10 @@ Sources: [Tauri, Calling Rust from the Frontend](https://v2.tauri.app/develop/ca
 - Run `pnpm test` and `pnpm build`. For changes to native interaction, record the actual desktop checks performed. A simulated DOM check covers React behavior only.
 
 Sources: [Mantine, Styles API](https://mantine.dev/styles/styles-api/), [Testing Library, Guiding Principles](https://testing-library.com/docs/guiding-principles/), [Queries](https://testing-library.com/docs/queries/about/), [ThreadTote desktop design](../../DESIGN.md).
+
+## TT-FE-06 · Reuse UI primitives and scope styles to their owners
+
+- Use Mantine for standard controls that match the interaction. Style them with the existing semantic tokens and the Styles API. Preserve the behavior the control needs, including selection, disabled states, and keyboard focus.
+- Use the decorative Lucide components in [the shared icon module](../../src/shared/icons.tsx). Add missing Lucide glyphs there and give icon-only controls a localized accessible name on the control. Import SVG artwork as an asset.
+- Put component styles in `*.module.css` alongside their owners. Load theme tokens, shared layout styles, and Mantine's base stylesheet from `App.tsx`. Use refs, semantic attributes, or stable IDs for behavior such as focusing an input from a keyboard shortcut.
+- Run `pnpm check:frontend` locally. The Verify workflow enforces the JSX, icon import, and stylesheet import rules.

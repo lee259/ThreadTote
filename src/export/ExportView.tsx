@@ -1,7 +1,11 @@
-import "./export.css";
-import { DependencyPanel } from "../restore/DependencyPanel";
+import workbenchStyles from "./ExportWorkbench.module.css";
+import { ExportCategoryPanel } from "./ExportCategoryPanel";
+import { ExportPreviewPanel } from "./ExportPreviewPanel";
+import { ExportProjectPanel } from "./ExportProjectPanel";
+import { ExportSelectionSummary } from "./ExportSelectionSummary";
+import { ExportSessionGroups } from "./ExportSessionGroups";
 import { useLanguage } from "../i18n/i18n";
-import { Button, Checkbox, NativeSelect, Tabs, Textarea, TextInput } from "@mantine/core";
+import { Button, Checkbox, NativeSelect, Tabs, TextInput } from "@mantine/core";
 import { type RefObject, useEffect, useMemo, useState } from "react";
 import { ItemPreviewModal, type PreviewItem } from "./ItemPreviewModal";
 import {
@@ -11,20 +15,8 @@ import {
   isValidRecipient,
   parseExtraProjectFiles,
 } from "./selection";
-import { formatSize, parentPath, parseSessionPath, pathName } from "../shared/format";
-import {
-  IconAlertTriangle,
-  IconChevronDown,
-  IconChevronRight,
-  IconClose,
-  IconFolder,
-  IconGitBranch,
-  IconLock,
-  IconPackage,
-  IconRefresh,
-  IconSearch,
-  IconTrash,
-} from "../shared/icons";
+import { parseSessionPath } from "../shared/format";
+import { IconRefresh } from "../shared/icons";
 import type { Agent, Desktop, ExportPreview, Inventory, ItemPreview, Selection } from "../tauri/protocol";
 
 export interface ExportViewProps {
@@ -64,59 +56,6 @@ export interface ExportViewProps {
 }
 
 type ExportTab = CategoryKey | "project";
-
-function PreviewFileGroup({
-  label,
-  paths,
-  collapsible,
-  tone,
-}: {
-  label: string;
-  paths: string[];
-  collapsible?: boolean;
-  tone?: "warning";
-}) {
-  const [open, setOpen] = useState(!collapsible);
-  if (!paths.length) return null;
-
-  return (
-    <section className="review-group">
-      <div className="review-group-head">
-        {collapsible ? (
-          <button
-            type="button"
-            className="disclosure-btn"
-            aria-expanded={open}
-            onClick={() => setOpen(prev => !prev)}
-          >
-            {open ? <IconChevronDown size={15} /> : <IconChevronRight size={15} />}
-            <span>{label}</span>
-            <span className="pill" data-tone="neutral">
-              {paths.length}
-            </span>
-          </button>
-        ) : (
-          <div className="review-group-title">
-            <h3>{label}</h3>
-            <span className="pill" data-tone={tone ?? "neutral"}>
-              {paths.length}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {open && (
-        <ul className="mono-file-list" aria-label={label}>
-          {paths.map((path, index) => (
-            <li key={`${index}:${path}`} className="mono">
-              {path}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
 
 export function ExportView({
   agent,
@@ -210,7 +149,7 @@ export function ExportView({
   function previewButton(item: PreviewItem) {
     return (
       <Button
-        className="item-preview-button"
+        className={workbenchStyles.itemPreviewButton}
         size="compact-xs"
         variant="subtle"
         color="gray"
@@ -229,6 +168,7 @@ export function ExportView({
       inventory.session_projects
         .map(group => ({
           ...group,
+          key: group.project === null ? "unknown" : `project-${encodeURIComponent(group.project)}`,
           sessions: [...(
             !search || group.project?.toLowerCase().includes(search)
               ? group.sessions
@@ -270,7 +210,7 @@ export function ExportView({
       : undefined;
 
   const encryptionControls = (
-    <div className="encrypt-block">
+    <div className={workbenchStyles.encryptBlock}>
       <Checkbox
         label={t("Encrypt with the recipient’s public key")}
         checked={encrypt}
@@ -292,142 +232,43 @@ export function ExportView({
   );
 
   if (exportPreview) {
-    const archiveOnly = exportPreview.plan.session_plan?.filter(item => item.status === "archive_only") ?? [];
-    const suggestedProjects = Array.from(new Set(archiveOnly.flatMap(
-      item => item.suggested_project ? [item.suggested_project] : [],
-    )));
-    return (
-      <section className="view-shell" aria-label={t("Export workspace")}>
-        <header className="view-head">
-          <div className="view-head-copy">
-            <h1>{t("Export workspace")}</h1>
-          </div>
-        </header>
-
-        <div className="export-review">
-          <div className="review-banner">
-            <span className="route-slot-icon" data-tone="neutral">
-              {encrypt ? <IconLock size={17} /> : <IconPackage size={17} />}
-            </span>
-            <div className="review-banner-text">
-              <h2 tabIndex={-1} ref={exportHeading}>{t("Export preview")}</h2>
-              <span className="view-subtitle">
-                {isClaude ? "Claude Code" : "Codex"} · {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
-              </span>
-            </div>
-            <span className="pill" data-tone="neutral">{t("{0} selected", count)}</span>
-          </div>
-
-          <div className="review-body">
-            {exportPreview.plan.dependencies && <DependencyPanel checklist={exportPreview.plan.dependencies} disabled={disabled} />}
-            {selected.memories.length > 0 && !encrypt && (
-              <div className="inline-note" data-tone="warning">
-                <IconAlertTriangle size={15} />
-                <span>{t("Memory files can contain private information. An encrypted bundle is recommended.")}</span>
-              </div>
-            )}
-            {archiveOnly.length > 0 && (
-              <div className="review-attention">
-                <div className="inline-note" data-tone="warning">
-                  <IconAlertTriangle size={15} />
-                  <span>{t("Sessions without a matching work directory: {0}. Their originals will be archived.", archiveOnly.length)}</span>
-                </div>
-                <PreviewFileGroup label={t("Archive-only sessions")} paths={archiveOnly.map(item => item.path)} collapsible />
-                {suggestedProjects.map(path => (
-                  <Button
-                    key={path}
-                    variant="default"
-                    size="xs"
-                    title={path}
-                    disabled={disabled}
-                    onClick={() => onIncludeProject(path)}
-                  >
-                    <span className="project-action-label">
-                      {project ? t("Add Git project") : t("Include project")} {pathName(path)}
-                    </span>
-                  </Button>
-                ))}
-              </div>
-            )}
-
-            {exportPreview.plan.project && (
-              <section className="review-project-card">
-                <div className="review-project-head">
-                  <IconGitBranch size={15} />
-                  <strong>{t("Git project scope")}</strong>
-                </div>
-                <div className="mono review-project-path">{exportPreview.plan.project}</div>
-                {exportPreview.plan.project_head && (
-                  <div className="mono review-project-path">
-                    {exportPreview.plan.project_branch} · {exportPreview.plan.project_head.slice(0, 12)}
-                  </div>
-                )}
-                <p className="view-subtitle">{t("Includes the current commit and its reachable history.")}</p>
-              </section>
-            )}
-
-            {exportPreview.plan.workspaces?.slice(1).map(workspace => (
-              <section key={workspace.source} className="review-project-card">
-                <strong>{pathName(workspace.source)} · {workspace.branch} · {workspace.head.slice(0, 12)}</strong>
-                <p className="view-subtitle item-preview-path">{workspace.source}</p>
-                <PreviewFileGroup label={t("Tracked project files")} paths={workspace.tracked_files} collapsible />
-                <PreviewFileGroup label={t("Uncommitted tracked changes")} paths={workspace.changes} tone="warning" />
-              </section>
-            ))}
-
-            <PreviewFileGroup label={t("Explicitly selected files")} paths={exportPreview.plan.files}
-              collapsible={exportPreview.plan.files.length > 4} />
-
-            <PreviewFileGroup
-              label={t("Tracked project files")}
-              paths={exportPreview.plan.project_tracked_files.filter(Boolean)}
-              collapsible
-            />
-            <PreviewFileGroup
-              label={t("Uncommitted tracked changes")}
-              paths={exportPreview.plan.project_tracked_changes}
-              tone="warning"
-            />
-          </div>
-
-          <footer className="review-footer">
-            <div className="review-footer-actions">
-              <Button variant="default" disabled={disabled} onClick={onBackToSelect}>{t("Back to selection")}</Button>
-              <Button
-                disabled={disabled || (encrypt && !isValidRecipient(recipient))}
-                onClick={onSave}
-              >
-                {encrypt ? t("Save encrypted bundle") : t("Save bundle")}
-              </Button>
-            </div>
-          </footer>
-        </div>
-      </section>
-    );
+    return <ExportPreviewPanel
+      plan={exportPreview.plan}
+      heading={exportHeading}
+      count={count}
+      project={project}
+      isClaude={isClaude}
+      encrypt={encrypt}
+      recipient={recipient}
+      includesMemories={selected.memories.length > 0}
+      disabled={disabled}
+      onIncludeProject={onIncludeProject}
+      onBackToSelect={onBackToSelect}
+      onSave={onSave}
+    />;
   }
 
   const activeCategory = activeTab === "project" ? null : activeTab;
   const activeFiles = activeCategory ? filteredByCategory[activeCategory] : [];
   const activeSelectedSet = activeCategory ? new Set(selected[activeCategory]) : new Set<string>();
-  const allVisibleSelected =
-    activeFiles.length > 0 && activeFiles.every(file => activeSelectedSet.has(file));
+  const sessionGroups = (activeCategory === "sessions" ? sessionProjects : []).map((group, index) => ({
+    ...group,
+    expanded: Boolean(search) || (toggledGroups[group.key] ?? (sessionProjects.length <= 5 || index < 2)),
+  }));
+
+  function changeExpandedGroups(keys: string[]) {
+    if (search) return;
+    const expanded = new Set(keys);
+    const changed = sessionGroups.find(group => group.expanded !== expanded.has(group.key));
+    if (changed) setToggledGroups(previous => ({ ...previous, [changed.key]: expanded.has(changed.key) }));
+  }
 
   const otherMatches = search
-    ? CATEGORIES.filter(
-        ([key]) => key !== activeTab && filteredByCategory[key].length > 0,
-      )
+    ? CATEGORIES.flatMap(([key, label]) => {
+        const count = filteredByCategory[key].length;
+        return key !== activeTab && count > 0 ? [{ key, label, count }] : [];
+      })
     : [];
-
-  function selectVisibleInCategory() {
-    if (!activeCategory) return;
-    const merged = Array.from(new Set([...selected[activeCategory], ...activeFiles]));
-    onBatchSetFiles(activeCategory, merged);
-  }
-
-  function clearActiveCategory() {
-    if (!activeCategory) return;
-    onBatchSetFiles(activeCategory, []);
-  }
 
   function toggleGroupFiles(groupFiles: string[], allSelectedInGroup: boolean) {
     const current = selected.sessions;
@@ -462,7 +303,7 @@ export function ExportView({
         </div>
       </header>
 
-      <div className="export-workbench">
+      <div className={workbenchStyles.exportWorkbench}>
         <Tabs
           unstyled
           keepMounted={false}
@@ -473,11 +314,11 @@ export function ExportView({
             else if (value === "project") setActiveTab(value);
           }}
           classNames={{
-            root: "export-selector",
-            list: "category-tabs",
-            tab: "category-tab",
-            tabLabel: "category-tab-label",
-            panel: "export-list-area",
+            root: workbenchStyles.exportSelector,
+            list: workbenchStyles.categoryTabs,
+            tab: workbenchStyles.categoryTab,
+            tabLabel: workbenchStyles.categoryTabLabel,
+            panel: workbenchStyles.exportListArea,
           }}
         >
           <Tabs.List aria-label={t("Export categories")}>
@@ -487,9 +328,9 @@ export function ExportView({
               return (
                 <Tabs.Tab key={key} value={key}>
                   <span>{categoryLabel(key, title)}</span>
-                  <span className="tab-count tabular">{visibleCount}</span>
+                  <span className={[workbenchStyles.tabCount, "tabular"].join(" ")}>{visibleCount}</span>
                   {selectedCount > 0 && (
-                    <span className="tab-selected-badge tabular">{selectedCount}</span>
+                    <span className={[workbenchStyles.tabSelectedBadge, "tabular"].join(" ")}>{selectedCount}</span>
                   )}
                 </Tabs.Tab>
               );
@@ -498,7 +339,7 @@ export function ExportView({
             <Tabs.Tab value="project">
               <span>{t("Git project")}</span>
               {project && (
-                <span className="tab-selected-badge">{projects.length}</span>
+                <span className={workbenchStyles.tabSelectedBadge}>{projects.length}</span>
               )}
             </Tabs.Tab>
           </Tabs.List>
@@ -507,472 +348,79 @@ export function ExportView({
             <Tabs.Panel key={key} value={key}>{null}</Tabs.Panel>
           ) : (
             <Tabs.Panel key={key} value={key}>
-              <div className="export-subbar">
-                <div className="export-subbar-left">
-                  <span className="export-subbar-stats">{t("Showing {0} · Selected {1}", activeFiles.length, selected[activeCategory].length)}</span>
-                  <div className="export-subbar-actions">
-                    {selected[activeCategory].length > 0 && (
-                      <Button
-                        size="compact-xs"
-                        variant="subtle"
-                        color="gray"
-                        onClick={clearActiveCategory}
-                      >{t("Clear category")}</Button>
-                    )}
-                    {activeFiles.length > 0 && !allVisibleSelected && (
-                      <Button size="compact-xs" variant="subtle" color="gray" onClick={selectVisibleInCategory}>{t("Select visible")}</Button>
-                    )}
-                  </div>
-                </div>
-                <TextInput
-                  className="export-search-input"
-                  size="xs"
-                  aria-label={t("Filter items")}
-                  placeholder={t("Search by path, project, or name")}
-                  value={query}
-                  leftSection={<IconSearch size={13} />}
-                  rightSection={
-                    query ? (
-                      <button
-                        type="button"
-                        className="icon-clear-btn"
-                        aria-label={t("Clear filter")}
-                        onClick={() => onQueryChange("")}
-                      >
-                        <IconClose size={12} />
-                      </button>
-                    ) : null
-                  }
-                  onKeyDown={event => {
-                    if (event.key === "Escape" && query) {
-                      event.stopPropagation();
-                      onQueryChange("");
-                    }
-                  }}
-                  onChange={event => onQueryChange(event.currentTarget.value)}
-                />
-              </div>
-
-              {isClaude && activeCategory === "sessions" && (
-                <p className="session-group-origin view-subtitle">
-                  {t("Grouped by working directory")}
-                  {inventory.session_root && (
-                    <> · {t("Session source folder")} <code className="mono">{inventory.session_root}</code></>
-                  )}
-                </p>
-              )}
-              <div className="export-scroll">
-                {activeFiles.length === 0 ? (
-                  <div className="empty-state">
-                    <IconSearch size={24} />
-                    <strong>{search ? t("No matching items in this category") : t("No local items in this category")}</strong>
-                    {otherMatches.length > 0 && (
-                      <div className="other-matches">
-                        <span>{t("Matches in other categories:")}</span>
-                        <div className="other-match-chips">
-                          {otherMatches.map(([key, label]) => (
-                            <button
-                              key={key}
-                              type="button"
-                              className="jump-chip"
-                              onClick={() => setActiveTab(key)}
-                            >
-                              {t(label)} ({filteredByCategory[key].length})
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ) : activeCategory === "sessions" ? (
-                  <div className="session-groups">
-                    {sessionProjects.map((group, index) => {
-                      const groupKey = group.project ?? "__unknown__";
-                      const isExpanded = search
-                        ? true
-                        : (toggledGroups[groupKey] ??
-                          (sessionProjects.length <= 5 || index < 2));
-                      const allGroupSelected = group.sessions.every(s =>
-                        activeSelectedSet.has(s),
-                      );
-                      const groupSelectedCount = group.sessions.filter(s =>
-                        activeSelectedSet.has(s),
-                      ).length;
-
-                      return (
-                        <section key={groupKey} className="session-group">
-                          <div className="session-group-head">
-                            <button
-                              type="button"
-                              className="session-group-toggle"
-                              aria-expanded={isExpanded}
-                              onClick={() =>
-                                setToggledGroups(prev => ({
-                                  ...prev,
-                                  [groupKey]: !isExpanded,
-                                }))
-                              }
-                            >
-                              {isExpanded ? (
-                                <IconChevronDown size={15} />
-                              ) : (
-                                <IconChevronRight size={15} />
-                              )}
-                              <IconFolder size={15} className="group-folder-icon" />
-                              <span className="session-group-meta">
-                                <strong className="session-group-name">
-                                  {group.project ? pathName(group.project) : t("Unknown project")}
-                                </strong>
-                                {group.project && (
-                                  <span className="session-group-path mono" title={group.project}>
-                                    {isClaude && <>{t("Working directory")} · </>}{group.project}
-                                  </span>
-                                )}
-                              </span>
-                              <span className="pill" data-tone="neutral">
-                                {groupSelectedCount > 0
-                                  ? `${groupSelectedCount}/${group.sessions.length}`
-                                  : group.sessions.length}
-                              </span>
-                            </button>
-                            <Button
-                              size="compact-xs"
-                              variant="subtle"
-                              color="gray"
-                              onClick={() => toggleGroupFiles(group.sessions, allGroupSelected)}
-                            >
-                              {search
-                                ? (allGroupSelected ? t("Clear group matches") : t("Select group matches"))
-                                : (allGroupSelected ? t("Clear group") : t("Select group"))}
-                            </Button>
-                          </div>
-
-                          {isExpanded && (
-                            <div className="session-group-items">
-                              {group.sessions.map(file => {
-                                const parsed = displaySession(file);
-                                const checked = activeSelectedSet.has(file);
-                                const location = inventory.session_locations?.[file];
-                                return (
-                                  <div
-                                    key={file}
-                                    className="item-row"
-                                    data-checked={checked || undefined}
-                                  >
-                                    <Checkbox
-                                      aria-label={parsed.accessibleName}
-                                      checked={checked}
-                                      onChange={event =>
-                                        onToggleFile(
-                                          "sessions",
-                                          file,
-                                          event.currentTarget.checked,
-                                        )
-                                      }
-                                      label={
-                                        <span className="item-label-stack">
-                                          <span className="item-label-main">
-                                            <span className="item-title tabular" title={parsed.title}>
-                                              {parsed.title}
-                                            </span>
-                                            {parsed.shortId && (
-                                              <span className="item-id mono">{parsed.shortId}</span>
-                                            )}
-                                          </span>
-                                          {parsed.activityLabel && (
-                                            <span className="item-subpath tabular">{parsed.activityLabel}</span>
-                                          )}
-                                          {!isClaude && <span className="item-subpath mono" title={file}>{file}</span>}
-                                          {checked && location && !location.within_codex_home && location.git_root && !projects.includes(location.git_root) && (
-                                            <span className="item-warning">
-                                              {t("Project association needed")}
-                                            </span>
-                                          )}
-                                          {checked && location && !location.within_codex_home && !location.git_root && (
-                                            <span className="item-warning">{t("No Git workspace discovered")}</span>
-                                          )}
-                                        </span>
-                                      }
-                                    />
-                                    {previewButton({
-                                      category: "sessions",
-                                      path: file,
-                                      displayPath: isClaude && inventory.session_root
-                                        ? `${inventory.session_root}/${file.replace(/^projects\//, "")}`
-                                        : undefined,
-                                      name: parsed.title,
-                                      project: group.project,
-                                    })}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </section>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="flat-items-list">
-                    {isClaude && activeCategory === "memories" && (
-                      <p className="view-subtitle">{t("Include the matching Git workspace and MEMORY.md to restore auto memory.")}</p>
-                    )}
-                    {activeFiles.map(file => {
-                      const checked = activeSelectedSet.has(file);
-                      const dir = parentPath(file);
-                      const name = pathName(file);
-                      const memoryBytes = activeCategory === "memories" ? inventory.memory_sizes?.[file] : undefined;
-                      return (
-                        <div
-                          key={file}
-                          className="item-row"
-                          data-checked={checked || undefined}
-                        >
-                          <Checkbox
-                            aria-label={file}
-                            checked={checked}
-                            onChange={event =>
-                              onToggleFile(
-                                activeCategory,
-                                file,
-                                event.currentTarget.checked,
-                              )
-                            }
-                            label={
-                              dir ? (
-                                <span className="item-label-stack">
-                                  <span className="item-title">{name}</span>
-                                  <span className="item-subpath mono" title={file}>
-                                    {file}{memoryBytes !== undefined && ` · ${formatSize(memoryBytes)}`}
-                                  </span>
-                                </span>
-                              ) : (
-                                <span className="item-title">{file}</span>
-                              )
-                            }
-                          />
-                          {previewButton({ category: activeCategory, path: file, name })}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              <ExportCategoryPanel
+                activeCategory={activeCategory}
+                activeFiles={activeFiles}
+                selectedFiles={selected[activeCategory]}
+                query={query}
+                isClaude={isClaude}
+                sessionRoot={inventory.session_root}
+                memorySizes={inventory.memory_sizes}
+                otherMatches={otherMatches}
+                sessionContent={activeCategory === "sessions" ? (
+                  <ExportSessionGroups
+                    sessionGroups={sessionGroups}
+                    isClaude={isClaude}
+                    search={search}
+                    activeSelectedSet={activeSelectedSet}
+                    inventory={inventory}
+                    projects={projects}
+                    changeExpandedGroups={changeExpandedGroups}
+                    toggleGroupFiles={toggleGroupFiles}
+                    onToggleSession={(file, checked) => onToggleFile("sessions", file, checked)}
+                    displaySession={displaySession}
+                    previewButton={previewButton}
+                  />
+                ) : null}
+                onJumpToCategory={setActiveTab}
+                onQueryChange={onQueryChange}
+                onToggleFile={onToggleFile}
+                onBatchSetFiles={onBatchSetFiles}
+                previewButton={previewButton}
+              />
             </Tabs.Panel>
           ))}
-          <Tabs.Panel value="project" className="project-tab-pane">
-            <div className="export-scroll">
-              <div className="project-selector-card">
-                <div className="project-selector-info">
-                  <span className="route-slot-icon" data-tone={project ? "accent" : "neutral"}>
-                    <IconGitBranch size={16} />
-                  </span>
-                  <div className="project-selector-text">
-                    <strong>{project ? pathName(project) : t("No Git project selected")}</strong>
-                    {project ? (
-                      <span className="mono item-subpath" title={project}>
-                        {project}
-                      </span>
-                    ) : (
-                      <span className="view-subtitle">{t("Move a local Git repository with its history and working changes.")}</span>
-                    )}
-                  </div>
-                </div>
-                <div className="project-selector-actions">
-                  <Button size="xs" variant="default" disabled={disabled} onClick={onPickProject}>{project ? t("Add Git project") : t("Choose project")}</Button>
-                  {project && (
-                    <Button
-                      size="xs"
-                      variant="subtle"
-                      color="gray"
-                      disabled={disabled}
-                      onClick={() => project && onRemoveProject(project)}
-                    >{t("Remove")}</Button>
-                  )}
-                </div>
-              </div>
-
-              {projects.slice(1).map(path => (
-                <div key={path} className="project-selector-card">
-                  <div className="project-selector-text">
-                    <strong>{pathName(path)}</strong>
-                    <span className="item-subpath mono" title={path}>{path}</span>
-                  </div>
-                  <Button size="xs" variant="subtle" disabled={disabled} onClick={() => onRemoveProject(path)}>
-                    {t("Remove")}
-                  </Button>
-                </div>
-              ))}
-              <div className="project-scope-notes">
-                <h3>{t("Knowledge files")}</h3>
-                <ul>{knowledge.map(path => (
-                  <li key={path}>
-                    <span className="item-preview-path">{path}</span>{" "}
-                    <Button size="compact-xs" variant="subtle" disabled={disabled}
-                      aria-label={t("Remove {0}", path)} onClick={() => onRemoveKnowledge(path)}>{t("Remove")}</Button>
-                  </li>
-                ))}</ul>
-                <Button size="xs" variant="default" disabled={disabled} onClick={onPickKnowledge}>{t("Add knowledge file")}</Button>
-              </div>
-
-              <div className="project-scope-notes">
-                <h3>{t("What goes in the bundle")}</h3>
-                <ul>
-                  <li>{t("Current commit (HEAD), its reachable history, and the current branch name")}</li>
-                  <li>{t("Staged and unstaged changes to tracked files")}</li>
-                  <li>{t("Git submodules, other branches, and extra worktrees are excluded")}</li>
-                </ul>
-              </div>
-
-              {project && (
-                <div className="project-extras-box">
-                  <div className="project-extras-head">
-                    <span className="pill" data-tone="neutral">{t("Paths entered: {0}", extraPaths.length)}</span>
-                  </div>
-                  <Textarea
-                    label={t("Untracked files in the first project")}
-                    placeholder={t("Enter one path relative to the project per line, such as .env.local")}
-                    autosize
-                    minRows={3}
-                    maxRows={7}
-                    classNames={{ input: "mono" }}
-                    value={extras}
-                    onChange={event => onExtrasChange(event.currentTarget.value)}
-                  />
-                </div>
-              )}
-            </div>
+          <Tabs.Panel value="project">
+            <ExportProjectPanel
+              project={project}
+              projects={projects}
+              knowledge={knowledge}
+              extras={extras}
+              disabled={disabled}
+              extraPathCount={extraPaths.length}
+              onPickProject={onPickProject}
+              onRemoveProject={onRemoveProject}
+              onPickKnowledge={onPickKnowledge}
+              onRemoveKnowledge={onRemoveKnowledge}
+              onExtrasChange={onExtrasChange}
+            />
           </Tabs.Panel>
         </Tabs>
 
-        <aside className="export-inspector" aria-label={t("Selection summary")}>
-          <div className="inspector-head">
-            <div className="inspector-head-title">
-              <h2>{t("Selected items")}</h2>
-            </div>
-            {count > 0 && (
-              <Button
-                size="compact-xs"
-                variant="subtle"
-                color="gray"
-                leftSection={<IconTrash size={12} />}
-                onClick={onClearAll}
-              >{t("Clear all")}</Button>
-            )}
-          </div>
-
-          <div className="inspector-list">
-            {count === 0 ? (
-              <div className="inspector-empty">
-                <span className="view-subtitle">{t("Nothing selected")}</span>
-              </div>
-            ) : (
-              <div className="inspector-groups">
-                {selected.memories.length > 0 && !encrypt && (
-                  <div className="inline-note" data-tone="warning">
-                    <IconAlertTriangle size={15} />
-                    <span>{t("Memory files can contain private information. An encrypted bundle is recommended.")}</span>
-                  </div>
-                )}
-                {projectSuggestions.length > 0 && (
-                  <div className="inline-note" data-tone="warning">
-                    <div className="inspector-suggestions">
-                      <span>{t("Add the suggested projects to resume the selected sessions.")}</span>
-                      {projectSuggestions.map(path => (
-                        <Button key={path} size="compact-xs" variant="subtle" title={path} disabled={disabled}
-                          onClick={() => onIncludeProject(path)}>
-                          <span className="project-action-label">{t("Use {0}", pathName(path))}</span>
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {categories.map(([key, title]) => {
-                  const items = selected[key];
-                  if (!items.length) return null;
-                  return (
-                    <div key={key} className="inspector-group">
-                      <div className="inspector-group-title">
-                        <span>{categoryLabel(key, title)}</span>
-                        <span>{items.length}</span>
-                      </div>
-                      <ul className="inspector-items">
-                        {items.map(item => (
-                          <li key={item} className="inspector-chip">
-                            <span className="inspector-chip-text" title={item}>
-                              {key === "sessions" ? displaySession(item).title : pathName(item)}
-                            </span>
-                            <button
-                              type="button"
-                              className="inspector-remove-btn"
-                              aria-label={t("Remove {0}", item)}
-                              onClick={() => onToggleFile(key, item, false)}
-                            >
-                              <IconClose size={12} />
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  );
-                })}
-
-                {project ? (
-                  <div className="inspector-group">
-                    <div className="inspector-group-title">
-                      <span>{t("Git project")}</span>
-                      <span>{projects.length}</span>
-                    </div>
-                    {projects.map(path => (
-                      <div key={path} className="inspector-chip">
-                        <span className="inspector-chip-text" title={path}>
-                          {pathName(path)}
-                          {path === project && extraPaths.length > 0 && t(" (+{0} untracked)", extraPaths.length)}
-                        </span>
-                        <button type="button" className="inspector-remove-btn"
-                          aria-label={t("Remove {0}", path)} onClick={() => onRemoveProject(path)}>
-                          <IconClose size={12} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-                {knowledge.length > 0 && (
-                  <div className="inspector-group">
-                    <div className="inspector-group-title">
-                      <span>{t("Knowledge files")}</span><span>{knowledge.length}</span>
-                    </div>
-                    {knowledge.map(path => (
-                      <div key={path} className="inspector-chip">
-                        <span className="inspector-chip-text" title={path}>{pathName(path)}</span>
-                        <button type="button" className="inspector-remove-btn"
-                          aria-label={t("Remove {0}", path)} onClick={() => onRemoveKnowledge(path)}>
-                          <IconClose size={12} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-          <details className="export-options">
-            <summary>
-              <span className="export-options-heading">
-                <IconChevronRight size={13} className="export-options-chevron" />
-                <span>{t("Bundle options")}</span>
-              </span>
-              <span className="export-options-status">{encrypt && !isValidRecipient(recipient)
-                ? t("Recipient key needed")
-                : encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}</span>
-            </summary>
-            <div className="export-options-body">
-              {encryptionControls}
-              {!isClaude && <Checkbox label={t("Include Codex reconnect checklist")} checked={includeDependencies}
-                disabled={disabled} onChange={event => onDependenciesChange(event.currentTarget.checked)} />}
-            </div>
-          </details>
-        </aside>
+        <ExportSelectionSummary
+          selected={selected}
+          project={project}
+          projects={projects}
+          knowledge={knowledge}
+          encrypt={encrypt}
+          recipient={recipient}
+          disabled={disabled}
+          includeDependencies={includeDependencies}
+          onClearAll={onClearAll}
+          onIncludeProject={onIncludeProject}
+          onToggleFile={onToggleFile}
+          onRemoveProject={onRemoveProject}
+          onRemoveKnowledge={onRemoveKnowledge}
+          onDependenciesChange={onDependenciesChange}
+          count={count}
+          categories={categories}
+          categoryLabel={categoryLabel}
+          projectSuggestions={projectSuggestions}
+          extraPathCount={extraPaths.length}
+          sessionTitle={file => displaySession(file).title}
+          isClaude={isClaude}
+          encryptionControls={encryptionControls}
+        />
       </div>
       <footer className="stage-footer">
         <div className="stage-footer-content">

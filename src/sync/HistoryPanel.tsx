@@ -1,3 +1,4 @@
+import styles from "./SyncView.module.css";
 import { Button } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
 import type { RestoreHistory, SyncRollback } from "../tauri/protocol";
@@ -18,7 +19,7 @@ export function HistoryPanel({ history, error, rollback, onHistory, onRollback, 
           <div className="stage-title-group"><h2>{t("Restore history")}</h2></div>
           <Button size="xs" variant="default" disabled={disabled} onClick={onHistory}>{t(history ? "Refresh history" : "Show history")}</Button>
         </div>
-        {error && <p className="sync-change-error" role="alert">{error}</p>}
+        {error && <p className={styles.syncChangeError} role="alert">{error}</p>}
         {history?.restored_at && <p className="view-subtitle">{t("Initial restore: {0}", new Date(history.restored_at * 1000).toLocaleString(language))}</p>}
         {history && (history.operations.length ? <ul className="mono-file-list restore-file-scroll">
           {history.operations.map(item => (

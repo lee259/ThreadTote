@@ -30,7 +30,7 @@ Use two-space indentation and strict TypeScript. Use PascalCase for React compon
 
 ## Testing Guidelines
 
-- Run `pnpm test` for Vitest. Co-locate tests as `*.test.ts` or `*.test.tsx`. Use React Testing Library with jsdom for UI behavior.
+- Run `pnpm check:frontend` for frontend conventions and `pnpm test` for Vitest. Co-locate tests as `*.test.ts` or `*.test.tsx`. Use React Testing Library with jsdom for UI behavior.
 - Run `cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features cli` for Rust core and CLI integration tests. Keep unit tests in `#[cfg(test)]` modules and CLI integration cases in `src-tauri/tests/cli_interop.rs`. Use temporary fixtures for migration data.
 
 ## Commit & Pull Request Guidelines

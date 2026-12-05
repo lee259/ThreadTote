@@ -346,7 +346,8 @@ describe("桌面迁移", () => {
       .mockResolvedValueOnce(updatedPlan)
       .mockResolvedValueOnce({ ...updatedPlan, applied: ["a"] });
     await user.click(screen.getByRole("button", { name: "确认同步" }));
-    const alert = await screen.findByRole("alert");
+    const alert = await screen.findByRole("alert", { name: "需要重新预览" });
+    expect(document.activeElement).toBe(within(alert).getByRole("heading", { name: "需要重新预览" }));
     expect(
       within(alert).getByText("迁移包或目标会话已经变化，请重新预览"),
     ).toBeTruthy();
@@ -442,6 +443,20 @@ describe("桌面迁移", () => {
     expect(within(row).getByText("已写入")).toBeTruthy();
     expect(within(row).getByText("验证失败")).toBeTruthy();
     expect(within(row).getByText("无法读取会话历史")).toBeTruthy();
+  });
+
+  it("同步写入后无法执行验证时，显示错误并保留写入结果", async () => {
+    const user = await openSyncPreview(syncPlan);
+    api.syncSessions.mockResolvedValueOnce({
+      ...syncPlan,
+      applied: ["a"],
+      verification_error: "Codex CLI unavailable",
+    });
+
+    await user.click(screen.getByRole("button", { name: "确认同步" }));
+    const alert = await screen.findByRole("alert", { name: "无法完成读取验证" });
+    expect(within(alert).getByText("Codex CLI unavailable")).toBeTruthy();
+    expect(screen.getByText("已写入 1 个会话。")).toBeTruthy();
   });
 
   it("只有已同步会话时，明确提示无需写入并允许单独验证", async () => {
@@ -909,6 +924,45 @@ describe("桌面迁移", () => {
     expect(screen.getByText("已选 0 项")).toBeTruthy();
   });
 
+  it("键盘可折叠会话分组，搜索展开命中分组后恢复原折叠状态", async () => {
+    const user = userEvent.setup();
+    const inventory = await api.inventory();
+    const first = "sessions/first.jsonl";
+    const second = "sessions/second.jsonl";
+    api.inventory.mockResolvedValue({
+      ...inventory,
+      sessions: [first, second],
+      session_projects: [
+        { project: "/work/project one", sessions: [first] },
+        { project: "/work/project two", sessions: [second] },
+      ],
+    });
+    render(<DesktopApp />);
+
+    await user.click(await screen.findByRole("tab", { name: /^Codex 会话/ }));
+    const firstGroup = screen.getByRole("button", { name: /project one/ });
+    const secondGroup = screen.getByRole("button", { name: /project two/ });
+    const region = screen.getByRole("region", { name: /project one/ });
+    expect(firstGroup.getAttribute("aria-controls")).toBe(region.id);
+    expect(region.id).not.toMatch(/\s/);
+
+    firstGroup.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(secondGroup);
+    await user.keyboard("{Enter}");
+    expect(secondGroup.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("checkbox", { name: second })).toBeNull();
+
+    const filter = screen.getByRole("textbox", { name: "筛选候选项" });
+    await user.keyboard("{Control>}f{/Control}");
+    expect(document.activeElement).toBe(filter);
+    await user.keyboard("second");
+    expect(screen.getByRole("checkbox", { name: second })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "清空筛选" }));
+    expect(screen.queryByRole("checkbox", { name: second })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: first })).toBeTruthy();
+  });
+
   it("搜索结果中的会话批选只影响本组匹配项", async () => {
     const user = userEvent.setup();
     const inventory = await api.inventory();
@@ -929,8 +983,12 @@ describe("桌面迁移", () => {
     expect(screen.getByRole("checkbox", { name: matching })).toHaveProperty("checked", true);
     await user.click(screen.getByRole("button", { name: "取消本组匹配项" }));
     expect(screen.getByRole("checkbox", { name: matching })).toHaveProperty("checked", false);
-    await user.clear(filter);
+    await user.click(screen.getByRole("button", { name: "清空筛选" }));
+    expect(filter).toHaveProperty("value", "");
+    expect(document.activeElement).toBe(filter);
     expect(screen.getByRole("checkbox", { name: other })).toHaveProperty("checked", true);
+    await user.click(screen.getByRole("button", { name: `移除 ${other}` }));
+    expect(screen.getByRole("checkbox", { name: other })).toHaveProperty("checked", false);
   });
 
   it("按最近活动排列会话，并可按标题筛选", async () => {

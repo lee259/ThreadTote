@@ -1,4 +1,4 @@
-import "./keys.css";
+import styles from "./KeyModal.module.css";
 import { useLanguage } from "../i18n/i18n";
 import { Button, CopyButton, Group, Modal, Stack, Text, TextInput } from "@mantine/core";
 import { IconCheck, IconCopy, IconKey, IconLock } from "../shared/icons";
@@ -49,10 +49,10 @@ export function KeyModal({
         </Group>
 
         {generatedRecipient && (
-          <Stack gap="sm" className="key-result-box">
+          <Stack gap="sm" className={styles.resultBox}>
             {identityPath && (
-              <div className="key-saved-path">
-                <span className="key-saved-label">{t("Private key saved")}</span>
+              <div className={styles.savedPath}>
+                <span className={styles.savedLabel}>{t("Private key saved")}</span>
                 <code className="mono">{identityPath}</code>
               </div>
             )}

@@ -1,18 +1,19 @@
-import "./restore.css";
+import styles from "./RestoreView.module.css";
+import { ClaudeProfile, ConfigurationPanel, LinkedCheckout, ReferenceList } from "./RestoreDetails";
+import { CopyCommand, MemoryPanel, SessionVerificationPanel, VerificationList } from "./RestoreVerification";
 import { DependencyPanel } from "./DependencyPanel";
 import { useLanguage } from "../i18n/i18n";
-import { Button, CopyButton } from "@mantine/core";
-import { type RefObject, useEffect, useRef } from "react";
+import { Button } from "@mantine/core";
+import { type RefObject } from "react";
 import { RouteCard } from "../shared/RouteCard";
-import { formatSize, pathName } from "../shared/format";
+import { pathName } from "../shared/format";
 import {
   IconAlertTriangle,
   IconCheck,
   IconInfo,
   IconRefresh,
-  IconTerminal,
 } from "../shared/icons";
-import type { ReconnectionCheck, ConfigurationAction, ConfigurationPlan, FileReference, MemoryStore, MemoryVerification, RestoreReport, SessionVerification } from "../tauri/protocol";
+import type { ReconnectionCheck, ConfigurationAction, ConfigurationPlan, MemoryVerification, RestoreReport, SessionVerification } from "../tauri/protocol";
 
 export interface RestoreViewProps {
   paths: { bundle: string; identity: string; destination: string; project: string };
@@ -47,245 +48,6 @@ export interface RestoreViewProps {
   onReset: () => void;
 }
 
-function MemoryPanel({ stores, check, onVerify, onPickCodex, codexBin, disabled }: {
-  stores: MemoryStore[];
-  check?: MemoryVerification;
-  onVerify?: () => void;
-  onPickCodex?: () => void;
-  codexBin?: string;
-  disabled: boolean;
-}) {
-  const { t, errorText } = useLanguage();
-  if (!stores.length) return null;
-  const canVerify = onVerify && stores.some(store => store.launch_command);
-
-  return (
-    <section className="verify-panel" aria-label={t("Codex memories")}>
-      <div className="verify-panel-head">
-        <div>
-          <h3>{t("Codex memories")}</h3>
-          <p className="view-subtitle">{onVerify
-            ? t("Verification checks the summary in an isolated Codex session without a model request.")
-            : t("Memory files will be kept in a separate Codex home. Existing memory stays in place.")}</p>
-        </div>
-        {canVerify && (
-          <div className="verify-panel-actions">
-            <Button size="xs" variant="default" disabled={disabled} onClick={onPickCodex}>{t("Choose Codex CLI")}</Button>
-            <Button size="xs" disabled={disabled} onClick={onVerify}>{t("Verify memories")}</Button>
-          </div>
-        )}
-      </div>
-      {canVerify && codexBin && <div className="cli-path-chip mono" title={codexBin}>Codex CLI: {codexBin}</div>}
-      <ul className="mono-file-list" aria-label={t("Memory stores")}>
-        {stores.map(store => {
-          const verified = check?.verified.find(item => item.version === store.version);
-          const failure = check?.failed.find(item => item.version === store.version);
-          const command = verified?.launch_command ?? store.launch_command;
-          const status = verified ? t("Summary verified by Codex")
-            : failure ? errorText(failure.reason)
-              : t({
-                will_restore: "Will restore to the isolated Codex home",
-                restored_unverified: "Files restored. Summary verification pending.",
-                summary_missing: "Archive only. The memory summary was not included.",
-                summary_unsupported: "Archive only. The memory summary format is unsupported.",
-              }[store.status]);
-          return (
-            <li key={store.version} className="restore-resume-item">
-              <div>
-                <strong>{store.version} · {t("Files: {0}", store.files)} · {formatSize(store.bytes)}</strong>
-                <div className="view-subtitle item-preview-path mono">{store.path}</div>
-                <div className="view-subtitle" aria-live="polite">{status}</div>
-              </div>
-              {command && (
-                <CopyCommand command={command} label={t("Copy memory launch command")} ariaLabel={t("Copy {0} memory launch command", store.version)} />
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
-function CopyCommand({ command, label, ariaLabel, primary = false }: {
-  command: string;
-  label: string;
-  ariaLabel?: string;
-  primary?: boolean;
-}) {
-  const { t } = useLanguage();
-  return (
-    <CopyButton value={command}>
-      {({ copied, copy }) => (
-        <Button size="xs" variant={primary ? "light" : "default"} onClick={copy} aria-label={copied ? undefined : ariaLabel}>
-          {copied ? t("Copied") : label}
-        </Button>
-      )}
-    </CopyButton>
-  );
-}
-
-function VerificationList({
-  label,
-  values,
-  tone,
-}: {
-  label: string;
-  values: string[];
-  tone?: "success" | "warning" | "neutral";
-}) {
-  if (!values.length) return null;
-  return (
-    <div className="verify-group">
-      <div className="verify-group-head">
-        <span>{label}</span>
-        <span className="pill" data-tone={tone ?? "neutral"}>
-          {values.length}
-        </span>
-      </div>
-      <ul className="mono-file-list" aria-label={label}>
-        {values.map(value => (
-          <li key={value} className="mono">
-            {value}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function ReferenceList({ references, onRelink, disabled }: {
-  references: FileReference[];
-  onRelink?: (source: string) => void;
-  disabled: boolean;
-}) {
-  const { t } = useLanguage();
-  const bySource = new Map<string, FileReference>();
-  for (const item of references) {
-    if (!bySource.has(item.source) || item.status !== "archive_only") bySource.set(item.source, item);
-  }
-  const sources = [...bySource.values()];
-  if (!sources.length) return null;
-  return (
-    <section className="verify-panel">
-      <h3>{t("Knowledge and attachment links")}</h3>
-      <ul className="mono-file-list restore-file-scroll" aria-label={t("Knowledge and attachment links")}>
-        {sources.map(item => (
-          <li key={item.source} className="restore-resume-item">
-            <div>
-              <div className="item-preview-path mono">{item.source}</div>
-              <p className="view-subtitle item-preview-path">{item.target || (item.status === "archive_only" ? t("Archive-only session") : t("Source file needs a link"))}</p>
-            </div>
-            {onRelink && item.status !== "archive_only" ? (
-              <Button size="xs" variant="default" disabled={disabled} onClick={() => onRelink(item.source)}>{t("Relink file")}</Button>
-            ) : item.target ? (
-              <CopyCommand command={item.target} label={t("Copy file path")} />
-            ) : null}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function ClaudeProfile({ profile, restored }: {
-  profile?: RestoreReport["claude_profile"];
-  restored: boolean;
-}) {
-  const { t } = useLanguage();
-  if (!profile || (!profile.settings && !profile.memories.length)) return null;
-  return (
-    <section className="verify-panel" aria-label={t("Claude Code profile")}>
-      <div className="verify-panel-head"><h3>{t("Claude Code profile")}</h3></div>
-      {profile.settings && (
-        <p className="view-subtitle">{t(restored
-          ? "Portable preferences restored to the isolated profile."
-          : "Restore portable preferences to the isolated profile.")}</p>
-      )}
-      {profile.memories.map(memory => (
-        <div key={memory.source} className="view-subtitle">
-          <strong>{t("Auto memory · {0} files", memory.files.length)}</strong>
-          {memory.destination ? (
-            <p>{t(memory.index_included
-              ? "Includes MEMORY.md."
-              : "MEMORY.md was not selected. Claude Code may need the index to load these notes.")}</p>
-          ) : <p>{t("Archive only. Include the matching Git workspace to restore auto memory.")}</p>}
-          <details className="restore-path-details">
-            <summary>{t("Show path")}</summary>
-            <p className="mono item-preview-path">{memory.destination ?? memory.source}</p>
-          </details>
-        </div>
-      ))}
-    </section>
-  );
-}
-
-function ConfigurationPanel({ files, plan, onPlan, disabled }: {
-  files: string[];
-  plan?: ConfigurationPlan;
-  onPlan: (action: ConfigurationAction, plan?: string) => void;
-  disabled: boolean;
-}) {
-  const { t } = useLanguage();
-  if (!files.length) return null;
-  const changeable = plan?.items.some(item => ["create", "remove", "already_missing"].includes(item.status));
-  return (
-    <section className="verify-panel" aria-label={t("Restored configuration")}>
-      <div className="verify-panel-head">
-        <div>
-          <h3>{t("Restored configuration")}</h3>
-          <p className="view-subtitle">{t("Review configuration before activating it in the isolated Codex home. Existing files are kept.")}</p>
-        </div>
-        <div className="verify-panel-actions">
-          <Button size="xs" variant="default" disabled={disabled} onClick={() => onPlan("activate")}>{t("Preview activation")}</Button>
-          <Button size="xs" variant="default" disabled={disabled} onClick={() => onPlan("rollback")}>{t("Preview rollback")}</Button>
-        </div>
-      </div>
-      {plan && (
-        <>
-          {plan.items.length === 0 && <p className="view-subtitle" role="status">{t("No configuration files to change.")}</p>}
-          <ul className="mono-file-list restore-file-scroll">
-            {plan.items.map(item => (
-              <li key={item.path}>
-                <span className="mono item-preview-path">{item.path}</span>
-                <p className="view-subtitle">{t({
-                  create: "Will activate",
-                  unchanged: "Already present",
-                  conflict_skipped: "Conflict. Existing file kept.",
-                  remove: "Will remove the activated copy",
-                  already_missing: "Activated copy already missing",
-                  edited_skipped: "File edited since activation. Kept.",
-                }[item.status])}</p>
-                {item.preview && <details><summary>{t("View configuration")}</summary><pre className="item-preview-text">{item.preview}</pre></details>}
-              </li>
-            ))}
-          </ul>
-          {changeable && <Button size="xs" disabled={disabled} onClick={() => onPlan(plan.action, plan.plan_id)}>
-            {plan.action === "activate" ? t("Confirm activation") : t("Confirm rollback")}
-          </Button>}
-        </>
-      )}
-    </section>
-  );
-}
-
-function LinkedCheckout({ checkout }: { checkout: NonNullable<RestoreReport["linked_checkout"]> }) {
-  const { t } = useLanguage();
-  return (
-    <section className="verify-panel linked-checkout" aria-label={t("Linked Git checkout")}>
-      <div className="verify-panel-head">
-        <div>
-          <h3>{t("Linked Git checkout")}</h3>
-          <p className="view-subtitle item-preview-path">{checkout.path}</p>
-          <p className="view-subtitle">{t("Matching commit {0} on {1}", checkout.head, checkout.branch)}</p>
-        </div>
-      </div>
-      <p className="view-subtitle item-preview-path">{t("Incoming project files and changes are saved in {0}.", checkout.snapshot_directory)}</p>
-      <VerificationList label={t("Local changes kept in the checkout")} values={checkout.changes} />
-    </section>
-  );
-}
-
 export function RestoreView({
   paths,
   bundleEncrypted,
@@ -318,11 +80,7 @@ export function RestoreView({
   onVerifyMemories,
   onReset,
 }: RestoreViewProps) {
-  const { t, errorText } = useLanguage();
-  const verificationSummary = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (sessionCheck || sessionCheckError) verificationSummary.current?.focus();
-  }, [sessionCheck, sessionCheckError]);
+  const { t } = useLanguage();
   const canPreview =
     Boolean(paths.bundle) &&
     Boolean(paths.destination) &&
@@ -337,7 +95,7 @@ export function RestoreView({
         <div className="view-head-copy">
           <h1>{t("Restore bundle")}</h1>
         </div>
-        <Button className="restore-open-folder" size="xs" variant="subtle" disabled={disabled} onClick={onOpenRestoreFolder}>
+        <Button className={styles.restoreOpenFolder} size="xs" variant="subtle" disabled={disabled} onClick={onOpenRestoreFolder}>
           {t("Open existing restore folder")}
         </Button>
       </header>
@@ -370,7 +128,7 @@ export function RestoreView({
               </div>
             </div>
           ) : (
-            <div className="restore-secondary">
+            <div className={styles.restoreSecondary}>
               <Button size="xs" variant="subtle" disabled={disabled} onClick={onPickProject}>{t("Link existing checkout")}</Button>
             </div>
           ))}
@@ -380,7 +138,7 @@ export function RestoreView({
               <div className="stage-body" role="alert">
                 <div className="inline-note" data-tone="warning">
                   <IconAlertTriangle size={17} />
-                  <div className="restore-error-copy">
+                  <div className={styles.restoreErrorCopy}>
                     <h2 tabIndex={-1} ref={restoreHeading}>{t("Restore needs attention")}</h2>
                     <p>{restoreError}</p>
                   </div>
@@ -423,8 +181,8 @@ export function RestoreView({
                   {restorePreview.dependencies && <DependencyPanel checklist={restorePreview.dependencies} disabled={disabled} />}
                   <MemoryPanel stores={restorePreview.memory_stores ?? []} disabled={disabled} />
                   {restorePreview.selected_files.length > 0 ? (
-                    <div className="restore-file-box">
-                      <div className="restore-file-head">
+                    <div className={styles.restoreFileBox}>
+                      <div className={styles.restoreFileHead}>
                         <span>{t("Files in the bundle ({0})", restorePreview.selected_files.length)}</span>
                       </div>
                       <ul
@@ -489,7 +247,7 @@ export function RestoreView({
 
                   {isClaude && claudeResume.length > 0 && (
                     <section className="verify-panel" aria-label={t("Resume in Claude Code")}>
-                      <div className="verify-panel-head">
+                      <div className={styles.verifyPanelHead}>
                         <div>
                           <h3>{t("Resume in Claude Code")}</h3>
                           <p className="view-subtitle">{t("Run a resume command in your terminal and sign in to Claude Code if prompted.")}</p>
@@ -498,7 +256,7 @@ export function RestoreView({
                       <ul className="mono-file-list restore-file-scroll">
                         {claudeResume.map(item => (
                           <li key={item.id} className="restore-resume-item">
-                            <div className="restore-session-meta">
+                            <div className={styles.restoreSessionMeta}>
                               <strong>{pathName(item.cwd ?? "")}</strong>
                               <span className="mono item-preview-path">{item.id}</span>
                             </div>
@@ -509,7 +267,7 @@ export function RestoreView({
                       </ul>
                     </section>
                   )}
-                  <details className="restore-path-details">
+                  <details className={styles.restorePathDetails}>
                     <summary>{t("Restore folder")} · {pathName(restored.destination)}</summary>
                     <p className="mono item-preview-path">{restored.destination}</p>
                   </details>
@@ -519,77 +277,14 @@ export function RestoreView({
                     <VerificationList label={t("Archived only")} tone="neutral" values={restored.archive_only ?? []} />
                   )}
                   {!isClaude && restored.native_candidates?.length ? (
-                    <section className="verify-panel" aria-label={t("Verify restored sessions")}>
-                      <div className="verify-panel-head">
-                        <div>
-                          <h3>{t("Verify restored sessions")}</h3>
-                          <p className="view-subtitle">{t("Read session history in an isolated Codex environment without sending a model request.")}</p>
-                        </div>
-                        <div className="verify-panel-actions">
-                          <Button
-                            size="xs"
-                            variant="default"
-                            leftSection={<IconTerminal size={14} />}
-                            disabled={disabled}
-                            onClick={onPickCodex}
-                          >{t("Choose Codex CLI")}</Button>
-                          {sessionCheck && <Button size="xs" variant="default" disabled={disabled} onClick={onVerify}>{t("Verify with Codex")}</Button>}
-                        </div>
-                      </div>
-
-                      {codexBin && (
-                        <div className="cli-path-chip mono" title={codexBin}>
-                          Codex CLI: {codexBin}
-                        </div>
-                      )}
-
-                      {sessionCheckError && (
-                        <div className="inline-note" data-tone="warning" role="alert" tabIndex={-1} ref={verificationSummary}>
-                          <IconAlertTriangle size={15} />
-                          <span className="item-preview-path">{sessionCheckError}</span>
-                        </div>
-                      )}
-
-                      {sessionCheck && (
-                        <div className="verify-results">
-                          <div className="verify-summary" role="status" tabIndex={-1} ref={verificationSummary}>{t("Codex readable: {0} · Verification failed: {1}", sessionCheck.verified.length, sessionCheck.failed.length)}</div>
-                          {sessionCheck.codex_client && (
-                            <div className="cli-path-chip mono">{sessionCheck.codex_client}</div>
-                          )}
-                          {sessionCheck.verified.length > 0 && (
-                            <div className="verify-group">
-                              <div className="verify-group-head">{t("Verified sessions")}</div>
-                              <p className="view-subtitle verify-group-note">{t("History is readable. Run a resume command to continue, and sign in or configure your provider if prompted.")}</p>
-                              <ul className="mono-file-list" aria-label={t("Verified sessions")}>
-                                {sessionCheck.verified.map(item => (
-                                  <li key={item.id} className="restore-resume-item">
-                                    <div className="restore-session-meta">
-                                      {item.name && <strong>{item.name}</strong>}
-                                      <span className="mono">{t("{0} · Turns: {1}", item.id, item.turns_truncated ? `${item.turns}+` : item.turns)}</span>
-                                    </div>
-                                    {item.resume_command && (
-                                      <CopyCommand primary command={item.resume_command} label={t("Copy resume command")} ariaLabel={t("Copy resume command for {0}", item.id)} />
-                                    )}
-                                  </li>
-                                ))}
-                              </ul>
-                            </div>
-                          )}
-                          <VerificationList
-                            label={t("Verification failed")}
-                            tone="warning"
-                            values={sessionCheck.failed.map(
-                              item => `${item.id} · ${errorText(item.reason)}`,
-                            )}
-                          />
-                          <VerificationList
-                            label={t("Archived only")}
-                            tone="neutral"
-                            values={sessionCheck.archive_only}
-                          />
-                        </div>
-                      )}
-                    </section>
+                    <SessionVerificationPanel
+                      sessionCheck={sessionCheck}
+                      sessionCheckError={sessionCheckError}
+                      codexBin={codexBin}
+                      disabled={disabled}
+                      onPickCodex={onPickCodex}
+                      onVerify={onVerify}
+                    />
                   ) : null}
 
                   <MemoryPanel stores={restored.memory_stores ?? []} check={memoryCheck}
@@ -601,7 +296,7 @@ export function RestoreView({
                     onPlan={onConfiguration} disabled={disabled} />
                   {restored.workspaces?.slice(1).map((workspace, index) => (
                     <section key={workspace.destination} className="verify-panel">
-                      <div className="verify-panel-head">
+                      <div className={styles.verifyPanelHead}>
                         <div><h3>{pathName(workspace.source)}</h3><p className="view-subtitle item-preview-path">{workspace.destination}</p></div>
                         <Button size="xs" variant="default" disabled={disabled} onClick={() => onOpenProject(index + 1)}>{t("Open project")}</Button>
                       </div>
@@ -610,7 +305,7 @@ export function RestoreView({
 
                   {(restored.project_directory || restored.continue_command) && (
                     <section className="verify-panel" aria-label={t("Open restored workspace")}>
-                      <div className="verify-panel-head">
+                      <div className={styles.verifyPanelHead}>
                         <div>
                           <h3>{t("Open restored workspace")}</h3>
                           {restored.project_directory && (
@@ -620,7 +315,7 @@ export function RestoreView({
                             <p className="view-subtitle">{t("Run the copied command in {0}.", restored.command_shell === "powershell" ? " PowerShell " : t("Terminal"))}</p>
                           )}
                         </div>
-                        <div className="verify-panel-actions">
+                        <div className={styles.verifyPanelActions}>
                           {restored.project_directory && (
                             <Button size="xs" variant="default" disabled={disabled} onClick={() => onOpenProject()}>{t("Open project")}</Button>
                           )}

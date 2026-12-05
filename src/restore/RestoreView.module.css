@@ -1,14 +1,14 @@
-.restore-file-box {
+.restoreFileBox {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   overflow: hidden;
 }
 
-.restore-open-folder {
+.restoreOpenFolder {
   flex-shrink: 0;
 }
 
-.restore-file-head {
+.restoreFileHead {
   padding: 7px 12px;
   background: var(--bg-subtle);
   border-bottom: 1px solid var(--border-subtle);
@@ -17,21 +17,7 @@
   color: var(--ink-secondary);
 }
 
-.restore-file-scroll {
-  max-height: 260px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-
-.verify-panel {
-  padding-top: 14px;
-  border-top: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.verify-panel-head {
+.verifyPanelHead {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -39,20 +25,14 @@
   gap: 8px 14px;
 }
 
-.verify-panel h3 {
-  margin: 0;
-  font-size: 13.5px;
-  font-weight: 600;
-}
-
-.verify-panel-actions {
+.verifyPanelActions {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
 
-.cli-path-chip {
+.cliPathChip {
   padding: 5px 10px;
   border-radius: var(--radius-sm);
   background: var(--bg-subtle);
@@ -61,19 +41,13 @@
   overflow-wrap: anywhere;
 }
 
-.verify-results {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.verify-group {
+.verifyGroup {
   border-radius: var(--radius-sm);
   background: var(--bg-subtle);
   overflow: hidden;
 }
 
-.verify-group-head {
+.verifyGroupHead {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -84,15 +58,7 @@
   color: var(--ink-secondary);
 }
 
-.restore-resume-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.restore-session-meta {
+.restoreSessionMeta {
   display: grid;
   flex: 1 1 230px;
   gap: 2px;
@@ -100,47 +66,47 @@
   overflow-wrap: anywhere;
 }
 
-.restore-session-meta .mono {
+.restoreSessionMeta :global(.mono) {
   color: var(--ink-muted);
 }
 
-.verify-group-note {
+.verifyGroupNote {
   padding: 8px 12px 2px;
 }
 
-.restore-error-copy {
+.restoreErrorCopy {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.restore-error-copy h2 {
+.restoreErrorCopy h2 {
   margin: 0;
   font-size: 14px;
 }
 
-.restore-error-copy p {
+.restoreErrorCopy p {
   margin: 4px 0 0;
 }
 
-.linked-checkout .mono-file-list li {
+.linkedCheckout :global(.mono-file-list) li {
   white-space: pre-wrap;
 }
 
-.restore-secondary {
+.restoreSecondary {
   display: flex;
   justify-content: flex-end;
 }
 
-.restore-path-details {
+.restorePathDetails {
   font-size: 12px;
   color: var(--ink-secondary);
 }
 
-.restore-path-details summary {
+.restorePathDetails summary {
   cursor: pointer;
   overflow-wrap: anywhere;
 }
 
-.restore-path-details p {
+.restorePathDetails p {
   margin: 6px 0 0;
 }

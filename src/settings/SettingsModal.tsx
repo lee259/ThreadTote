@@ -1,4 +1,4 @@
-import "./settings.css";
+import styles from "./SettingsModal.module.css";
 import { Button, Modal, SegmentedControl, useMantineColorScheme } from "@mantine/core";
 import { useState } from "react";
 import { IconMonitor, IconMoon, IconSettings, IconSun } from "../shared/icons";
@@ -71,9 +71,9 @@ export function SettingsModal({ opened, onClose, onLanguageChange }: SettingsMod
       size="md"
       radius={12}
     >
-      <div className="settings-preferences">
-        <div className="settings-row">
-          <span id="settings-language" className="settings-label">{t("Language")}</span>
+      <div className={styles.preferences}>
+        <div className={styles.row}>
+          <span id="settings-language" className={styles.label}>{t("Language")}</span>
           <SegmentedControl<Language>
             aria-labelledby="settings-language"
             size="sm"
@@ -88,8 +88,8 @@ export function SettingsModal({ opened, onClose, onLanguageChange }: SettingsMod
             ]}
           />
         </div>
-        <div className="settings-row">
-          <span id="settings-appearance" className="settings-label">{t("Appearance")}</span>
+        <div className={styles.row}>
+          <span id="settings-appearance" className={styles.label}>{t("Appearance")}</span>
           <SegmentedControl
             aria-labelledby="settings-appearance"
             size="sm"
@@ -97,18 +97,18 @@ export function SettingsModal({ opened, onClose, onLanguageChange }: SettingsMod
             onChange={setColorScheme}
             data={appearances.map(({ value, label, Icon }) => ({
               value,
-              label: <span className="settings-option"><Icon size={14} />{label}</span>,
+              label: <span className={styles.option}><Icon size={14} />{label}</span>,
             }))}
           />
         </div>
-        <div className="settings-row">
-          <span className="settings-label">{t("Updates")}</span>
+        <div className={styles.row}>
+          <span className={styles.label}>{t("Updates")}</span>
           <Button size="xs" variant="default" onClick={checkUpdate}
             loading={updateTask === "check"} disabled={updateTask === "download"}>
             {t("Check for updates")}
           </Button>
-          {updateError && <p className="settings-update-status" role="alert">{updateError}</p>}
-          {updateMessage && <p className="settings-update-status" role="status">{updateMessage}</p>}
+          {updateError && <p className={styles.updateStatus} role="alert">{updateError}</p>}
+          {updateMessage && <p className={styles.updateStatus} role="status">{updateMessage}</p>}
           {update?.status === "available" && !downloaded && (
             <Button size="xs" onClick={downloadUpdate} loading={updateTask === "download"}>
               {t("Download update")}

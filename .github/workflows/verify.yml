@@ -24,6 +24,8 @@ jobs:
       - name: Install Rust
         run: rustup update stable && rustup default stable
       - run: pnpm install --frozen-lockfile
+      - name: Check frontend conventions
+        run: pnpm check:frontend
       - run: pnpm test
       - name: Test the Rust core and CLI interoperability
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli

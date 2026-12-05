@@ -1,0 +1,182 @@
+.exportInspector {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-subtle);
+  border-left: 1px solid var(--border-subtle);
+}
+
+.inspectorHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 39px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.inspectorHeadTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inspectorHead h2 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.inspectorList {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px;
+  scrollbar-width: thin;
+}
+
+.inspectorEmpty {
+  padding: 20px 0;
+  text-align: center;
+}
+
+.inspectorGroups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.inspectorSuggestions {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.inspectorGroupTitle {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.inspectorItems {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.inspectorChip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 2px 4px 6px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  transition: background-color 100ms ease;
+}
+
+.inspectorChip:hover {
+  background: var(--bg-hover);
+}
+
+.inspectorChipText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-primary);
+}
+
+.inspectorRemoveBtn {
+  color: var(--ink-muted);
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 100ms ease, background-color 100ms ease, color 100ms ease;
+}
+
+.inspectorChip:hover .inspectorRemoveBtn, .inspectorChip:focus-within .inspectorRemoveBtn, .inspectorRemoveBtn:focus-visible {
+  opacity: 1;
+}
+
+.inspectorRemoveBtn:hover {
+  background: var(--bg-hover);
+  color: var(--danger-ink);
+}
+.exportOptions {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  padding: 0 16px;
+  flex-shrink: 0;
+}
+
+.exportOptions summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 0;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ink-primary);
+  user-select: none;
+}
+
+.exportOptions summary::-webkit-details-marker {
+  display: none;
+}
+
+.exportOptionsHeading {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.exportOptionsChevron {
+  color: var(--ink-muted);
+  transition: transform 140ms ease;
+}
+
+.exportOptions[open] .exportOptionsChevron {
+  transform: rotate(90deg);
+}
+
+.exportOptionsStatus {
+  font-size: 11.5px;
+  font-weight: 450;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.exportOptionsBody {
+  display: grid;
+  gap: 10px;
+  padding: 2px 0 12px;
+}
+
+@media (max-width: 740px) {
+
+  .exportInspector {
+    border-left: 0;
+    border-top: 1px solid var(--border-subtle);
+    max-height: min(210px, 36vh);
+  }
+
+  .inspectorHead, .inspectorList {
+    padding-block: 6px;
+  }
+}

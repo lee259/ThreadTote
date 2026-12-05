@@ -1,22 +1,22 @@
-.key-result-box {
+.resultBox {
   padding: 12px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-subtle);
 }
 
-.key-saved-path {
+.savedPath {
   display: grid;
   gap: 3px;
 }
 
-.key-saved-label {
+.savedLabel {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-secondary);
 }
 
-.key-saved-path code {
+.savedPath code {
   font-size: 12px;
   overflow-wrap: anywhere;
   color: var(--ink-muted);

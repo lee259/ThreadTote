@@ -1,3 +1,4 @@
+import styles from "./RestoreView.module.css";
 import { Button } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
 import type { DependencyChecklist, ReconnectionCheck } from "../tauri/protocol";
@@ -22,7 +23,7 @@ export function DependencyPanel({ checklist, check, onCheck, disabled }: {
   const unreadable = [...new Set([...checklist.unreadable, ...(check?.unreadable ?? [])])];
   return (
     <section className="verify-panel" aria-label={t("Codex reconnect checklist")}>
-      <div className="verify-panel-head">
+      <div className={styles.verifyPanelHead}>
         <div>
           <h3>{t("Codex reconnect checklist")}</h3>
           <p className="view-subtitle">{t("Use the isolated Codex home to reinstall plugins, reconnect MCP, and review hooks.")}</p>

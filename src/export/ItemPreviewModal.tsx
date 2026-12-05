@@ -1,3 +1,4 @@
+import styles from "./ItemPreviewModal.module.css";
 import { useLanguage } from "../i18n/i18n";
 import { Modal, Stack, Text } from "@mantine/core";
 import { useState } from "react";
@@ -22,7 +23,7 @@ function PreviewImage({ preview, name }: {
   if (failed) return <Text size="sm" role="status">{t("This image could not be displayed.")}</Text>;
   return (
     <img
-      className="item-preview-image"
+      className={styles.itemPreviewImage}
       src={`data:${preview.mime};base64,${preview.data}`}
       alt={name}
       onError={() => setFailed(true)}

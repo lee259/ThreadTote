@@ -1,4 +1,3 @@
-import "./flow.css";
 import { useLanguage } from "../i18n/i18n";
 import { Button } from "@mantine/core";
 import { pathName } from "./format";

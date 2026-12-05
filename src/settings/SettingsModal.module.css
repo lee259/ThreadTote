@@ -1,10 +1,10 @@
-.settings-preferences {
+.preferences {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-subtle);
 }
 
-.settings-row {
+.row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -13,29 +13,29 @@
   padding: 12px 14px;
 }
 
-.settings-row + .settings-row {
+.row + .row {
   border-top: 1px solid var(--border-subtle);
 }
 
-.settings-label {
+.label {
   color: var(--ink-primary);
   font-size: 13px;
   font-weight: 600;
 }
 
-.settings-option {
+.option {
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
 
-.settings-update-status {
+.updateStatus {
   flex-basis: 100%;
   margin: 0;
   color: var(--ink-secondary);
   font-size: 12px;
 }
 
-.settings-update-status[role="alert"] {
+.updateStatus[role="alert"] {
   color: var(--danger-ink);
 }

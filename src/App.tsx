@@ -1,6 +1,7 @@
 import { LanguageProvider, useLanguage } from "./i18n/i18n";
 import "@mantine/core/styles.css";
 import "./app.css";
+import "./shared/flow.css";
 import { MantineProvider, createTheme } from "@mantine/core";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ExportView } from "./export/ExportView";
@@ -114,7 +115,7 @@ export function App() {
         setView("sync");
         setNotice(undefined);
       } else if (event.key.toLowerCase() === "f" && view === "export") {
-        const search = document.querySelector<HTMLInputElement>(".export-search-input input");
+        const search = document.querySelector<HTMLInputElement>("#export-search");
         if (search) {
           event.preventDefault();
           search.focus();
