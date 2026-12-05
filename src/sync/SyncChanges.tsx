@@ -1,3 +1,4 @@
+import { pill } from "../shared/appearance.css";
 import styles from "./SyncView.module.css";
 import { useLanguage } from "../i18n/i18n";
 import { parseSessionPath } from "../shared/format";
@@ -65,13 +66,12 @@ export function SyncChanges({ report, applied }: { report: SyncReport; applied: 
             </div>
             <div className={styles.syncChangeStatus}>
               <span
-                className="pill"
-                data-tone={tone}
+                className={pill({ tone: tone })}
               >
                 {label}
               </span>
-              {readable.has(session.id) && <span className="pill" data-tone="success">{t("Codex readable")}</span>}
-              {readError && <span className="pill" data-tone="danger">{t("Verification failed")}</span>}
+              {readable.has(session.id) && <span className={pill({ tone: "success" })}>{t("Codex readable")}</span>}
+              {readError && <span className={pill({ tone: "danger" })}>{t("Verification failed")}</span>}
             </div>
             {writeError && <span className={styles.syncChangeError}>{errorText(writeError)}</span>}
             {readError && <span className={styles.syncChangeError}>{errorText(readError)}</span>}

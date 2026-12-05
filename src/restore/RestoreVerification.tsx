@@ -1,3 +1,4 @@
+import { inlineNote, pill } from "../shared/appearance.css";
 import styles from "./RestoreView.module.css";
 import { useEffect, useRef } from "react";
 import { IconAlertTriangle, IconTerminal } from "../shared/icons";
@@ -98,7 +99,7 @@ export function VerificationList({
     <div className={styles.verifyGroup}>
       <div className={styles.verifyGroupHead}>
         <span>{label}</span>
-        <span className="pill" data-tone={tone ?? "neutral"}>
+        <span className={pill({ tone: tone ?? "neutral" })}>
           {values.length}
         </span>
       </div>
@@ -154,7 +155,7 @@ export function SessionVerificationPanel({
       )}
 
       {sessionCheckError && (
-        <div className="inline-note" data-tone="warning" role="alert" tabIndex={-1} ref={verificationSummary}>
+        <div className={inlineNote({ tone: "warning" })} role="alert" tabIndex={-1} ref={verificationSummary}>
           <IconAlertTriangle size={15} />
           <span className="item-preview-path">{sessionCheckError}</span>
         </div>

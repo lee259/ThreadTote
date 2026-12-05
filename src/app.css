@@ -512,44 +512,6 @@ body,
   color: var(--ink-primary);
 }
 
-/* Pills */
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 550;
-  line-height: 1.5;
-  white-space: nowrap;
-}
-
-.pill[data-tone="neutral"] {
-  background: var(--bg-hover);
-  color: var(--ink-secondary);
-}
-
-.pill[data-tone="accent"] {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-
-.pill[data-tone="success"] {
-  background: var(--success-soft);
-  color: var(--success-ink);
-}
-
-.pill[data-tone="warning"] {
-  background: var(--warning-soft);
-  color: var(--warning-ink);
-}
-
-.pill[data-tone="danger"] {
-  background: var(--danger-soft);
-  color: var(--danger-ink);
-}
-
 /* Responsive adjustments down to 720x560 */
 @media (max-width: 900px) {
   .app-sidebar {

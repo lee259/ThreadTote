@@ -1,3 +1,4 @@
+import { pill, surfaceIcon } from "../shared/appearance.css";
 import workbenchStyles from "./ExportWorkbench.module.css";
 import { Button, Textarea } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
@@ -19,7 +20,7 @@ export function ExportProjectPanel({
     <div className={workbenchStyles.exportScroll}>
       <div className={workbenchStyles.projectSelectorCard}>
         <div className={workbenchStyles.projectSelectorInfo}>
-          <span className="route-slot-icon" data-tone={project ? "accent" : "neutral"}>
+          <span className={surfaceIcon({ shape: "route", tone: project ? "accent" : "neutral" })}>
             <IconGitBranch size={16} />
           </span>
           <div className={workbenchStyles.projectSelectorText}>
@@ -82,7 +83,7 @@ export function ExportProjectPanel({
       {project && (
         <div className={workbenchStyles.projectExtrasBox}>
           <div className={workbenchStyles.projectExtrasHead}>
-            <span className="pill" data-tone="neutral">{t("Paths entered: {0}", extraPathCount)}</span>
+            <span className={pill()}>{t("Paths entered: {0}", extraPathCount)}</span>
           </div>
           <Textarea
             label={t("Untracked files in the first project")}

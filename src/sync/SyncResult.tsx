@@ -1,3 +1,4 @@
+import { pill, surfaceIcon } from "../shared/appearance.css";
 import styles from "./SyncView.module.css";
 import { Alert, Button, CopyButton } from "@mantine/core";
 import type { RefObject } from "react";
@@ -29,12 +30,12 @@ export function SyncResult({ syncResult, syncHeading, backupOpen, onToggleBackup
     <>
       <div className="stage-header-row">
         <div className="stage-title-group">
-          <span className="status-badge-icon" data-tone={hasResultIssues ? "warning" : "success"}>
+          <span className={surfaceIcon({ shape: "status", tone: hasResultIssues ? "warning" : "success" })}>
             {hasResultIssues ? <IconAlertTriangle size={15} /> : <IconCheck size={15} />}
           </span>
           <h2 tabIndex={-1} ref={syncHeading}>{t("Session sync result")}</h2>
         </div>
-        <span className="pill" data-tone={syncResult.applied?.length ? "success" : "neutral"}>{t("Sessions written: {0}.", syncResult.applied?.length ?? 0)}</span>
+        <span className={pill({ tone: syncResult.applied?.length ? "success" : "neutral" })}>{t("Sessions written: {0}.", syncResult.applied?.length ?? 0)}</span>
       </div>
 
       {syncResult.verification_error && (

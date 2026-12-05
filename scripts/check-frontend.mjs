@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
 const globalStyles = new Set([
@@ -40,9 +40,16 @@ for (const path of sourceFiles) {
 
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       const imported = node.moduleSpecifier.text;
-      const isGlobalStyle = imported.endsWith(".css") && !imported.endsWith(".module.css");
-      if (isGlobalStyle && !(name === "src/App.tsx" && globalStyles.has(imported))) {
-        fail(node, "Use a .module.css file for component styles. Load shared global styles from App.tsx.");
+      if (imported.endsWith(".css") && !imported.endsWith(".module.css") &&
+          !(name === "src/App.tsx" && globalStyles.has(imported))) {
+        const target = resolve(dirname(path), imported);
+        const isTypedStyle = imported.startsWith(".") && !existsSync(target) && existsSync(`${target}.ts`);
+        if (!isTypedStyle) {
+          fail(node, "Use a .module.css or .css.ts file for component styles. Load shared global styles from App.tsx.");
+        }
+      }
+      if (/^@vanilla-extract\/(?:css|recipes)(?:\/|$)/.test(imported) && !name.endsWith(".css.ts")) {
+        fail(node, "Define vanilla-extract styles in .css.ts files and import their named exports.");
       }
       if (/^lucide-react(?:\/|$)/.test(imported) && name !== "src/shared/icons.tsx") {
         fail(node, "Import Lucide icons through src/shared/icons.tsx.");

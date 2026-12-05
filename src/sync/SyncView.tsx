@@ -1,3 +1,4 @@
+import { pill } from "../shared/appearance.css";
 import styles from "./SyncView.module.css";
 import { useLanguage } from "../i18n/i18n";
 import { Alert, Button, Checkbox, NativeSelect } from "@mantine/core";
@@ -165,16 +166,16 @@ export function SyncView({
                     </div>
                     <div className="metric-pills">
                       {syncNewCount > 0 && (
-                        <span className="pill" data-tone="neutral">{t("New: {0}", syncNewCount)}</span>
+                        <span className={pill()}>{t("New: {0}", syncNewCount)}</span>
                       )}
                       {syncUpdateCount > 0 && (
-                        <span className="pill" data-tone="neutral">{t("Updates: {0}", syncUpdateCount)}</span>
+                        <span className={pill()}>{t("Updates: {0}", syncUpdateCount)}</span>
                       )}
                       {syncAttentionCount > 0 && (
-                        <span className="pill" data-tone="warning">{t("Needs attention: {0}", syncAttentionCount)}</span>
+                        <span className={pill({ tone: "warning" })}>{t("Needs attention: {0}", syncAttentionCount)}</span>
                       )}
                       {syncUnchangedCount > 0 && (
-                        <span className="pill" data-tone="neutral">{t("Already synced: {0}", syncUnchangedCount)}</span>
+                        <span className={pill()}>{t("Already synced: {0}", syncUnchangedCount)}</span>
                       )}
                     </div>
                   </div>

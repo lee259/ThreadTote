@@ -1,4 +1,5 @@
 import workbenchStyles from "./ExportWorkbench.module.css";
+import { exportWorkbench } from "./ExportLayout.css";
 import { ExportCategoryPanel } from "./ExportCategoryPanel";
 import { ExportPreviewPanel } from "./ExportPreviewPanel";
 import { ExportProjectPanel } from "./ExportProjectPanel";
@@ -303,7 +304,7 @@ export function ExportView({
         </div>
       </header>
 
-      <div className={workbenchStyles.exportWorkbench}>
+      <div className={exportWorkbench}>
         <Tabs
           unstyled
           keepMounted={false}

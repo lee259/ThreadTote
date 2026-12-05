@@ -1,3 +1,5 @@
+import { routeArrow, routeGrid, routeSlot } from "./RouteCard.css";
+import { pill, surfaceIcon } from "./appearance.css";
 import { useLanguage } from "../i18n/i18n";
 import { Button } from "@mantine/core";
 import { pathName } from "./format";
@@ -44,11 +46,9 @@ export function RouteCard({
 
   return (
     <div className="route-section">
-      <div className="route-grid" role="group" aria-label={t("Migration paths")}>
+      <div className={routeGrid} role="group" aria-label={t("Migration paths")}>
         <section
-          className="route-slot"
-          data-filled={Boolean(bundlePath) || undefined}
-          data-clickable={(!bundlePath && !disabled) || undefined}
+          className={routeSlot({ state: bundlePath ? "filled" : disabled ? undefined : "selectable" })}
           onClick={event => {
             if (bundlePath || disabled) return;
             if ((event.target as HTMLElement).closest("button")) return;
@@ -57,7 +57,7 @@ export function RouteCard({
         >
           <div className="route-slot-head">
             <div className="route-slot-title">
-              <span className="route-slot-icon" data-tone="neutral">
+              <span className={surfaceIcon({ shape: "route", tone: "neutral" })}>
                 {bundleEncrypted ? <IconLock size={15} /> : <IconPackage size={15} />}
               </span>
               <span className="route-slot-label">{t("Migration bundle")}</span>
@@ -69,7 +69,7 @@ export function RouteCard({
               <>
                 <div className="route-slot-file">
                   <strong className="route-slot-name">{pathName(bundlePath)}</strong>
-                  <span className="pill" data-tone="neutral">{bundleEncrypted ? t("Encrypted .age") : t("Plain .zip")}</span>
+                  <span className={pill({ fixed: true })}>{bundleEncrypted ? t("Encrypted .age") : t("Plain .zip")}</span>
                 </div>
                 <span className="route-slot-path mono" title={bundlePath}>
                   {bundlePath}
@@ -81,14 +81,12 @@ export function RouteCard({
           </div>
         </section>
 
-        <div className="route-arrow" aria-hidden="true">
+        <div className={routeArrow} aria-hidden="true">
           <IconArrowRight size={16} />
         </div>
 
         <section
-          className="route-slot"
-          data-filled={Boolean(destinationPath) || undefined}
-          data-clickable={(!destinationPath && !disabled) || undefined}
+          className={routeSlot({ state: destinationPath ? "filled" : disabled ? undefined : "selectable" })}
           onClick={event => {
             if (destinationPath || disabled) return;
             if ((event.target as HTMLElement).closest("button")) return;
@@ -97,7 +95,7 @@ export function RouteCard({
         >
           <div className="route-slot-head">
             <div className="route-slot-title">
-              <span className="route-slot-icon" data-tone="neutral">
+              <span className={surfaceIcon({ shape: "route", tone: "neutral" })}>
                 <DestIcon size={15} />
               </span>
               <span className="route-slot-label">{destinationLabel}</span>
@@ -122,13 +120,13 @@ export function RouteCard({
       {bundleEncrypted && (
         <div className="key-bar" data-ready={Boolean(identityPath) || undefined}>
           <div className="key-bar-info">
-            <span className="route-slot-icon" data-tone={identityPath ? "neutral" : "warning"}>
+            <span className={surfaceIcon({ shape: "route", tone: identityPath ? "neutral" : "warning" })}>
               <IconKey size={15} />
             </span>
             <div className="key-bar-text">
               <div className="key-bar-title-row">
                 <strong>{t("Local private key")}</strong>
-                <span className="pill" data-tone={identityPath ? "neutral" : "warning"}>
+                <span className={pill({ tone: identityPath ? "neutral" : "warning" })}>
                   {identityPath ? t("Key selected") : t("Required")}
                 </span>
               </div>

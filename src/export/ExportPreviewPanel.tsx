@@ -1,3 +1,4 @@
+import { inlineNote, pill, surfaceIcon } from "../shared/appearance.css";
 import previewStyles from "./ExportPreviewPanel.module.css";
 import workbenchStyles from "./ExportWorkbench.module.css";
 import { Button } from "@mantine/core";
@@ -35,14 +36,14 @@ function PreviewFileGroup({
           >
             {open ? <IconChevronDown size={15} /> : <IconChevronRight size={15} />}
             <span>{label}</span>
-            <span className="pill" data-tone="neutral">
+            <span className={pill()}>
               {paths.length}
             </span>
           </button>
         ) : (
           <div className={previewStyles.reviewGroupTitle}>
             <h3>{label}</h3>
-            <span className="pill" data-tone={tone ?? "neutral"}>
+            <span className={pill({ tone: tone ?? "neutral" })}>
               {paths.length}
             </span>
           </div>
@@ -96,7 +97,7 @@ export function ExportPreviewPanel({
 
       <div className={previewStyles.exportReview}>
         <div className={previewStyles.reviewBanner}>
-          <span className="route-slot-icon" data-tone="neutral">
+          <span className={surfaceIcon({ shape: "route", tone: "neutral" })}>
             {encrypt ? <IconLock size={17} /> : <IconPackage size={17} />}
           </span>
           <div className={previewStyles.reviewBannerText}>
@@ -105,20 +106,20 @@ export function ExportPreviewPanel({
               {isClaude ? "Claude Code" : "Codex"} · {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
             </span>
           </div>
-          <span className="pill" data-tone="neutral">{t("{0} selected", count)}</span>
+          <span className={pill()}>{t("{0} selected", count)}</span>
         </div>
 
         <div className={previewStyles.reviewBody}>
           {plan.dependencies && <DependencyPanel checklist={plan.dependencies} disabled={disabled} />}
           {includesMemories && !encrypt && (
-            <div className="inline-note" data-tone="warning">
+            <div className={inlineNote({ tone: "warning" })}>
               <IconAlertTriangle size={15} />
               <span>{t("Memory files can contain private information. An encrypted bundle is recommended.")}</span>
             </div>
           )}
           {archiveOnly.length > 0 && (
             <div className={previewStyles.reviewAttention}>
-              <div className="inline-note" data-tone="warning">
+              <div className={inlineNote({ tone: "warning" })}>
                 <IconAlertTriangle size={15} />
                 <span>{t("Sessions without a matching work directory: {0}. Their originals will be archived.", archiveOnly.length)}</span>
               </div>

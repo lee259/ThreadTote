@@ -1,10 +1,3 @@
-.exportWorkbench {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 296px;
-}
-
 .exportSelector {
   display: flex;
   flex-direction: column;
@@ -518,10 +511,6 @@
 }
 
 @media (max-width: 900px) {
-  .exportWorkbench {
-    grid-template-columns: minmax(0, 1fr) 252px;
-  }
-
   .exportSearchInput {
     width: 180px;
   }
@@ -536,10 +525,6 @@
     width: 100%;
   }
 
-  .exportWorkbench {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
-  }
 }
 
 .sessionGroupOrigin {

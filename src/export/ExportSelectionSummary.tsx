@@ -1,3 +1,4 @@
+import { inlineNote } from "../shared/appearance.css";
 import summaryStyles from "./ExportSelectionSummary.module.css";
 import workbenchStyles from "./ExportWorkbench.module.css";
 import { ActionIcon, Button, Checkbox } from "@mantine/core";
@@ -70,13 +71,13 @@ export function ExportSelectionSummary({
         ) : (
           <div className={summaryStyles.inspectorGroups}>
             {selected.memories.length > 0 && !encrypt && (
-              <div className="inline-note" data-tone="warning">
+              <div className={inlineNote({ tone: "warning" })}>
                 <IconAlertTriangle size={15} />
                 <span>{t("Memory files can contain private information. An encrypted bundle is recommended.")}</span>
               </div>
             )}
             {projectSuggestions.length > 0 && (
-              <div className="inline-note" data-tone="warning">
+              <div className={inlineNote({ tone: "warning" })}>
                 <div className={summaryStyles.inspectorSuggestions}>
                   <span>{t("Add the suggested projects to resume the selected sessions.")}</span>
                   {projectSuggestions.map(path => (

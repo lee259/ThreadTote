@@ -1,3 +1,4 @@
+import { pill } from "../shared/appearance.css";
 import workbenchStyles from "./ExportWorkbench.module.css";
 import { Accordion, Button, Checkbox } from "@mantine/core";
 import type { ReactNode } from "react";
@@ -84,7 +85,7 @@ export function ExportSessionGroups({
                     </span>
                   )}
                 </span>
-                <span className="pill" data-tone="neutral">
+                <span className={pill()}>
                   {groupSelectedCount > 0
                     ? `${groupSelectedCount}/${group.sessions.length}`
                     : group.sessions.length}

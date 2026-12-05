@@ -1,3 +1,4 @@
+import { inlineNote, pill, surfaceIcon } from "../shared/appearance.css";
 import styles from "./RestoreView.module.css";
 import { ClaudeProfile, ConfigurationPanel, LinkedCheckout, ReferenceList } from "./RestoreDetails";
 import { CopyCommand, MemoryPanel, SessionVerificationPanel, VerificationList } from "./RestoreVerification";
@@ -136,7 +137,7 @@ export function RestoreView({
           {(restoreError || restorePreview || restored) && <div className="stage-card">
             {restoreError ? (
               <div className="stage-body" role="alert">
-                <div className="inline-note" data-tone="warning">
+                <div className={inlineNote({ tone: "warning" })}>
                   <IconAlertTriangle size={17} />
                   <div className={styles.restoreErrorCopy}>
                     <h2 tabIndex={-1} ref={restoreHeading}>{t("Restore needs attention")}</h2>
@@ -150,8 +151,8 @@ export function RestoreView({
                   <div className="stage-header-row">
                     <div className="stage-title-group">
                       <h2 tabIndex={-1} ref={restoreHeading}>{t("Restore preview")}</h2>
-                      <span className="pill" data-tone="neutral">{isClaude ? "Claude Code" : "Codex"}</span>
-                      <span className="pill" data-tone="neutral">{t("Files: {0}", restorePreview.selected_files.length)}</span>
+                      <span className={pill()}>{isClaude ? "Claude Code" : "Codex"}</span>
+                      <span className={pill()}>{t("Files: {0}", restorePreview.selected_files.length)}</span>
                     </div>
                   </div>
                   <div className="mono stage-dest-banner">{restorePreview.destination}</div>
@@ -197,7 +198,7 @@ export function RestoreView({
                       </ul>
                     </div>
                   ) : (
-                    <div className="inline-note">
+                    <div className={inlineNote()}>
                       <IconInfo size={15} />
                       <span>{t("Bundle checked. Ready to restore to the selected folder.")}</span>
                     </div>
@@ -210,7 +211,7 @@ export function RestoreView({
                 <div className="stage-body">
                   <div className="stage-header-row">
                     <div className="stage-title-group">
-                      <span className="status-badge-icon" data-tone="success">
+                      <span className={surfaceIcon({ shape: "status", tone: "success" })}>
                         <IconCheck size={15} />
                       </span>
                       <h2 tabIndex={-1} ref={restoreHeading}>{t("Restore complete")}</h2>
@@ -225,21 +226,21 @@ export function RestoreView({
                   </div>
 
                   <div className="metric-pills">
-                    <span className="pill" data-tone="neutral">{isClaude ? "Claude Code" : "Codex"}</span>
-                    <span className="pill" data-tone="success">{t("Files restored: {0}", restored.selected_files.length)}</span>
+                    <span className={pill()}>{isClaude ? "Claude Code" : "Codex"}</span>
+                    <span className={pill({ tone: "success" })}>{t("Files restored: {0}", restored.selected_files.length)}</span>
                     {!isClaude && !sessionCheck && restored.native_candidates?.length ? (
-                      <span className="pill" data-tone="neutral">{t("Awaiting verification: {0}", restored.native_candidates.length)}</span>
+                      <span className={pill()}>{t("Awaiting verification: {0}", restored.native_candidates.length)}</span>
                     ) : null}
                     {restored.archive_only?.length ? (
-                      <span className="pill" data-tone="neutral">{t("Archived originals: {0}", restored.archive_only.length)}</span>
+                      <span className={pill()}>{t("Archived originals: {0}", restored.archive_only.length)}</span>
                     ) : null}
                     {restored.skills_need_link?.length ? (
-                      <span className="pill" data-tone="warning">{t("Skill links needed: {0}", restored.skills_need_link.length)}</span>
+                      <span className={pill({ tone: "warning" })}>{t("Skill links needed: {0}", restored.skills_need_link.length)}</span>
                     ) : null}
                   </div>
 
                   {restored.skills_need_link?.length ? (
-                    <div className="inline-note" data-tone="warning">
+                    <div className={inlineNote({ tone: "warning" })}>
                       <IconAlertTriangle size={15} />
                       <span>{t("Skills that need links: {0}", restored.skills_need_link.join("、"))}</span>
                     </div>

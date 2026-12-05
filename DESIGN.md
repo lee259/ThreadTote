@@ -6,6 +6,8 @@ ThreadTote moves Codex sessions and workspaces between devices so users can pick
 
 Use ThreadTote’s blue accent and support both light and dark themes. [`src/app.css`](src/app.css) defines the shared semantic tokens. Apply the same color roles to Mantine controls.
 
+The [theme contract](src/shared/theme.css.ts) gives typed styles access to that same palette and the shared window breakpoints. Use [the appearance recipes](src/shared/appearance.css.ts) for status pills, icon backgrounds, and inline notices. A tone has the same meaning across workflows.
+
 | Role | Token | Light | Dark |
 | --- | --- | --- | --- |
 | Window background | `--bg-canvas` | `#f8f9fb` | `#0f1115` |
