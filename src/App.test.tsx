@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Desktop, SyncReport } from "./tauri/protocol";
+import type { Desktop, RestoreReport, SyncReport } from "./tauri/protocol";
 import { DesktopApp } from "./App";
 import { desktop } from "./tauri/native";
 
@@ -398,6 +398,25 @@ describe("桌面迁移", () => {
     ]);
   });
 
+  it("同步已写入时，刷新历史失败仍保留同步结果", async () => {
+    const user = await openSyncPreview(syncPlan);
+    const history = { destination: "/tmp/work", operations: [] };
+    api.restoreHistory
+      .mockResolvedValueOnce(history)
+      .mockRejectedValueOnce(new Error("History unavailable"))
+      .mockResolvedValueOnce(history);
+    api.syncSessions.mockResolvedValueOnce({ ...syncPlan, applied: ["a"] });
+
+    await user.click(screen.getByRole("button", { name: "查看记录" }));
+    const refresh = await screen.findByRole("button", { name: "刷新记录" });
+    await user.click(screen.getByRole("button", { name: "确认同步" }));
+    await screen.findByText("已写入 1 个会话。");
+    expect(await screen.findByText("History unavailable")).toBeTruthy();
+    await user.click(refresh);
+    await waitFor(() => expect(screen.queryByText("History unavailable")).toBeNull());
+    expect(screen.getByText("已写入 1 个会话。")).toBeTruthy();
+  });
+
   it("文件已写入但 Codex 无法读取时，分别显示写入、备份和验证结果", async () => {
     const user = await openSyncPreview(syncPlan);
     api.syncSessions.mockResolvedValueOnce({
@@ -672,6 +691,64 @@ describe("桌面迁移", () => {
     expect(screen.queryByText("old-folder")).toBeNull();
     expect(screen.getByRole("button", { name: "预览恢复内容" })).toHaveProperty("disabled", true);
     expect(api.restore).not.toHaveBeenCalled();
+  });
+
+  it("预览期间收到新迁移包后，旧计划不能再确认", async () => {
+    const user = userEvent.setup();
+    api.pick
+      .mockResolvedValueOnce("/tmp/first.zip")
+      .mockResolvedValueOnce("/tmp/old-folder")
+      .mockResolvedValueOnce("/tmp/new-folder");
+    api.bundleEncrypted.mockResolvedValue(false);
+    let resolvePreview!: (report: RestoreReport) => void;
+    api.restore
+      .mockImplementationOnce(() => new Promise(resolve => { resolvePreview = resolve; }))
+      .mockResolvedValue({
+        destination: "/tmp/new-folder",
+        selected_files: [],
+        plan_id: "new-plan",
+      });
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: "导入并恢复" }));
+    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await user.click(screen.getByRole("button", { name: "设置位置" }));
+    await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
+
+    api.takeOpenedBundle.mockResolvedValueOnce("/tmp/second.zip");
+    await act(async () => api.onBundleOpened.mock.calls[0]![0]());
+    await act(async () => resolvePreview({
+      destination: "/tmp/old-folder",
+      selected_files: [],
+      plan_id: "old-plan",
+    }));
+
+    await screen.findByText("second.zip");
+    expect(screen.queryByRole("button", { name: "确认恢复" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "设置位置" }));
+    await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
+    await user.click(await screen.findByRole("button", { name: "确认恢复" }));
+    expect(api.restore).toHaveBeenLastCalledWith("/tmp/second.zip", undefined, "/tmp/new-folder", "new-plan");
+  });
+
+  it("较早的原生交接读回应答晚到时，保留更新的包", async () => {
+    api.bundleEncrypted.mockResolvedValue(false);
+    render(<DesktopApp />);
+    await screen.findByRole("checkbox", { name: "keep-skill" });
+
+    let resolveFirst!: (path: string) => void;
+    api.takeOpenedBundle
+      .mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve; }))
+      .mockResolvedValueOnce("/tmp/newest.zip");
+    const receive = api.onBundleOpened.mock.calls[0]![0];
+    await act(async () => {
+      receive();
+      receive();
+    });
+    await screen.findByText("newest.zip");
+    await act(async () => resolveFirst("/tmp/earlier.zip"));
+
+    expect(screen.getByText("newest.zip")).toBeTruthy();
+    expect(api.bundleEncrypted).toHaveBeenCalledTimes(1);
   });
 
   it("普通迁移包直接预览并恢复，无需私钥", async () => {

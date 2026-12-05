@@ -46,6 +46,7 @@ export interface SyncViewProps {
   options: SyncOptions;
   onOptionsChange: (options: SyncOptions) => void;
   history?: RestoreHistory;
+  historyError?: string;
   rollback?: SyncRollback;
   onHistory: () => void;
   onRollback: (operation: string, plan?: string) => void;
@@ -130,7 +131,7 @@ export function SyncView({
   syncPreview,
   syncResult,
   syncError,
-  workspaces, options, onOptionsChange, history, rollback, onHistory, onRollback,
+  workspaces, options, onOptionsChange, history, historyError, rollback, onHistory, onRollback,
   codexBin,
   syncHeading,
   disabled,
@@ -359,7 +360,7 @@ export function SyncView({
               )}
             </div>
           </div>}
-          {syncDestination && <HistoryPanel history={history} rollback={rollback} onHistory={onHistory}
+          {syncDestination && <HistoryPanel history={history} error={historyError} rollback={rollback} onHistory={onHistory}
             onRollback={onRollback} disabled={disabled} />}
         </div>
       </div>

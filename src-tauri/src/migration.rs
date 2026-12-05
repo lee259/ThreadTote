@@ -1,4 +1,4 @@
-use age::{secrecy::ExposeSecret, x25519};
+use age::x25519;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -6,15 +6,13 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
     io::{self, BufRead, BufReader, Read, Seek, Write},
-    iter,
     path::{Path, PathBuf},
-    process::Command,
 };
-use tempfile::{tempdir_in, tempfile, NamedTempFile, TempDir};
+use tempfile::{tempdir_in, tempfile, TempDir};
 use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
-use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
+mod bundle;
 mod claude;
 mod claude_profile;
 mod configuration;
@@ -27,6 +25,10 @@ mod reconnect;
 mod references;
 mod session_sync;
 mod session_verification;
+mod workspace;
+
+pub use bundle::{bundle_encrypted, generate_key};
+use bundle::{export_entry, export_recipient, Entry, Manifest, VerifiedBundle};
 pub use configuration::{manage as manage_configuration, ConfigurationAction};
 pub use continuation::restored_project_directory;
 pub use history::{restore_history, rollback_sync};
@@ -35,6 +37,9 @@ pub use memory::verify_restored_memories;
 pub use reconnect::{check_reconnection, dependency_inventory};
 pub use session_sync::{sync_sessions, sync_with_options, SyncOptions};
 pub use session_verification::verify_restored_sessions;
+use workspace::{
+    git, restore_project, snapshot_projects, workspace_prefix, Project, WorkspaceSnapshots,
+};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SESSION_ROOTS: [&str; 2] = ["sessions", "archived_sessions"];
@@ -103,43 +108,6 @@ impl Roots {
         }
         self
     }
-}
-
-#[derive(Serialize, Deserialize)]
-struct Project {
-    cwd: String,
-    head: String,
-    branch: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    claude_memory_key: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Entry {
-    member: String,
-    sha256: String,
-    mode: u32,
-    bytes: u64,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Manifest {
-    format: u32,
-    #[serde(default, skip_serializing_if = "is_codex")]
-    agent: Agent,
-    #[serde(default)]
-    source_os: String,
-    codex_home: String,
-    project: Option<Project>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    workspaces: Vec<Project>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    knowledge: BTreeMap<String, String>,
-    files: BTreeMap<String, Entry>,
-}
-
-fn is_codex(agent: &Agent) -> bool {
-    *agent == Agent::Codex
 }
 
 fn parts(name: &str) -> Result<Vec<&str>> {
@@ -584,63 +552,6 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
     })
 }
 
-fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let mut git = Command::new("git");
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        git.creation_flags(0x08000000);
-    }
-    for (key, _) in env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            git.env_remove(key);
-        }
-    }
-    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    let output = git
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", null)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .args([
-            "-c",
-            &format!("core.hooksPath={null}"),
-            "-c",
-            "core.autocrlf=false",
-            "-c",
-            "core.protectNTFS=true",
-            "-c",
-            "core.protectHFS=true",
-            "-c",
-            "core.fsmonitor=false",
-        ])
-        .arg("--no-replace-objects")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .map_err(|error| format!("Could not run Git: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "Git operation failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )
-        .into());
-    }
-    Ok(output.stdout)
-}
-
-fn tracked(project: &Path) -> Result<Vec<String>> {
-    let list = String::from_utf8(git(project, &["ls-files", "-z"])?)?;
-    Ok(list.split_terminator('\0').map(str::to_owned).collect())
-}
-
-fn changes(project: &Path) -> Result<String> {
-    Ok(String::from_utf8(git(
-        project,
-        &["status", "--porcelain=v1", "--untracked-files=no"],
-    )?)?)
-}
-
 pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) -> Result<Value> {
     let recipient = export_recipient(recipient)?;
     let cache = tempfile::tempdir()?;
@@ -651,7 +562,11 @@ pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) 
         .map(|file| reconnect::decode(fs::File::open(file)?))
         .transpose()?;
     let explicit_files = selected.files.keys().cloned().collect::<Vec<_>>();
-    let (project, workspaces, workspace_plan) = snapshot_projects(&mut selected, &cache, false)?;
+    let WorkspaceSnapshots {
+        primary: project,
+        additional: workspaces,
+        preview: workspace_plan,
+    } = snapshot_projects(&mut selected, &cache, false)?;
     let primary = workspace_plan.first();
     let mut entries = BTreeMap::new();
     let mut sessions = Vec::new();
@@ -704,149 +619,6 @@ pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) 
     }))
 }
 
-fn workspace_prefix(index: usize) -> String {
-    if index == 0 {
-        String::new()
-    } else {
-        format!("workspaces/{index}/")
-    }
-}
-
-fn snapshot_projects(
-    selected: &mut Selected,
-    cache: &TempDir,
-    include_bundle: bool,
-) -> Result<(Option<Project>, Vec<Project>, Vec<Value>)> {
-    let mut primary = None;
-    let mut workspaces = Vec::new();
-    let mut plan = Vec::new();
-    for (index, path) in selected.projects.iter().enumerate() {
-        let temp = cache.path().join(format!("workspace-snapshot-{index}"));
-        fs::create_dir(&temp)?;
-        let mut files = BTreeMap::new();
-        let (mut project, tracked, changes) = snapshot(path, &temp, &mut files, include_bundle)?;
-        if selected.agent == Agent::ClaudeCode
-            && selected
-                .files
-                .keys()
-                .any(|name| name.starts_with(claude_profile::MEMORY))
-        {
-            project.claude_memory_key = Some(claude_profile::workspace_key(path)?);
-        }
-        let prefix = workspace_prefix(index);
-        selected.files.extend(
-            files
-                .into_iter()
-                .map(|(name, path)| (format!("{prefix}{name}"), path)),
-        );
-        plan.push(json!({
-            "source": project.cwd, "head": project.head, "branch": project.branch,
-            "tracked_files": tracked, "changes": changes.lines().collect::<Vec<_>>(),
-        }));
-        if index == 0 {
-            primary = Some(project);
-        } else {
-            workspaces.push(project);
-        }
-    }
-    Ok((primary, workspaces, plan))
-}
-
-fn snapshot(
-    project: &Path,
-    temp: &Path,
-    files: &mut BTreeMap<String, PathBuf>,
-    include_bundle: bool,
-) -> Result<(Project, Vec<String>, String)> {
-    let stage = git(project, &["ls-files", "-z", "--stage"])?;
-    if !git(project, &["ls-files", "-u"])?.is_empty() {
-        return Err("Resolve Git merge conflicts before exporting".into());
-    }
-    if stage
-        .split(|v| *v == 0)
-        .any(|line| line.starts_with(b"160000 "))
-    {
-        return Err("Projects with Git submodules cannot yet be restored".into());
-    }
-    let files_tracked = tracked(project)?;
-    validate_names(files_tracked.iter().map(String::as_str))?;
-    let read_head = || -> Result<String> {
-        Ok(String::from_utf8(git(project, &["rev-parse", "HEAD"])?)?
-            .trim()
-            .into())
-    };
-    let head = read_head()?;
-    let read_branch = || -> Result<String> {
-        Ok(
-            String::from_utf8(git(project, &["rev-parse", "--abbrev-ref", "HEAD"])?)?
-                .trim()
-                .to_owned(),
-        )
-    };
-    let branch = read_branch()?;
-    let status = changes(project)?;
-    if include_bundle {
-        let bundle = temp.join("project.bundle");
-        git(project, &["bundle", "create", &path_name(&bundle)?, "HEAD"])?;
-        let heads = git(project, &["bundle", "list-heads", &path_name(&bundle)?])?;
-        if heads != format!("{head} HEAD\n").as_bytes() {
-            return Err("The project changed during export. Try again.".into());
-        }
-        files.insert("git/project.bundle".into(), bundle);
-    }
-    let patches = [
-        (
-            "staged",
-            vec![
-                "diff",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--binary",
-                "--full-index",
-                "--cached",
-                head.as_str(),
-            ],
-        ),
-        (
-            "unstaged",
-            vec![
-                "diff",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--binary",
-                "--full-index",
-            ],
-        ),
-    ];
-    for (name, args) in &patches {
-        let patch = temp.join(format!("{name}.diff"));
-        fs::write(&patch, git(project, args)?)?;
-        files.insert(format!("git/{name}.diff"), patch);
-    }
-    for (name, args) in &patches {
-        if fs::read(temp.join(format!("{name}.diff")))? != git(project, args)? {
-            return Err("The working changes were modified during export. Try again.".into());
-        }
-    }
-    if head != read_head()?
-        || branch != read_branch()?
-        || status != changes(project)?
-        || stage != git(project, &["ls-files", "-z", "--stage"])?
-    {
-        return Err("The project changed during export. Try again.".into());
-    }
-    Ok((
-        Project {
-            claude_memory_key: None,
-            cwd: path_name(project)?,
-            head,
-            branch,
-        },
-        files_tracked,
-        status,
-    ))
-}
-
 fn hash_copy(from: &mut impl Read, to: &mut impl Write) -> Result<(String, u64)> {
     let mut hash = Sha256::new();
     let mut buffer = vec![0; 128 * 1024];
@@ -867,76 +639,6 @@ fn parent(path: &Path) -> &Path {
     path.parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
-}
-
-fn file_mode(metadata: &fs::Metadata) -> u32 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o777
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = metadata;
-        0o600
-    }
-}
-
-pub fn generate_key(path: PathBuf) -> Result<Value> {
-    let identity = x25519::Identity::generate();
-    let mut key = NamedTempFile::new_in(parent(&path))?;
-    writeln!(key, "{}", identity.to_string().expose_secret())?;
-    key.as_file().sync_all()?;
-    key.persist_noclobber(&path)?;
-    Ok(json!({ "identity": path, "recipient": identity.to_public().to_string() }))
-}
-
-fn export_recipient(recipient: Option<&str>) -> Result<Option<x25519::Recipient>> {
-    Ok(recipient
-        .map(|value| {
-            value
-                .parse::<x25519::Recipient>()
-                .map_err(|_| "Enter a valid age public key")
-        })
-        .transpose()?)
-}
-
-fn export_entry(
-    file: &Path,
-    name: &str,
-    member: String,
-    output: &mut impl Write,
-    metadata: Option<&mut Vec<u8>>,
-) -> Result<Entry> {
-    let mut source = fs::File::open(file)?;
-    let before = source.metadata()?;
-    let (sha256, bytes) = if let Some(metadata) = metadata {
-        let mut reader = BufReader::new(&mut source);
-        reader
-            .by_ref()
-            .take(4 * 1024 * 1024)
-            .read_until(b'\n', metadata)?;
-        hash_copy(&mut metadata.as_slice().chain(reader), output)?
-    } else {
-        hash_copy(&mut source, output)?
-    };
-    source.rewind()?;
-    let (current, current_size) = hash_copy(&mut source, &mut io::sink())?;
-    let after = source.metadata()?;
-    if before.len() != bytes
-        || sha256 != current
-        || bytes != current_size
-        || before.modified()? != after.modified()?
-        || file_mode(&before) != file_mode(&after)
-    {
-        return Err(format!("The source file changed during export: {name}").into());
-    }
-    Ok(Entry {
-        member,
-        sha256,
-        mode: file_mode(&before),
-        bytes,
-    })
 }
 
 fn export_plan_id(
@@ -985,7 +687,11 @@ pub fn export(
     let recipient = export_recipient(recipient)?;
     let cache = tempfile::tempdir()?;
     let mut selected = select(roots, chosen, &cache)?;
-    let (project, workspaces, _) = snapshot_projects(&mut selected, &cache, true)?;
+    let WorkspaceSnapshots {
+        primary: project,
+        additional: workspaces,
+        ..
+    } = snapshot_projects(&mut selected, &cache, true)?;
     let format = if selected.agent == Agent::ClaudeCode {
         4
     } else if !workspaces.is_empty()
@@ -1000,7 +706,7 @@ pub fn export(
     } else {
         1
     };
-    let mut manifest = Manifest {
+    let manifest = Manifest {
         format,
         agent: selected.agent,
         source_os: env::consts::OS.into(),
@@ -1010,45 +716,25 @@ pub fn export(
         knowledge: selected.knowledge.clone(),
         files: BTreeMap::new(),
     };
-    let mut archive = ZipWriter::new(tempfile()?);
-    let options = SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
-        .large_file(true);
-    for (index, (name, file)) in selected.files.iter().enumerate() {
-        let member = format!("objects/{index}");
-        archive.start_file(&member, options)?;
-        manifest.files.insert(
-            name.clone(),
-            export_entry(file, name, member, &mut archive, None)?,
-        );
-    }
-    if export_plan_id(
-        &selected,
-        &manifest.project,
-        &manifest.workspaces,
-        &manifest.files,
+    let manifest = bundle::write(
+        &selected.files,
+        manifest,
+        &output,
         recipient.as_ref(),
-    )? != approved_plan
-    {
-        return Err("The export inputs changed. Refresh the preview.".into());
-    }
-    archive.start_file("manifest.json", options)?;
-    serde_json::to_writer(&mut archive, &manifest)?;
-    let mut plaintext = archive.finish()?;
-    plaintext.rewind()?;
-    let mut bundle = NamedTempFile::new_in(parent(&output))?;
-    if let Some(recipient) = recipient {
-        let encryptor =
-            age::Encryptor::with_recipients(iter::once(&recipient as &dyn age::Recipient))?;
-        let mut writer = encryptor.wrap_output(&mut bundle)?;
-        io::copy(&mut plaintext, &mut writer)?;
-        writer.finish()?;
-    } else {
-        io::copy(&mut plaintext, &mut bundle)?;
-    }
-    drop(plaintext);
-    bundle.as_file().sync_all()?;
-    bundle.persist_noclobber(&output)?;
+        |manifest| {
+            if export_plan_id(
+                &selected,
+                &manifest.project,
+                &manifest.workspaces,
+                &manifest.files,
+                recipient.as_ref(),
+            )? != approved_plan
+            {
+                return Err("The export inputs changed. Refresh the preview.".into());
+            }
+            Ok(())
+        },
+    )?;
     Ok(json!({
         "agent": manifest.agent, "bundle": output, "files": manifest.files.keys().collect::<Vec<_>>(),
         "memory_files": memory_files(&manifest.files),
@@ -1066,185 +752,6 @@ fn memory_files(entries: &BTreeMap<String, Entry>) -> BTreeMap<&str, u64> {
         .filter(|(name, _)| is_memory_file(name))
         .map(|(name, entry)| (name.as_str(), entry.bytes))
         .collect()
-}
-
-fn verify(archive: &mut ZipArchive<fs::File>, stage: Option<&Path>) -> Result<Manifest> {
-    verify_with_stage(archive, |_, _| stage)
-}
-
-fn verify_with_stage<'a>(
-    archive: &mut ZipArchive<fs::File>,
-    stage_for: impl Fn(&Manifest, &[&str]) -> Option<&'a Path>,
-) -> Result<Manifest> {
-    let header = archive.by_name("manifest.json")?;
-    if header.size() > 32 * 1024 * 1024 {
-        return Err("The bundle manifest is too large".into());
-    }
-    let manifest: Manifest = serde_json::from_reader(header)?;
-    if !matches!((manifest.agent, manifest.format), (Agent::Codex, 1..=3) | (Agent::ClaudeCode, 4)) {
-        return Err("Unsupported bundle version".into());
-    }
-    if (!manifest.workspaces.is_empty() || !manifest.knowledge.is_empty()) && manifest.format < 3 {
-        return Err("Unsupported bundle version".into());
-    }
-    if manifest.project.is_none() && !manifest.workspaces.is_empty() {
-        return Err("The project files are missing metadata".into());
-    }
-    let mut workspace_roots = BTreeSet::new();
-    for project in manifest.project.iter().chain(&manifest.workspaces) {
-        if split_absolute(&project.cwd).is_none() || !workspace_roots.insert(&project.cwd) {
-            return Err("Invalid workspace mapping".into());
-        }
-    }
-    references::validate_knowledge(&manifest)?;
-    validate_names(manifest.files.keys().map(String::as_str))?;
-    if archive.len() != manifest.files.len() + 1 {
-        return Err("The bundle contains unlisted or duplicate objects".into());
-    }
-    for (index, (name, entry)) in manifest.files.iter().enumerate() {
-        let path = parts(name)?;
-        let codex = manifest.agent == Agent::Codex;
-        let allowed = match path.as_slice() {
-            ["codex", "AGENTS.md"] => codex,
-            ["codex", group, _, ..] if codex => {
-                ARTIFACT_ROOTS.contains(group)
-                    || (manifest.format >= 2 && memory::supported(&path[1..]))
-            }
-            ["original", group, _, ..] if codex => SESSION_ROOTS.contains(group) && is_rollout(name),
-            ["shared", "skills", _, _, ..] => codex,
-            ["worktree", _, ..] => true,
-            ["git", "project.bundle" | "staged.diff" | "unstaged.diff"] => true,
-            ["workspaces", number, "git", "project.bundle" | "staged.diff" | "unstaged.diff"] => {
-                manifest.format >= 3
-                    && number.parse::<usize>().is_ok_and(|index| {
-                        (1..=manifest.workspaces.len()).contains(&index)
-                            && index.to_string() == *number
-                    })
-            }
-            ["knowledge", _, _] => manifest.format >= 3 && manifest.knowledge.contains_key(name),
-            ["reconnect", "dependencies.json"] => manifest.format == 3,
-            ["configuration", rest @ ..] => manifest.format == 3 && configuration::supported(rest),
-            _ => !codex && claude::allowed(&path),
-        };
-        if !allowed || entry.member != format!("objects/{index}") || entry.mode > 0o777 {
-            return Err(format!("Unsupported bundle entry: {name}").into());
-        }
-        let mut data = archive.by_name(&entry.member)?;
-        if data.size() != entry.bytes {
-            return Err(format!("File size does not match: {name}").into());
-        }
-        let (checksum, bytes) = if let Some(stage) = stage_for(&manifest, &path) {
-            let target = stage.join(name);
-            fs::create_dir_all(parent(&target))?;
-            let mut out = fs::File::options()
-                .write(true)
-                .create_new(true)
-                .open(target)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                out.set_permissions(fs::Permissions::from_mode(entry.mode))?;
-            }
-            hash_copy(&mut data, &mut out)?
-        } else {
-            hash_copy(&mut data, &mut io::sink())?
-        };
-        if checksum != entry.sha256 || bytes != entry.bytes {
-            return Err(format!("File integrity check failed: {name}").into());
-        }
-    }
-    Ok(manifest)
-}
-
-fn restore_project(stage: &Path, project: Option<&Project>) -> Result<()> {
-    let bundle = stage.join("git/project.bundle");
-    let extra = stage.join("worktree");
-    let Some(project) = project else {
-        if stage.join("git").exists() || extra.exists() {
-            return Err("The project files are missing metadata".into());
-        }
-        return Ok(());
-    };
-    if !matches!(project.head.len(), 40 | 64)
-        || !project.head.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err("Invalid Git commit ID".into());
-    }
-    let repo = stage.join("project");
-    git(
-        stage,
-        &[
-            "clone",
-            "--no-checkout",
-            "--no-local",
-            "--template=",
-            &path_name(&bundle)?,
-            &path_name(&repo)?,
-        ],
-    )?;
-    git(&repo, &["remote", "remove", "origin"])?;
-    let tree = String::from_utf8(git(
-        &repo,
-        &["ls-tree", "-r", "--name-only", "-z", &project.head],
-    )?)?;
-    validate_names(tree.split_terminator('\0'))?;
-    git(&repo, &["checkout", "--detach", &project.head])?;
-    if project.branch != "HEAD" {
-        if project.branch.starts_with('-') {
-            return Err("Invalid Git branch name".into());
-        }
-        git(
-            &repo,
-            &[
-                "check-ref-format",
-                &format!("refs/heads/{}", project.branch),
-            ],
-        )?;
-        git(&repo, &["switch", "-c", &project.branch])?;
-    }
-    for (file, staged) in [("staged.diff", true), ("unstaged.diff", false)] {
-        let patch = stage.join("git").join(file);
-        if patch.metadata()?.len() != 0 {
-            let name = path_name(&patch)?;
-            let mut args = vec!["apply"];
-            if staged {
-                args.push("--index");
-            }
-            args.extend(["--", &name]);
-            git(&repo, &args)?;
-        }
-    }
-    validate_names(tracked(&repo)?.iter().map(String::as_str))?;
-    if extra.exists() {
-        let repo = repo.canonicalize()?;
-        for entry in WalkDir::new(&extra).follow_links(false) {
-            let entry = entry?;
-            if entry.file_type().is_file() {
-                let relative = entry.path().strip_prefix(&extra)?;
-                let destination = repo.join(relative);
-                let mut current = repo.clone();
-                for component in relative.parent().unwrap_or(Path::new("")).components() {
-                    current.push(component);
-                    if current.exists() {
-                        if current.canonicalize()? != current || !current.is_dir() {
-                            return Err(
-                                "A project directory conflicts with checked-out content".into()
-                            );
-                        }
-                    } else {
-                        fs::create_dir(&current)?;
-                    }
-                }
-                if fs::symlink_metadata(&destination).is_ok() {
-                    return Err(format!("Project file conflict: {}", relative.display()).into());
-                }
-                fs::rename(entry.path(), destination)?;
-            }
-        }
-        fs::remove_dir_all(extra)?;
-    }
-    fs::remove_dir_all(stage.join("git"))?;
-    Ok(())
 }
 
 fn split_absolute(path: &str) -> Option<(bool, Vec<&str>)> {
@@ -1449,70 +956,6 @@ fn restore_skills(stage: &Path, report: &mut Value) -> Result<()> {
     Ok(())
 }
 
-fn read_bundle_header(file: &mut fs::File) -> Result<bool> {
-    const AGE_HEADER: &[u8] = b"age-encryption.org/v1";
-    let mut header = [0; AGE_HEADER.len()];
-    match file.read_exact(&mut header) {
-        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
-            return Err("Invalid bundle format".into());
-        }
-        result => result?,
-    }
-    file.rewind()?;
-    if header.starts_with(b"PK\x03\x04") {
-        return Ok(false);
-    }
-    if header == AGE_HEADER {
-        return Ok(true);
-    }
-    Err("Invalid bundle format".into())
-}
-
-pub fn bundle_encrypted(bundle: PathBuf) -> Result<bool> {
-    if !fs::metadata(&bundle)?.is_file() {
-        return Err("Choose a regular migration bundle file.".into());
-    }
-    read_bundle_header(&mut fs::File::open(bundle)?)
-}
-
-fn decrypt_bundle(bundle: fs::File, key: PathBuf) -> Result<fs::File> {
-    if fs::metadata(&key)?.len() > 128 * 1024 {
-        return Err("Invalid receiving private key file".into());
-    }
-    let keys = fs::read_to_string(key)?;
-    let identities = keys
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| {
-            line.parse::<x25519::Identity>()
-                .map_err(|_| "Invalid receiving private key format")
-        })
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    let decryptor = age::Decryptor::new(BufReader::new(bundle))?;
-    let mut reader = decryptor
-        .decrypt(identities.iter().map(|key| key as &dyn age::Identity))
-        .map_err(|_| "The private key does not match or the bundle is damaged")?;
-    let mut plain = tempfile()?;
-    io::copy(&mut reader, &mut plain)?;
-    plain.rewind()?;
-    Ok(plain)
-}
-
-fn open_bundle(bundle: PathBuf, key: Option<PathBuf>) -> Result<ZipArchive<fs::File>> {
-    open_bundle_file(fs::File::open(bundle)?, key)
-}
-
-fn open_bundle_file(mut bundle: fs::File, key: Option<PathBuf>) -> Result<ZipArchive<fs::File>> {
-    if read_bundle_header(&mut bundle)? {
-        bundle = decrypt_bundle(
-            bundle,
-            key.ok_or("This bundle is encrypted. Provide the receiving private key.")?,
-        )?;
-    }
-    Ok(ZipArchive::new(bundle)?)
-}
-
 pub fn restore(
     bundle: PathBuf,
     key: Option<PathBuf>,
@@ -1616,12 +1059,15 @@ pub fn restore_with_relinks(
         }.into());
     }
     snapshot.rewind()?;
-    let mut archive = open_bundle_file(snapshot, key)?;
+    let reader = bundle::open(snapshot, key)?;
     let stage = approved_plan
         .is_some()
         .then(|| tempdir_in(&base))
         .transpose()?;
-    let manifest = verify(&mut archive, stage.as_ref().map(TempDir::path))?;
+    let VerifiedBundle {
+        manifest,
+        mut archive,
+    } = reader.verify(|_, _| stage.as_ref().map(TempDir::path))?;
     let is_claude = manifest.agent == Agent::ClaudeCode;
     if is_claude && !relinks.is_empty() {
         return Err("Attachment relinking is currently available for Codex bundles".into());
@@ -1786,6 +1232,7 @@ pub fn restore_with_relinks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
     use tempfile::tempdir;
 
     #[test]

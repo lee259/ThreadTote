@@ -1,9 +1,9 @@
 use super::{
-    discover, disk_file,
+    bundle, discover, disk_file,
     history::{check_parents, checksum, current, Operation},
-    open_bundle, rewrite_session,
+    rewrite_session,
     session_verification::verify_sessions,
-    verify_with_stage, Agent, Result, SESSION_ROOTS,
+    Agent, Result, SESSION_ROOTS,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -98,9 +98,9 @@ pub fn sync_with_options(
     }
     let scratch = tempdir()?;
     let input = scratch.path().canonicalize()?.join("input");
-    let mut archive = open_bundle(bundle, key)?;
+    let reader = bundle::open(fs::File::open(bundle)?, key)?;
     let codex_destination = report["agent"] != "claude-code";
-    let manifest = verify_with_stage(&mut archive, |manifest, path| {
+    let bundle::VerifiedBundle { manifest, .. } = reader.verify(|manifest, path| {
         let needed = matches!(path, ["original", group, ..] if SESSION_ROOTS.contains(group))
             || options.merge_configuration && matches!(path, ["configuration", ..]);
         (codex_destination && manifest.agent == Agent::Codex && needed).then_some(input.as_path())
@@ -125,11 +125,11 @@ pub fn sync_with_options(
         None => None,
     };
     let mut mappings = super::continuation::ProjectPaths::new();
-    if let (Some(root), Ok(project)) = (source_project, super::restored_project_directory(&dest, 0)) {
+    if let (Some(root), Ok(project)) = (source_project, super::restored_project_directory(&dest, 0))
+    {
         if manifest.project.as_ref().is_none_or(|entry| {
-                entry.cwd == root || manifest.workspaces.iter().any(|entry| entry.cwd == root)
-            })
-        {
+            entry.cwd == root || manifest.workspaces.iter().any(|entry| entry.cwd == root)
+        }) {
             mappings.insert(root.to_string(), project);
         }
     }

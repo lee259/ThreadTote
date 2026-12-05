@@ -1,5 +1,9 @@
 # Repository Guidelines
 
+## SF Harness
+
+- Read [the Harness constraints index](docs/harness/index.md) before planning, implementing, or reviewing changes to the desktop frontend, Rust core, CLI, or native command interface. Apply the linked rules to the affected behavior and cite the relevant rule IDs in review findings.
+
 ## Project Structure & Module Organization
 
 - `src/` contains the React and TypeScript desktop UI. Export, restore, and sync each have a workflow directory. Shared components live in `src/shared/`, translations in `src/i18n/`, and native bindings and types in `src/tauri/`.
