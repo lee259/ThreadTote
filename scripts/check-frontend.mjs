@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
 const globalStyles = new Set([
-  "@mantine/core/styles.css",
+  "./mantine.css",
   "./app.css",
   "./shared/flow.css",
 ]);

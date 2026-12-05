@@ -5,7 +5,7 @@ import { CopyCommand, MemoryPanel, SessionVerificationPanel, VerificationList } 
 import { DependencyPanel } from "./DependencyPanel";
 import { useLanguage } from "../i18n/i18n";
 import { Button } from "@mantine/core";
-import { type RefObject } from "react";
+import { useEffect, useRef } from "react";
 import { RouteCard } from "../shared/RouteCard";
 import { pathName } from "../shared/format";
 import {
@@ -21,7 +21,6 @@ export interface RestoreViewProps {
   bundleEncrypted: boolean;
   restorePreview?: RestoreReport;
   restoreError?: string;
-  restoreHeading: RefObject<HTMLHeadingElement | null>;
   restored?: RestoreReport;
   configuration?: ConfigurationPlan;
   sessionCheck?: SessionVerification;
@@ -54,7 +53,6 @@ export function RestoreView({
   bundleEncrypted,
   restorePreview,
   restoreError,
-  restoreHeading,
   restored,
   configuration,
   sessionCheck,
@@ -82,6 +80,12 @@ export function RestoreView({
   onReset,
 }: RestoreViewProps) {
   const { t } = useLanguage();
+  const restoreHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    restoreHeading.current?.focus({ preventScroll: true });
+    restoreHeading.current?.scrollIntoView?.({ block: "start" });
+  }, [restorePreview, restored, restoreError]);
+
   const canPreview =
     Boolean(paths.bundle) &&
     Boolean(paths.destination) &&

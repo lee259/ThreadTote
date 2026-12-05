@@ -1,16 +1,14 @@
 import { LanguageProvider, useLanguage } from "./i18n/i18n";
-import "@mantine/core/styles.css";
+import "./mantine.css";
 import "./app.css";
 import "./shared/flow.css";
 import { MantineProvider, createTheme } from "@mantine/core";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { ExportView } from "./export/ExportView";
 import { useExportFlow } from "./export/useExportFlow";
 import { KeyModal } from "./security/KeyModal";
-import { RestoreView } from "./restore/RestoreView";
 import { useRestoreFlow } from "./restore/useRestoreFlow";
 import { SettingsModal } from "./settings/SettingsModal";
-import { SyncView } from "./sync/SyncView";
 import { useSyncFlow } from "./sync/useSyncFlow";
 import type { MigrationSource, Work } from "./shared/migrationFlow";
 import {
@@ -26,6 +24,8 @@ import {
 import { desktop } from "./tauri/native";
 
 const brandMark = new URL("../docs/brand/threadtote-mark.png", import.meta.url).href;
+const RestoreView = lazy(() => import("./restore/RestoreView").then(module => ({ default: module.RestoreView })));
+const SyncView = lazy(() => import("./sync/SyncView").then(module => ({ default: module.SyncView })));
 
 const theme = createTheme({
   primaryColor: "blue",
@@ -337,10 +337,11 @@ export function App() {
           </div>
         )}
 
-        {view === "export" && <ExportView {...exportViewProps} />}
-
-        {view === "restore" && <RestoreView {...restore.viewProps} {...migrationControls} />}
-        {view === "sync" && <SyncView {...sync.viewProps} {...migrationControls} />}
+        <Suspense fallback={<p className="floating-status" role="status">{t("Loading workspace…")}</p>}>
+          {view === "export" && <ExportView {...exportViewProps} />}
+          {view === "restore" && <RestoreView {...restore.viewProps} {...migrationControls} />}
+          {view === "sync" && <SyncView {...sync.viewProps} {...migrationControls} />}
+        </Suspense>
 
         <SettingsModal
           opened={settingsOpen}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import type { MigrationSource, Work } from "../shared/migrationFlow";
 import { desktop } from "../tauri/native";
@@ -52,7 +52,6 @@ export function useSyncFlow({ source, work, codexBin }: {
   const [savedPhase, setSavedPhase] = useState<{ source: MigrationSource; phase: SyncPhase }>();
   const [history, setHistory] = useState<RestoreHistory>();
   const [rollback, setRollback] = useState<SyncRollback>();
-  const syncHeading = useRef<HTMLHeadingElement>(null);
 
   const phase = savedPhase?.source === source ? savedPhase.phase : editing;
   const preview = phase.status === "preview" ? phase.report : undefined;
@@ -60,11 +59,6 @@ export function useSyncFlow({ source, work, codexBin }: {
   const error = phase.status === "failed" ? phase.message : undefined;
   const historyError = phase.status === "complete" ? phase.historyError : undefined;
   const workspaces = loadedDestination?.path === destination ? loadedDestination.workspaces : undefined;
-
-  useEffect(() => {
-    syncHeading.current?.focus({ preventScroll: true });
-    syncHeading.current?.scrollIntoView?.({ block: "start" });
-  }, [preview, result, error]);
 
   const destinationLoaded = loadedDestination?.path === destination;
   useEffect(() => {
@@ -123,7 +117,6 @@ export function useSyncFlow({ source, work, codexBin }: {
     historyError,
     rollback,
     codexBin,
-    syncHeading,
     onPickDestination: () => void work(t("Waiting for a location…"), async () => {
       const path = await desktop.pick("syncDestination");
       if (path) changeDestination(path);

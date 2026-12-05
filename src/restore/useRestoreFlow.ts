@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import type { MigrationSource, Work } from "../shared/migrationFlow";
 import { desktop } from "../tauri/native";
@@ -71,7 +71,6 @@ export function useRestoreFlow({
     links: Record<string, string>;
   }>();
   const [savedPhase, setSavedPhase] = useState<{ source: MigrationSource; phase: RestorePhase }>();
-  const restoreHeading = useRef<HTMLHeadingElement>(null);
 
   const phase = savedPhase?.source === source ? savedPhase.phase : editing;
   const project = projectSelection?.bundle === source.bundle
@@ -90,11 +89,6 @@ export function useRestoreFlow({
     destination,
     project,
   };
-
-  useEffect(() => {
-    restoreHeading.current?.focus({ preventScroll: true });
-    restoreHeading.current?.scrollIntoView?.({ block: "start" });
-  }, [previewReport, restoredReport, error]);
 
   function setPhase(next: RestorePhase) {
     setSavedPhase({ source, phase: next });
@@ -150,7 +144,6 @@ export function useRestoreFlow({
     bundleEncrypted: source.bundle?.encrypted ?? false,
     restorePreview: previewReport,
     restoreError: error,
-    restoreHeading,
     restored: restoredReport,
     configuration: restored?.configuration,
     sessionCheck: restored?.sessionCheck?.status === "verified" ? restored.sessionCheck.result : undefined,

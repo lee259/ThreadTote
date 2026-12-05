@@ -81,7 +81,7 @@ async function openSyncPreview(plan: SyncReport) {
   render(<DesktopApp />);
   await screen.findByRole("checkbox", { name: "keep-skill" });
   await user.click(screen.getByRole("button", { name: "同步会话" }));
-  await user.click(screen.getByRole("button", { name: "选择文件" }));
+  await user.click(await screen.findByRole("button", { name: "选择文件" }));
   await screen.findByText("new.zip");
   await user.click(screen.getByRole("button", { name: "设置位置" }));
   await user.click(screen.getByRole("button", { name: "预览会话同步" }));
@@ -154,7 +154,7 @@ describe("桌面迁移", () => {
     }), undefined);
 
     await user.click(screen.getByRole("button", { name: "导入并恢复" }));
-    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await user.click(await screen.findByRole("button", { name: "选择文件" }));
     await screen.findByText("claude.zip");
     await user.click(screen.getByRole("button", { name: "设置位置" }));
     await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
@@ -208,7 +208,7 @@ describe("桌面迁移", () => {
     expect(api.previewExport).toHaveBeenCalledWith(expect.objectContaining({ memories: [file] }), undefined);
 
     await user.click(screen.getByRole("button", { name: "导入并恢复" }));
-    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await user.click(await screen.findByRole("button", { name: "选择文件" }));
     await screen.findByText("memory.zip");
     await user.click(screen.getByRole("button", { name: "设置位置" }));
     await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
@@ -701,7 +701,7 @@ describe("桌面迁移", () => {
 
     await screen.findByRole("checkbox", { name: "keep-skill" });
     await user.click(screen.getByRole("button", { name: "导入并恢复" }));
-    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await user.click(await screen.findByRole("button", { name: "选择文件" }));
     await screen.findByText("first.zip");
     await user.click(screen.getByRole("button", { name: "设置位置" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "预览恢复内容" })).toHaveProperty("disabled", false));
@@ -800,7 +800,7 @@ describe("桌面迁移", () => {
     render(<DesktopApp />);
     await screen.findByRole("checkbox", { name: "keep-skill" });
     await user.click(screen.getByRole("button", { name: "导入并恢复" }));
-    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await user.click(await screen.findByRole("button", { name: "选择文件" }));
     await screen.findByText("/tmp/move.zip");
     expect(screen.queryByText("本机私钥")).toBeNull();
     await user.click(screen.getByRole("button", { name: "设置位置" }));
@@ -878,7 +878,7 @@ describe("桌面迁移", () => {
     render(<DesktopApp />);
     await screen.findByRole("checkbox", { name: "keep-skill" });
     await user.click(screen.getByRole("button", { name: "导入并恢复" }));
-    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await user.click(await screen.findByRole("button", { name: "选择文件" }));
     await screen.findByText("/tmp/selected.age");
     await user.click(screen.getByRole("button", { name: "选择私钥" }));
     await screen.findByText("/tmp/wrong.key");

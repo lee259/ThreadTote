@@ -2,7 +2,7 @@ import { pill } from "../shared/appearance.css";
 import styles from "./SyncView.module.css";
 import { useLanguage } from "../i18n/i18n";
 import { Alert, Button, Checkbox, NativeSelect } from "@mantine/core";
-import { type RefObject, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RouteCard } from "../shared/RouteCard";
 import { pathName } from "../shared/format";
 import {
@@ -32,7 +32,6 @@ export interface SyncViewProps {
   onHistory: () => void;
   onRollback: (operation: string, plan?: string) => void;
   codexBin?: string;
-  syncHeading: RefObject<HTMLHeadingElement | null>;
   disabled: boolean;
   onPickBundle: () => void;
   onPickDestination: () => void;
@@ -53,7 +52,6 @@ export function SyncView({
   syncError,
   workspaces, options, onOptionsChange, history, historyError, rollback, onHistory, onRollback,
   codexBin,
-  syncHeading,
   disabled,
   onPickBundle,
   onPickDestination,
@@ -65,6 +63,12 @@ export function SyncView({
 }: SyncViewProps) {
   const { t, errorText } = useLanguage();
   const [backupOpen, setBackupOpen] = useState(false);
+  const syncHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    syncHeading.current?.focus({ preventScroll: true });
+    syncHeading.current?.scrollIntoView?.({ block: "start" });
+  }, [syncPreview, syncResult, syncError]);
+
   const previewErrorTitle = t("Preview needs refreshing");
 
   const previewSessions = syncPreview?.sessions ?? [];

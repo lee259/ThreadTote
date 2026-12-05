@@ -134,6 +134,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Installer verified and saved. Open the disk image, quit ThreadTote, and replace it in Applications.": "安装包已校验并保存。打开磁盘映像，退出 ThreadTote，再替换「应用程序」中的 App。",
   "Scanning local data…": "正在盘点本机内容",
   "Waiting for a location…": "等待选择位置",
+  "Loading workspace…": "正在加载工作区…",
   "Waiting for Codex CLI selection…": "等待选择 Codex CLI",
   "Checking the bundle…": "正在校验迁移包",
   "Syncing and verifying sessions…": "正在同步并验证会话",
