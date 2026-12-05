@@ -33,12 +33,12 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-Download the desktop app or the standalone CLI from the [v0.3.0 macOS preview](https://github.com/lee259/ThreadTote/releases/tag/v0.3.0). The desktop app and CLI use the same bundle format.
+Download the desktop app or the standalone CLI from the [v0.3.1 macOS release](https://github.com/lee259/ThreadTote/releases/tag/v0.3.1). The desktop app and CLI use the same bundle format.
 
 | Download | Install |
 | --- | --- |
-| `ThreadTote-0.3.0-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
-| `threadtote-0.3.0-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable somewhere on your `PATH`. |
+| `ThreadTote-0.3.1-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
+| `threadtote-0.3.1-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable somewhere on your `PATH`. |
 
 ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**.
 
