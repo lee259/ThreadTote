@@ -4,11 +4,11 @@ English · [简体中文](README.zh-CN.md)
 
 **Resume Codex and Claude Code sessions on another device.** ThreadTote bundles selected sessions with their Git workspaces, skills, memory, and supported settings. Export and restore locally from the macOS app or CLI.
 
-[Install](#install) · [Desktop quick start](#desktop-quick-start) · [CLI quick start](#cli-quick-start) · [Claude Code](#resume-a-claude-code-session) · [Report an issue](https://github.com/lee259/threadtote/issues)
+[Install](#install) · [Desktop quick start](#desktop-quick-start) · [CLI quick start](#cli-quick-start) · [Claude Code](#resume-a-claude-code-session) · [Report an issue](https://github.com/lee259/ThreadTote/issues)
 
 ![Animated overview of choosing a session and copying its resume command on the new device](docs/brand/threadtote-session-handoff-en.gif)
 
-Claude Code session migration, auto memory, and portable preferences are available in [v0.3.0](https://github.com/lee259/threadtote/releases/tag/v0.3.0).
+Claude Code session migration, auto memory, and portable preferences are available in [v0.3.0](https://github.com/lee259/ThreadTote/releases/tag/v0.3.0).
 
 ## Desktop quick start
 
@@ -33,7 +33,7 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-Download the desktop app or the standalone CLI from the [v0.3.0 macOS preview](https://github.com/lee259/threadtote/releases/tag/v0.3.0). The desktop app and CLI use the same bundle format.
+Download the desktop app or the standalone CLI from the [v0.3.0 macOS preview](https://github.com/lee259/ThreadTote/releases/tag/v0.3.0). The desktop app and CLI use the same bundle format.
 
 | Download | Install |
 | --- | --- |
@@ -46,7 +46,7 @@ Download from this repository and compare each file's `shasum -a 256` output wit
 
 ## CLI quick start
 
-These commands require ThreadTote v0.3.0 or a current source build. For the v0.2.0 binary, follow the [v0.2.0 guide](https://github.com/lee259/threadtote/tree/v0.2.0#cli-quick-start).
+These commands require ThreadTote v0.3.0 or a current source build. For the v0.2.0 binary, follow the [v0.2.0 guide](https://github.com/lee259/ThreadTote/tree/v0.2.0#cli-quick-start).
 
 On the old device, run `threadtote inventory` and copy a path from `sessions`. Replace the example session path and Git project folder below with your own values.
 

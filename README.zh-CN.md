@@ -8,7 +8,7 @@
 
 ![动画示意如何选择会话，并在新设备上复制续接命令](docs/brand/threadtote-session-handoff-zh.gif)
 
-[v0.3.0](https://github.com/lee259/threadtote/releases/tag/v0.3.0) 已支持迁移 Claude Code 会话、自动记忆和可移植偏好。
+[v0.3.0](https://github.com/lee259/ThreadTote/releases/tag/v0.3.0) 已支持迁移 Claude Code 会话、自动记忆和可移植偏好。
 
 ## 桌面端快速上手
 
@@ -35,7 +35,7 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-桌面端和独立 CLI 可从 [v0.3.0 macOS 预览版](https://github.com/lee259/threadtote/releases/tag/v0.3.0) 下载，两者可以互读迁移包。
+桌面端和独立 CLI 可从 [v0.3.0 macOS 预览版](https://github.com/lee259/ThreadTote/releases/tag/v0.3.0) 下载，两者可以互读迁移包。
 
 - **桌面端**下载 `ThreadTote-0.3.0-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
 - **CLI** 下载 `threadtote-0.3.0-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`。也可以把 `threadtote` 移到 `PATH` 中使用。
@@ -52,7 +52,7 @@ threadtote --version
 
 ## CLI 快速上手
 
-下面的命令适用于 v0.3.0 或从当前源码构建的 CLI。已安装 v0.2.0 的用户可参考 [v0.2.0 使用说明](https://github.com/lee259/threadtote/blob/v0.2.0/README.zh-CN.md#cli-快速上手)。
+下面的命令适用于 v0.3.0 或从当前源码构建的 CLI。已安装 v0.2.0 的用户可参考 [v0.2.0 使用说明](https://github.com/lee259/ThreadTote/blob/v0.2.0/README.zh-CN.md#cli-快速上手)。
 
 在旧设备运行 `threadtote inventory`，从输出的 `sessions` 复制要搬的路径。把下面的示例路径换成你的会话路径和 Git 仓库根目录。
 
