@@ -11,7 +11,8 @@
     "test": "vitest run",
     "start": "tauri dev",
     "build:desktop": "tauri build",
-    "build:desktop:release": "node scripts/build-desktop-release.mjs"
+    "build:desktop:release": "node scripts/build-desktop-release.mjs",
+    "build:desktop:manifest": "node scripts/build-desktop-release.mjs --manifest"
   },
   "dependencies": {
     "@mantine/core": "9.8.3",

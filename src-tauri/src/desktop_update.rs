@@ -21,6 +21,11 @@ pub enum UpdateProgress {
     Installing,
 }
 
+const SUPPORTED: bool = cfg!(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64"),
+));
+
 fn updater_is_configured(app: &AppHandle) -> bool {
     app.config()
         .plugins
@@ -32,7 +37,7 @@ fn updater_is_configured(app: &AppHandle) -> bool {
 }
 
 fn updater(app: &AppHandle) -> Result<Updater, String> {
-    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) || !updater_is_configured(app) {
+    if !SUPPORTED || !updater_is_configured(app) {
         return Err("In-app updates are not configured for this build.".into());
     }
     app.updater()
@@ -41,7 +46,7 @@ fn updater(app: &AppHandle) -> Result<Updater, String> {
 
 #[tauri::command]
 pub async fn check_update(app: AppHandle) -> Result<UpdateStatus, String> {
-    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    if !SUPPORTED {
         return Ok(UpdateStatus::Unsupported);
     }
     if !updater_is_configured(&app) {
@@ -85,6 +90,8 @@ pub async fn install_update(
 
     let mut received = 0u64;
     let mut last_percent = None;
+    // On Windows, Tauri hands off to NSIS, which exits this process and
+    // launches the updated app. macOS returns so the frontend can relaunch.
     update
         .download_and_install(
             |chunk_len, total| {

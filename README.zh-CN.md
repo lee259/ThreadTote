@@ -2,7 +2,7 @@
 
 [English](README.md) · 简体中文
 
-**跨设备续接 Codex 和 Claude Code 会话。** ThreadTote 可将选定的会话、Git 工作区、Skill、记忆和受支持的设置打包。使用 macOS 桌面端或 CLI，即可在本地导出和恢复。
+**跨设备续接 Codex 和 Claude Code 会话。** ThreadTote 可将选定的会话、Git 工作区、Skill、记忆和受支持的设置打包。使用桌面端或 CLI，即可在本地导出和恢复。
 
 [安装](#安装) · [桌面端快速上手](#桌面端快速上手) · [CLI 快速上手](#cli-快速上手) · [Claude Code](#续接-claude-code-会话)
 
@@ -219,17 +219,17 @@ Codex 迁移包会恢复到新的隔离目录。受支持的本地图片和 Mark
 - **桌面端**启动时会自动检查更新，也可以在侧栏左下角手动检查。发现新版后点「更新」，ThreadTote 会下载、验签、安装并重启。如果已安装的旧版仍通过 DMG 更新，先用 DMG 手动装一次支持应用内更新的版本。
 - **CLI** 通过 Homebrew 安装的版本运行 `brew upgrade lee259/threadtote/threadtote`。通过发行压缩包独立安装的版本运行 `threadtote update` 检查更新，或运行 `threadtote update --apply` 安装更新。
 
-桌面端的应用内更新适用于 Apple Silicon Mac，读取 GitHub 的最新稳定发行版。独立安装的 CLI 更新包会按发行版中的 `SHA256SUMS` 核对。
+桌面端的应用内更新适用于 Apple Silicon Mac 和 Windows x64，读取 GitHub 的最新稳定发行版。Windows 的当前用户 NSIS 安装器会关闭 ThreadTote、安装更新并重新启动应用。独立安装的 macOS CLI 更新包会按发行版中的 `SHA256SUMS` 核对。
 
 ### 构建签名桌面发行包
 
-在 Apple Silicon Mac 上运行 `pnpm build:desktop:release`。将 `TAURI_UPDATER_PUBLIC_KEY` 设为项目的 Tauri Updater 公钥内容，将 `TAURI_SIGNING_PRIVATE_KEY` 设为对应的私钥内容或文件路径。私钥设有密码时再设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。后续发行版使用同一密钥，已安装的版本才能通过验签。
+分别在 Apple Silicon Mac 和 Windows x64 上运行 `pnpm build:desktop:release`。将 `TAURI_UPDATER_PUBLIC_KEY` 设为项目的 Tauri Updater 公钥内容，将 `TAURI_SIGNING_PRIVATE_KEY` 设为对应的私钥内容或文件路径。私钥设有密码时再设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。两个平台和后续发行版都使用同一套密钥。
 
-将 macOS 打包目录中生成的 `ThreadTote-<version>-macos-arm64.app.tar.gz`、对应的 `.sig` 和 `latest.json` 与 DMG 一起上传到对应的 `v<version>` 发行版。应用从 GitHub 的最新稳定发行版读取 `latest.json`。
+把两个平台的 `release/bundle/release-assets` 产物放到同一个目录，从仓库根目录运行 `pnpm build:desktop:manifest <产物目录>`，生成同时包含两个平台的 `latest.json`。将清单、DMG、macOS 更新包、Windows 的 `ThreadTote-<version>-windows-x64-setup.exe` 以及两份更新签名 `.sig` 上传到对应的 `v<version>` 发行版。资产齐全后再发布，应用会从 GitHub 的最新稳定发行版读取清单。
 
 ## 开发与构建
 
-需要 Node.js、pnpm、Rust 和 [Tauri 平台构建依赖](https://v2.tauri.app/start/prerequisites/)。
+需要 Node.js、pnpm、Rust 和 [Tauri 平台构建依赖](https://v2.tauri.app/start/prerequisites/)。在 Windows x64 上运行 `pnpm build:desktop --bundles nsis` 可从源码生成安装包。
 
 ```text
 pnpm install --frozen-lockfile

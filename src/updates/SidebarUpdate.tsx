@@ -54,7 +54,7 @@ export function SidebarUpdate({ disabled, work }: { disabled: boolean; work: Wor
       : status?.status === "unconfigured"
         ? t("In-app updates are not configured for this build.")
         : status?.status === "unsupported"
-          ? t("In-app updates are available for macOS Apple Silicon.")
+          ? t("In-app updates are available on Apple Silicon Macs and Windows x64.")
           : status?.status === "current" && t("ThreadTote {0} is up to date.", status.current_version);
   const error = "error" in state ? state.error : undefined;
 

@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-**Resume Codex and Claude Code sessions on another device.** ThreadTote bundles selected sessions with their Git workspaces, skills, memory, and supported settings. Export and restore locally from the macOS app or CLI.
+**Resume Codex and Claude Code sessions on another device.** ThreadTote bundles selected sessions with their Git workspaces, skills, memory, and supported settings. Export and restore locally from the desktop app or CLI.
 
 [Install](#install) · [Desktop quick start](#desktop-quick-start) · [CLI quick start](#cli-quick-start) · [Claude Code](#resume-a-claude-code-session) · [Report an issue](https://github.com/lee259/ThreadTote/issues)
 
@@ -191,17 +191,17 @@ If a sync partially succeeds, preview again before retrying. In the app, open **
 - **Desktop:** ThreadTote checks for updates at launch. Use **Check for updates** in the lower-left sidebar to check again. When a new version appears, choose **Update**. ThreadTote downloads it, verifies the signature, installs it, and restarts. If your installed version still downloads a DMG, install the first release with in-app updates from its DMG once.
 - **CLI:** For Homebrew installations, run `brew upgrade lee259/threadtote/threadtote`. For a standalone CLI installed from the release archive, run `threadtote update` to check or `threadtote update --apply` to install.
 
-In-app desktop updates are available on Apple Silicon Macs and follow the latest stable GitHub release. Standalone CLI updates verify downloads against the release's `SHA256SUMS`.
+In-app desktop updates support Apple Silicon Macs and Windows x64 and follow the latest stable GitHub release. On Windows, the current-user NSIS installer closes ThreadTote, installs the update, and launches it again. Standalone macOS CLI updates verify downloads against the release's `SHA256SUMS`.
 
 ### Build a signed desktop release
 
-Run `pnpm build:desktop:release` on an Apple Silicon Mac. Set `TAURI_UPDATER_PUBLIC_KEY` to the contents of the project's Tauri updater public key, and set `TAURI_SIGNING_PRIVATE_KEY` to its matching private key or key file. Use `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` when the key is password-protected. Keep the same key for future releases so installed copies can verify their updates.
+Run `pnpm build:desktop:release` on both an Apple Silicon Mac and a Windows x64 host. Set `TAURI_UPDATER_PUBLIC_KEY` to the contents of the project's Tauri updater public key, and set `TAURI_SIGNING_PRIVATE_KEY` to its matching private key or key file. Use `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` when the key is password-protected. Use the same key for both hosts and future releases.
 
-Upload the generated `ThreadTote-<version>-macos-arm64.app.tar.gz`, its `.sig`, and `latest.json` from the macOS bundle directory to the matching `v<version>` release alongside the DMG. The updater reads `latest.json` from GitHub's latest stable release.
+Collect both hosts' `release/bundle/release-assets` outputs in one folder. From the repository root, run `pnpm build:desktop:manifest <asset-directory>`. The resulting `latest.json` lists both platforms. Upload it with the DMG, the macOS updater archive, the Windows `ThreadTote-<version>-windows-x64-setup.exe`, and both updater `.sig` files to the matching `v<version>` release. Publish the release once all assets are present because the updater reads them from GitHub's latest stable release.
 
 ## Build from source
 
-Desktop builds require Node.js, pnpm, Rust, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+Desktop builds require Node.js, pnpm, Rust, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). To build a Windows x64 installer from source, run `pnpm build:desktop --bundles nsis` on Windows.
 
 ```sh
 pnpm install --frozen-lockfile

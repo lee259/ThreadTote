@@ -48,3 +48,41 @@ jobs:
           version="$(node -p "require('./package.json').version")"
           test "$("$cli" --version)" = "threadtote $version"
           test "$(lipo -archs "$cli")" = arm64
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          architecture: x64
+      - uses: pnpm/action-setup@v4
+      - name: Install Rust
+        run: |
+          rustup update stable-x86_64-pc-windows-msvc
+          rustup default stable-x86_64-pc-windows-msvc
+      - run: pnpm install --frozen-lockfile
+      - name: Build the signed Windows x64 installer
+        shell: pwsh
+        run: |
+          $key = Join-Path $env:RUNNER_TEMP 'threadtote-verify.key'
+          pnpm exec tauri signer generate --ci --write-keys $key *> $null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:TAURI_UPDATER_PUBLIC_KEY = Get-Content -Raw "$key.pub"
+          $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw $key
+          $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
+          pnpm build:desktop:release
+      - name: Smoke-test the NSIS installation
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $assets = Join-Path $PWD 'src-tauri/target/release/bundle/release-assets'
+          $setup = Join-Path $assets "ThreadTote-${version}-windows-x64-setup.exe"
+          $destination = Join-Path $env:RUNNER_TEMP 'ThreadTote'
+          $result = Start-Process -FilePath $setup -ArgumentList '/S', "/D=$destination" -PassThru -Wait
+          if ($result.ExitCode -ne 0) { throw "NSIS exited with code $($result.ExitCode)" }
+          $app = Get-Item (Join-Path $destination 'threadtote-desktop.exe')
+          if ($app.VersionInfo.ProductVersion -ne $version) { throw 'Wrong installed app version' }

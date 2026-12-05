@@ -135,7 +135,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Update installed. Restart to finish.": "更新已安装，重启后生效。",
   "New version {0}": "发现新版 {0}",
   "In-app updates are not configured for this build.": "此版本未配置应用内更新。",
-  "In-app updates are available for macOS Apple Silicon.": "应用内更新适用于 Apple Silicon Mac。",
+  "In-app updates are available on Apple Silicon Macs and Windows x64.": "应用内更新适用于 Apple Silicon Mac 和 Windows x64。",
   "ThreadTote {0} is up to date.": "ThreadTote {0} 已是最新版本。",
   "Scanning local data…": "正在盘点本机内容",
   "Waiting for a location…": "等待选择位置",
