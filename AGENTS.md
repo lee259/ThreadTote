@@ -1,8 +1,8 @@
 # Repository Guidelines
 
-## SF Harness
+## ThreadTote Harness
 
-- Read [the Harness constraints index](docs/harness/index.md) before planning, implementing, or reviewing changes to the desktop frontend, Rust core, CLI, or native command interface. Apply the linked rules to the affected behavior and cite the relevant rule IDs in review findings.
+- Read [ThreadTote's engineering rules](docs/harness/index.md) before planning, implementing, or reviewing changes to the desktop frontend, Rust core, CLI, or native command interface. Apply the linked rules to the affected behavior and cite the relevant rule IDs in review findings.
 
 ## Project Structure & Module Organization
 

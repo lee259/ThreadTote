@@ -25,7 +25,7 @@ The table below describes the source tree. The [public v0.3.0 preview](https://g
 
 User, project, profile, and managed configuration layers can produce different effective settings on the receiving device. Record where each setting came from and which policies apply at the destination. Measure coverage by what actually works. [Configuration precedence](https://learn.chatgpt.com/docs/config-file/config-basic) · [Skill discovery](https://learn.chatgpt.com/docs/build-skills) · [Custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents)
 
-MCP, plugins, and hooks can determine whether a restored setup is usable. A representative test can use a setup such as SF Harness with external skills, project knowledge, a trusted hook, and an MCP server that needs to be reconnected. Confirm that the receiving device discovers the resources, obtains authorization, and runs the workflow. [MCP](https://learn.chatgpt.com/docs/extend/mcp) · [Plugins](https://learn.chatgpt.com/docs/plugins) · [Hooks](https://learn.chatgpt.com/docs/hooks)
+MCP, plugins, and hooks can determine whether a restored setup is usable. Test with a sample project that uses external skills, project documentation, a trusted hook, and an MCP server that needs to be reconnected. Confirm that the receiving device discovers the resources, obtains authorization, and runs the workflow. [MCP](https://learn.chatgpt.com/docs/extend/mcp) · [Plugins](https://learn.chatgpt.com/docs/plugins) · [Hooks](https://learn.chatgpt.com/docs/hooks)
 
 ## Memory and knowledge
 

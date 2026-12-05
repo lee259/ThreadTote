@@ -51,7 +51,6 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   padding: 9px 10px;
   border: 0;
   background: transparent;
@@ -62,6 +61,12 @@
   white-space: nowrap;
   cursor: pointer;
   transition: color 120ms ease;
+}
+
+.category-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .category-tab::after {

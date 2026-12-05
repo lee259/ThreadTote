@@ -473,7 +473,13 @@ describe("桌面迁移", () => {
       screen.getByRole("textbox", { name: "筛选候选项" }),
       "example-project",
     );
-    await user.click(screen.getByRole("tab", { name: /Codex 会话/ }));
+    const skillsTab = screen.getByRole("tab", { selected: true });
+    await user.click(skillsTab);
+    await user.keyboard("{ArrowRight}");
+    const sessionsTab = screen.getByRole("tab", { name: /Codex 会话/, selected: true });
+    const panel = screen.getByRole("tabpanel", { name: /Codex 会话/ });
+    expect(document.activeElement).toBe(sessionsTab);
+    expect(sessionsTab.getAttribute("aria-controls")).toBe(panel.id);
     expect(screen.getByText(/\/work\/example-project/)).toBeTruthy();
     expect(
       (

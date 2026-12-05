@@ -1,7 +1,7 @@
 import "./export.css";
 import { DependencyPanel } from "../restore/DependencyPanel";
 import { useLanguage } from "../i18n/i18n";
-import { Button, Checkbox, NativeSelect, Textarea, TextInput } from "@mantine/core";
+import { Button, Checkbox, NativeSelect, Tabs, Textarea, TextInput } from "@mantine/core";
 import { type RefObject, useEffect, useMemo, useState } from "react";
 import { ItemPreviewModal, type PreviewItem } from "./ItemPreviewModal";
 import {
@@ -463,47 +463,50 @@ export function ExportView({
       </header>
 
       <div className="export-workbench">
-        <div className="export-selector">
-          <div className="category-tabs" role="tablist" aria-label={t("Export categories")}>
+        <Tabs
+          unstyled
+          keepMounted={false}
+          value={activeTab}
+          onChange={value => {
+            const category = categories.find(([key]) => key === value);
+            if (category) setActiveTab(category[0]);
+            else if (value === "project") setActiveTab(value);
+          }}
+          classNames={{
+            root: "export-selector",
+            list: "category-tabs",
+            tab: "category-tab",
+            tabLabel: "category-tab-label",
+            panel: "export-list-area",
+          }}
+        >
+          <Tabs.List aria-label={t("Export categories")}>
             {categories.map(([key, title]) => {
               const visibleCount = filteredByCategory[key].length;
               const selectedCount = selected[key].length;
               return (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === key}
-                  className="category-tab"
-                  data-active={activeTab === key || undefined}
-                  onClick={() => setActiveTab(key)}
-                >
+                <Tabs.Tab key={key} value={key}>
                   <span>{categoryLabel(key, title)}</span>
                   <span className="tab-count tabular">{visibleCount}</span>
                   {selectedCount > 0 && (
                     <span className="tab-selected-badge tabular">{selectedCount}</span>
                   )}
-                </button>
+                </Tabs.Tab>
               );
             })}
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "project"}
-              className="category-tab"
-              data-active={activeTab === "project" || undefined}
-              onClick={() => setActiveTab("project")}
-            >
+            <Tabs.Tab value="project">
               <span>{t("Git project")}</span>
               {project && (
                 <span className="tab-selected-badge">{projects.length}</span>
               )}
-            </button>
-          </div>
+            </Tabs.Tab>
+          </Tabs.List>
 
-          {activeCategory ? (
-            <div className="export-list-area" role="tabpanel">
+          {categories.map(([key]) => activeCategory !== key ? (
+            <Tabs.Panel key={key} value={key}>{null}</Tabs.Panel>
+          ) : (
+            <Tabs.Panel key={key} value={key}>
               <div className="export-subbar">
                 <div className="export-subbar-left">
                   <span className="export-subbar-stats">{t("Showing {0} · Selected {1}", activeFiles.length, selected[activeCategory].length)}</span>
@@ -755,93 +758,92 @@ export function ExportView({
                   </div>
                 )}
               </div>
-            </div>
-          ) : (
-            <div className="export-list-area project-tab-pane" role="tabpanel">
-              <div className="export-scroll">
-                <div className="project-selector-card">
-                  <div className="project-selector-info">
-                    <span className="route-slot-icon" data-tone={project ? "accent" : "neutral"}>
-                      <IconGitBranch size={16} />
-                    </span>
-                    <div className="project-selector-text">
-                      <strong>{project ? pathName(project) : t("No Git project selected")}</strong>
-                      {project ? (
-                        <span className="mono item-subpath" title={project}>
-                          {project}
-                        </span>
-                      ) : (
-                        <span className="view-subtitle">{t("Move a local Git repository with its history and working changes.")}</span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="project-selector-actions">
-                    <Button size="xs" variant="default" disabled={disabled} onClick={onPickProject}>{project ? t("Add Git project") : t("Choose project")}</Button>
-                    {project && (
-                      <Button
-                        size="xs"
-                        variant="subtle"
-                        color="gray"
-                        disabled={disabled}
-                        onClick={() => project && onRemoveProject(project)}
-                      >{t("Remove")}</Button>
+            </Tabs.Panel>
+          ))}
+          <Tabs.Panel value="project" className="project-tab-pane">
+            <div className="export-scroll">
+              <div className="project-selector-card">
+                <div className="project-selector-info">
+                  <span className="route-slot-icon" data-tone={project ? "accent" : "neutral"}>
+                    <IconGitBranch size={16} />
+                  </span>
+                  <div className="project-selector-text">
+                    <strong>{project ? pathName(project) : t("No Git project selected")}</strong>
+                    {project ? (
+                      <span className="mono item-subpath" title={project}>
+                        {project}
+                      </span>
+                    ) : (
+                      <span className="view-subtitle">{t("Move a local Git repository with its history and working changes.")}</span>
                     )}
                   </div>
                 </div>
-
-                {projects.slice(1).map(path => (
-                  <div key={path} className="project-selector-card">
-                    <div className="project-selector-text">
-                      <strong>{pathName(path)}</strong>
-                      <span className="item-subpath mono" title={path}>{path}</span>
-                    </div>
-                    <Button size="xs" variant="subtle" disabled={disabled} onClick={() => onRemoveProject(path)}>
-                      {t("Remove")}
-                    </Button>
-                  </div>
-                ))}
-                <div className="project-scope-notes">
-                  <h3>{t("Knowledge files")}</h3>
-                  <ul>{knowledge.map(path => (
-                    <li key={path}>
-                      <span className="item-preview-path">{path}</span>{" "}
-                      <Button size="compact-xs" variant="subtle" disabled={disabled}
-                        aria-label={t("Remove {0}", path)} onClick={() => onRemoveKnowledge(path)}>{t("Remove")}</Button>
-                    </li>
-                  ))}</ul>
-                  <Button size="xs" variant="default" disabled={disabled} onClick={onPickKnowledge}>{t("Add knowledge file")}</Button>
+                <div className="project-selector-actions">
+                  <Button size="xs" variant="default" disabled={disabled} onClick={onPickProject}>{project ? t("Add Git project") : t("Choose project")}</Button>
+                  {project && (
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      color="gray"
+                      disabled={disabled}
+                      onClick={() => project && onRemoveProject(project)}
+                    >{t("Remove")}</Button>
+                  )}
                 </div>
-
-                <div className="project-scope-notes">
-                  <h3>{t("What goes in the bundle")}</h3>
-                  <ul>
-                    <li>{t("Current commit (HEAD), its reachable history, and the current branch name")}</li>
-                    <li>{t("Staged and unstaged changes to tracked files")}</li>
-                    <li>{t("Git submodules, other branches, and extra worktrees are excluded")}</li>
-                  </ul>
-                </div>
-
-                {project && (
-                  <div className="project-extras-box">
-                    <div className="project-extras-head">
-                      <span className="pill" data-tone="neutral">{t("Paths entered: {0}", extraPaths.length)}</span>
-                    </div>
-                    <Textarea
-                      label={t("Untracked files in the first project")}
-                      placeholder={t("Enter one path relative to the project per line, such as .env.local")}
-                      autosize
-                      minRows={3}
-                      maxRows={7}
-                      classNames={{ input: "mono" }}
-                      value={extras}
-                      onChange={event => onExtrasChange(event.currentTarget.value)}
-                    />
-                  </div>
-                )}
               </div>
+
+              {projects.slice(1).map(path => (
+                <div key={path} className="project-selector-card">
+                  <div className="project-selector-text">
+                    <strong>{pathName(path)}</strong>
+                    <span className="item-subpath mono" title={path}>{path}</span>
+                  </div>
+                  <Button size="xs" variant="subtle" disabled={disabled} onClick={() => onRemoveProject(path)}>
+                    {t("Remove")}
+                  </Button>
+                </div>
+              ))}
+              <div className="project-scope-notes">
+                <h3>{t("Knowledge files")}</h3>
+                <ul>{knowledge.map(path => (
+                  <li key={path}>
+                    <span className="item-preview-path">{path}</span>{" "}
+                    <Button size="compact-xs" variant="subtle" disabled={disabled}
+                      aria-label={t("Remove {0}", path)} onClick={() => onRemoveKnowledge(path)}>{t("Remove")}</Button>
+                  </li>
+                ))}</ul>
+                <Button size="xs" variant="default" disabled={disabled} onClick={onPickKnowledge}>{t("Add knowledge file")}</Button>
+              </div>
+
+              <div className="project-scope-notes">
+                <h3>{t("What goes in the bundle")}</h3>
+                <ul>
+                  <li>{t("Current commit (HEAD), its reachable history, and the current branch name")}</li>
+                  <li>{t("Staged and unstaged changes to tracked files")}</li>
+                  <li>{t("Git submodules, other branches, and extra worktrees are excluded")}</li>
+                </ul>
+              </div>
+
+              {project && (
+                <div className="project-extras-box">
+                  <div className="project-extras-head">
+                    <span className="pill" data-tone="neutral">{t("Paths entered: {0}", extraPaths.length)}</span>
+                  </div>
+                  <Textarea
+                    label={t("Untracked files in the first project")}
+                    placeholder={t("Enter one path relative to the project per line, such as .env.local")}
+                    autosize
+                    minRows={3}
+                    maxRows={7}
+                    classNames={{ input: "mono" }}
+                    value={extras}
+                    onChange={event => onExtrasChange(event.currentTarget.value)}
+                  />
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </Tabs.Panel>
+        </Tabs>
 
         <aside className="export-inspector" aria-label={t("Selection summary")}>
           <div className="inspector-head">

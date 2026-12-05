@@ -25,7 +25,7 @@ ThreadTote 优先解决换一台电脑后，继续做手头的 Codex 项目。�
 
 配置分为用户、项目、profile 和受管层，目标设备的生效结果可能不同。能力盘点应包含来源层与目标策略，按实际可用能力衡量覆盖率。[配置优先级](https://learn.chatgpt.com/docs/config-file/config-basic) · [Skills 发现范围](https://learn.chatgpt.com/docs/build-skills) · [自定义 Agent](https://learn.chatgpt.com/docs/agent-configuration/subagents)
 
-MCP、插件和 Hooks 能决定一套配置恢复后是否真正能运行。代表性验收可以选一组外置 Skills、项目知识文档、受信任的 Hook 和需要重连的 MCP，例如一套包含 SF Harness 的配置。以目标设备重新发现、重新授权和工作流可执行为准。[MCP](https://learn.chatgpt.com/docs/extend/mcp) · [插件](https://learn.chatgpt.com/docs/plugins) · [Hooks](https://learn.chatgpt.com/docs/hooks)
+MCP、插件和 Hooks 能决定一套配置恢复后是否真正能运行。可用一个示例项目验收，包含外置 Skills、项目文档、受信任的 Hook 和需要重连的 MCP 服务。确认目标设备能重新发现资源、完成授权并运行工作流。[MCP](https://learn.chatgpt.com/docs/extend/mcp) · [插件](https://learn.chatgpt.com/docs/plugins) · [Hooks](https://learn.chatgpt.com/docs/hooks)
 
 ## 记忆与知识怎么迁移
 
