@@ -188,10 +188,16 @@ If a sync partially succeeds, preview again before retrying. In the app, open **
 
 ## Update ThreadTote
 
-- **Desktop:** Open **Settings → Updates → Check for updates**. Choose **Download update** to save the verified DMG. Open it, quit ThreadTote, and replace the copy in Applications.
+- **Desktop:** ThreadTote checks for updates at launch. Use **Check for updates** in the lower-left sidebar to check again. When a new version appears, choose **Update**. ThreadTote downloads it, verifies the signature, installs it, and restarts. If your installed version still downloads a DMG, install the first release with in-app updates from its DMG once.
 - **CLI:** For Homebrew installations, run `brew upgrade lee259/threadtote/threadtote`. For a standalone CLI installed from the release archive, run `threadtote update` to check or `threadtote update --apply` to install.
 
-Both check published releases on GitHub when you request it. Downloads are available for macOS Apple Silicon and are checked against the release's `SHA256SUMS`.
+In-app desktop updates are available on Apple Silicon Macs and follow the latest stable GitHub release. Standalone CLI updates verify downloads against the release's `SHA256SUMS`.
+
+### Build a signed desktop release
+
+Run `pnpm build:desktop:release` on an Apple Silicon Mac. Set `TAURI_UPDATER_PUBLIC_KEY` to the contents of the project's Tauri updater public key, and set `TAURI_SIGNING_PRIVATE_KEY` to its matching private key or key file. Use `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` when the key is password-protected. Keep the same key for future releases so installed copies can verify their updates.
+
+Upload the generated `ThreadTote-<version>-macos-arm64.app.tar.gz`, its `.sig`, and `latest.json` from the macOS bundle directory to the matching `v<version>` release alongside the DMG. The updater reads `latest.json` from GitHub's latest stable release.
 
 ## Build from source
 

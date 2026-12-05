@@ -1,4 +1,4 @@
-import styles from "./RestoreView.module.css";
+import * as styles from "./RestoreView.css";
 import { Button } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
 import type { ConfigurationAction, ConfigurationPlan, FileReference, RestoreReport } from "../tauri/protocol";

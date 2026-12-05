@@ -1,0 +1,118 @@
+import { ActionIcon, Button, Progress } from "@mantine/core";
+import { useLanguage } from "../i18n/i18n";
+import { IconRefresh } from "../shared/icons";
+import type { Work } from "../shared/migrationFlow";
+import { useDesktopUpdate } from "./useDesktopUpdate";
+import * as styles from "./SidebarUpdate.css";
+
+export function SidebarUpdate({ disabled, work }: { disabled: boolean; work: Work }) {
+  const { t, errorText } = useLanguage();
+  const { state, check, install, restart } = useDesktopUpdate();
+  const status = state.phase === "ready" ? state.status : undefined;
+  const offer = status?.status === "available" ? status : undefined;
+  const checkLabel = t("Check for updates");
+
+  if (state.phase === "restarting") {
+    return <div className={styles.panel()} role="status">{t("Restarting ThreadTote…")}</div>;
+  }
+
+  if (state.phase === "updating") {
+    const { progress } = state;
+    const percent = progress?.phase === "downloading" ? progress.percent : null;
+    const label = progress?.phase === "installing"
+      ? t("Verifying and installing…")
+      : progress ? t("Downloading…") : t("Preparing download…");
+
+    return (
+      <div className={styles.panel()}>
+        <div className={styles.progressLabel}>
+          <span role="status">{label}</span>
+          {percent !== null && <span aria-hidden="true">{percent}%</span>}
+        </div>
+        <Progress.Root
+          size={4}
+          role="progressbar"
+          aria-label={label}
+          aria-valuenow={percent ?? undefined}
+          classNames={{ root: styles.track, section: styles.fill }}
+        >
+          <Progress.Section
+            key={percent === null ? "indeterminate" : "determinate"}
+            value={percent ?? 100}
+            animated={percent === null}
+            withAria={false}
+          />
+        </Progress.Root>
+      </div>
+    );
+  }
+
+  const message = state.phase === "restart_required"
+    ? t("Update installed. Restart to finish.")
+    : offer
+      ? t("New version {0}", offer.version)
+      : status?.status === "unconfigured"
+        ? t("In-app updates are not configured for this build.")
+        : status?.status === "unsupported"
+          ? t("In-app updates are available for macOS Apple Silicon.")
+          : status?.status === "current" && t("ThreadTote {0} is up to date.", status.current_version);
+  const error = "error" in state ? state.error : undefined;
+
+  return (
+    <div className={styles.panel({ available: Boolean(offer) })}>
+      {message && <p className={offer ? styles.availableMessage : styles.message} role="status">{message}</p>}
+      {error && (
+        <p className={styles.error} role="alert">{errorText(error)}</p>
+      )}
+      <div className={styles.actions}>
+        {state.phase === "restart_required" ? (
+          <Button
+            size="compact-xs"
+            variant="light"
+            disabled={disabled}
+            onClick={() => void work(t("Restarting ThreadTote…"), restart)}
+          >
+            {t("Restart ThreadTote")}
+          </Button>
+        ) : offer ? (
+          <>
+            <Button
+              size="compact-xs"
+              variant="light"
+              className={styles.install}
+              aria-label={t("Install update")}
+              disabled={disabled}
+              onClick={() => void work(t("Updating ThreadTote…"), () => install(offer.version))}
+            >
+              {t("Update")}
+            </Button>
+            <ActionIcon
+              size="sm"
+              variant="subtle"
+              color="gray"
+              aria-label={checkLabel}
+              title={checkLabel}
+              disabled={disabled}
+              onClick={() => void check()}
+            >
+              <IconRefresh size={13} />
+            </ActionIcon>
+          </>
+        ) : (
+          <Button
+            size="compact-xs"
+            variant="subtle"
+            color="gray"
+            className={styles.check}
+            leftSection={<IconRefresh size={14} />}
+            disabled={disabled || state.phase === "checking" ||
+              status?.status === "unsupported" || status?.status === "unconfigured"}
+            onClick={() => void check()}
+          >
+            {state.phase === "checking" ? t("Checking for updates…") : checkLabel}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}

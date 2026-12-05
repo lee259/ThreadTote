@@ -7,7 +7,7 @@ default-run = "threadtote-desktop"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:tauri-build", "dep:tauri", "dep:tauri-plugin-dialog"]
+desktop = ["dep:tauri-build", "dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-updater"]
 cli = ["dep:clap", "dep:dirs"]
 
 [[bin]]
@@ -33,6 +33,7 @@ toml = "1"
 quick-xml = { version = "0.42", features = ["serialize"] }
 tauri = { version = "2", optional = true , features = [] }
 tauri-plugin-dialog = { version = "2", optional = true }
+tauri-plugin-updater = { version = "2.14.1", optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
 dirs = { version = "7", optional = true }
 age = { version = "0.11", default-features = false }

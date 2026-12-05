@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Desktop, RestoreReport, SyncReport } from "./tauri/protocol";
+import type { Desktop, RestoreReport, SyncReport, UpdateDownloadProgress } from "./tauri/protocol";
 import { DesktopApp } from "./App";
 import { desktop } from "./tauri/native";
 
@@ -12,7 +12,8 @@ vi.mock("./tauri/native", () => ({
     onBundleOpened: vi.fn(),
     takeOpenedBundle: vi.fn(),
     checkUpdate: vi.fn(),
-    downloadUpdate: vi.fn(),
+    installUpdate: vi.fn(),
+    restartAfterUpdate: vi.fn(),
     pick: vi.fn(),
     previewItem: vi.fn(),
     previewExport: vi.fn(),
@@ -37,6 +38,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   api.onBundleOpened.mockResolvedValue(() => {});
   api.takeOpenedBundle.mockResolvedValue(null);
+  api.checkUpdate.mockResolvedValue({ status: "current", current_version: "0.3.0" });
   window.localStorage.clear();
   window.localStorage.setItem("agent-move.language", "zh-CN");
   document.documentElement.removeAttribute("data-mantine-color-scheme");
@@ -1053,31 +1055,53 @@ describe("桌面迁移", () => {
     await within(dialog).findByRole("button", { name: "已复制" });
   });
 
-  it("仅在用户确认保存位置后提示更新安装包已校验", async () => {
+  it("在侧栏提醒新版，显示下载和安装进度，成功后才重启", async () => {
     const user = userEvent.setup();
-    const offer = {
-      status: "available",
-      current_version: "0.2.0",
-      version: "0.3.0",
-      asset_name: "ThreadTote-0.3.0-macos-arm64.dmg",
-    } as const;
-    api.checkUpdate.mockResolvedValue(offer);
-    api.downloadUpdate.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    let finishInstall: () => void = () => {};
+    let report: (progress: UpdateDownloadProgress) => void = () => {};
+    api.checkUpdate.mockResolvedValue({ status: "available", version: "0.3.1" });
+    api.installUpdate.mockImplementationOnce((_, notify) => {
+      report = notify;
+      return new Promise(resolve => { finishInstall = resolve; });
+    });
+
     render(<DesktopApp />);
-    await screen.findByRole("checkbox", { name: "keep-skill" });
-    await user.click(screen.getByRole("button", { name: "设置" }));
-    const dialog = within(await screen.findByRole("dialog", { name: "设置" }));
-    expect(api.checkUpdate).not.toHaveBeenCalled();
-    await user.click(dialog.getByRole("button", { name: "检查更新" }));
-    await dialog.findByText("发现新版 0.3.0，当前版本为 0.2.0。");
-    expect(api.downloadUpdate).not.toHaveBeenCalled();
-    const download = dialog.getByRole("button", { name: "下载更新" });
-    await user.click(download);
-    await waitFor(() => expect(download).toHaveProperty("disabled", false));
-    expect(dialog.queryByText(/安装包已校验并保存/)).toBeNull();
-    await user.click(download);
-    await dialog.findByText(/安装包已校验并保存/);
-    expect(api.downloadUpdate).toHaveBeenLastCalledWith(offer);
+    const sidebar = within(screen.getByRole("complementary", { name: "主导航" }));
+    await sidebar.findByText("发现新版 0.3.1");
+    expect(api.installUpdate).not.toHaveBeenCalled();
+    await user.click(sidebar.getByRole("button", { name: "安装更新" }));
+    expect(api.installUpdate).toHaveBeenCalledWith("0.3.1", expect.any(Function));
+    expect(sidebar.getByRole("progressbar", { name: "正在准备下载…" }).getAttribute("aria-valuenow")).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "设置" }).disabled).toBe(true);
+
+    await act(async () => report({ phase: "downloading", percent: 45 }));
+    expect(sidebar.getByRole("progressbar", { name: "正在下载更新…" }).getAttribute("aria-valuenow")).toBe("45");
+    await act(async () => report({ phase: "installing" }));
+    expect(sidebar.getByRole("progressbar", { name: "正在验签并安装…" })).toBeTruthy();
+    expect(api.restartAfterUpdate).not.toHaveBeenCalled();
+    await act(async () => finishInstall());
+    await sidebar.findByText("正在重启 ThreadTote…");
+    expect(api.restartAfterUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("安装失败后可重试，重启失败后可以只重启", async () => {
+    const user = userEvent.setup();
+    api.checkUpdate.mockRejectedValueOnce("offline")
+      .mockResolvedValue({ status: "available", version: "0.3.1" });
+    api.installUpdate.mockRejectedValueOnce("Could not install the update. Invalid signature").mockResolvedValueOnce(undefined);
+    api.restartAfterUpdate.mockRejectedValueOnce("Could not restart").mockResolvedValueOnce(undefined);
+
+    render(<DesktopApp />);
+    const sidebar = within(screen.getByRole("complementary", { name: "主导航" }));
+    await user.click(await sidebar.findByRole("button", { name: "检查更新" }));
+    await user.click(await sidebar.findByRole("button", { name: "安装更新" }));
+    expect((await sidebar.findByRole("alert")).textContent).toBe("安装更新失败。Invalid signature");
+    expect(api.restartAfterUpdate).not.toHaveBeenCalled();
+    await user.click(sidebar.getByRole("button", { name: "安装更新" }));
+    await sidebar.findByText("更新已安装，重启后生效。");
+    await user.click(sidebar.getByRole("button", { name: "重启 ThreadTote" }));
+    expect(api.installUpdate).toHaveBeenCalledTimes(2);
+    expect(api.restartAfterUpdate).toHaveBeenCalledTimes(2);
   });
 
   it("在设置中切换浅色、深色和系统外观", async () => {
@@ -1088,7 +1112,8 @@ describe("桌面迁移", () => {
     expect(screen.queryByRole("radio", { name: "深色" })).toBeNull();
     await user.click(settings);
     const dialog = await screen.findByRole("dialog", { name: "设置" });
-    await user.click(within(dialog).getByRole("radio", { name: "深色" }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: "深色" }));
+    expect(document.querySelector("[data-mantine-disable-transition]")).toBeNull();
     expect(
       document.documentElement.getAttribute("data-mantine-color-scheme"),
     ).toBe("dark");

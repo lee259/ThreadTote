@@ -10,6 +10,7 @@ import { KeyModal } from "./security/KeyModal";
 import { useRestoreFlow } from "./restore/useRestoreFlow";
 import { SettingsModal } from "./settings/SettingsModal";
 import { useSyncFlow } from "./sync/useSyncFlow";
+import { SidebarUpdate } from "./updates/SidebarUpdate";
 import type { MigrationSource, Work } from "./shared/migrationFlow";
 import {
   IconAlertTriangle,
@@ -291,6 +292,7 @@ export function App() {
               <span className="dot-indicator" title={t("Receiving keys generated")} />
             )}
           </button>
+          <SidebarUpdate disabled={disabled} work={work} />
           <button
             type="button"
             className="nav-item"

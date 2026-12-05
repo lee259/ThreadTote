@@ -18,21 +18,6 @@ const CHECKSUMS: &str = "SHA256SUMS";
 const MAX_METADATA_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_PACKAGE_BYTES: u64 = 32 * 1024 * 1024;
 
-#[derive(Clone, Copy)]
-pub enum Product {
-    Desktop,
-    Cli,
-}
-
-impl Product {
-    fn asset_name(self, version: &Version) -> String {
-        match self {
-            Self::Desktop => format!("ThreadTote-{version}-macos-arm64.dmg"),
-            Self::Cli => format!("threadtote-{version}-macos-arm64.tar.gz"),
-        }
-    }
-}
-
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Status {
@@ -76,7 +61,6 @@ struct Link {
 
 fn select(
     current: &Version,
-    product: Product,
     feed: Feed,
     has_asset: impl Fn(&str) -> Result<bool>,
 ) -> Result<Status> {
@@ -98,7 +82,7 @@ fn select(
         return Ok(Status::Current { current_version });
     };
 
-    let asset_name = product.asset_name(&version);
+    let asset_name = format!("threadtote-{version}-macos-arm64.tar.gz");
     let base = format!("{RELEASES_PAGE}/download/v{version}");
     let version = version.to_string();
     if !has_asset(&format!("{base}/{asset_name}"))? || !has_asset(&format!("{base}/{CHECKSUMS}"))? {
@@ -114,7 +98,7 @@ fn select(
     }))
 }
 
-pub fn check(product: Product) -> Result<Status> {
+pub fn check() -> Result<Status> {
     let current = Version::parse(env!("CARGO_PKG_VERSION"))?;
     if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         return Ok(Status::Unsupported {
@@ -122,7 +106,7 @@ pub fn check(product: Product) -> Result<Status> {
         });
     }
     let feed = quick_xml::de::from_reader(get_metadata(RELEASES_FEED)?.as_slice())?;
-    select(&current, product, feed, asset_exists)
+    select(&current, feed, asset_exists)
 }
 
 fn asset_exists(url: &str) -> Result<bool> {
@@ -220,34 +204,9 @@ fn verify_package(path: &Path, digest: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn download_desktop(version: &str, path: &Path) -> Result<()> {
-    let Status::Available(offer) = check(Product::Desktop)? else {
-        return Err("This update is no longer available. Check again.".into());
-    };
-    if offer.version != version {
-        return Err("This update is no longer available. Check again.".into());
-    }
-    let parent = path
-        .parent()
-        .ok_or("Could not locate the download folder.")?;
-    fetch_package(&offer, parent)?
-        .persist_noclobber(path)
-        .map_err(|error| {
-            if error.error.kind() == std::io::ErrorKind::AlreadyExists {
-                std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    "A file already exists at the update download location.",
-                )
-            } else {
-                error.error
-            }
-        })?;
-    Ok(())
-}
-
 #[cfg(all(unix, feature = "cli"))]
 pub fn apply_cli() -> Result<serde_json::Value> {
-    let report = check(Product::Cli)?;
+    let report = check()?;
     let Status::Available(offer) = report else {
         return Ok(serde_json::to_value(report)?);
     };
@@ -330,7 +289,7 @@ fn extract_cli(package: &Path, binary: &mut File) -> Result<()> {
 
 #[cfg(not(all(unix, feature = "cli")))]
 pub fn apply_cli() -> Result<serde_json::Value> {
-    Ok(serde_json::to_value(check(Product::Cli)?)?)
+    Ok(serde_json::to_value(check()?)?)
 }
 
 #[cfg(test)]
@@ -357,7 +316,6 @@ mod tests {
         let has_cli = |url: &str| Ok(url.ends_with(asset_name) || url.ends_with(CHECKSUMS));
         let status = select(
             &current,
-            Product::Cli,
             feed(&["v0.9.0", "v0.10.0", "v2.0.0-beta.1"]),
             has_cli,
         )
@@ -371,14 +329,14 @@ mod tests {
             })
         );
         assert_eq!(
-            select(&current, Product::Desktop, feed(&["v0.10.0"]), has_cli).unwrap(),
+            select(&current, feed(&["v0.10.0"]), |_| Ok(false)).unwrap(),
             Status::Unavailable {
                 current_version: "0.2.0".into(),
                 version: "0.10.0".into()
             }
         );
         assert_eq!(
-            select(&current, Product::Cli, feed(&["v0.2.0", "v0.1.0"]), has_cli).unwrap(),
+            select(&current, feed(&["v0.2.0", "v0.1.0"]), has_cli).unwrap(),
             Status::Current {
                 current_version: "0.2.0".into()
             }
@@ -396,13 +354,7 @@ mod tests {
                 </feed>"#
             );
             let feed = quick_xml::de::from_str(&xml).unwrap();
-            let status = select(
-                &Version::parse("0.2.0").unwrap(),
-                Product::Cli,
-                feed,
-                |_| Ok(true),
-            )
-            .unwrap();
+            let status = select(&Version::parse("0.2.0").unwrap(), feed, |_| Ok(true)).unwrap();
 
             assert_eq!(
                 status,

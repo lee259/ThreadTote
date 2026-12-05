@@ -1,5 +1,5 @@
 import { pill, surfaceIcon } from "../shared/appearance.css";
-import styles from "./SyncView.module.css";
+import * as styles from "./SyncView.css";
 import { Alert, Button, CopyButton } from "@mantine/core";
 import type { RefObject } from "react";
 import { useLanguage } from "../i18n/i18n";

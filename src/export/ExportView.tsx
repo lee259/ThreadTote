@@ -1,4 +1,4 @@
-import workbenchStyles from "./ExportWorkbench.module.css";
+import * as workbenchStyles from "./ExportWorkbench.css";
 import { exportWorkbench } from "./ExportLayout.css";
 import { ExportCategoryPanel } from "./ExportCategoryPanel";
 import { ExportPreviewPanel } from "./ExportPreviewPanel";

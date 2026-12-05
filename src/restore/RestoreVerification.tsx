@@ -1,5 +1,5 @@
 import { inlineNote, pill } from "../shared/appearance.css";
-import styles from "./RestoreView.module.css";
+import * as styles from "./RestoreView.css";
 import { useEffect, useRef } from "react";
 import { IconAlertTriangle, IconTerminal } from "../shared/icons";
 import { Button, CopyButton } from "@mantine/core";

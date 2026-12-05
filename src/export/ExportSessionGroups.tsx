@@ -1,5 +1,5 @@
 import { pill } from "../shared/appearance.css";
-import workbenchStyles from "./ExportWorkbench.module.css";
+import * as workbenchStyles from "./ExportWorkbench.css";
 import { Accordion, Button, Checkbox } from "@mantine/core";
 import type { ReactNode } from "react";
 import { useLanguage } from "../i18n/i18n";
@@ -115,6 +115,7 @@ export function ExportSessionGroups({
                     data-checked={checked || undefined}
                   >
                     <Checkbox
+                      classNames={workbenchStyles.itemCheckbox}
                       aria-label={parsed.accessibleName}
                       checked={checked}
                       onChange={event =>

@@ -1,5 +1,5 @@
 import { pill } from "../shared/appearance.css";
-import styles from "./SyncView.module.css";
+import * as styles from "./SyncView.css";
 import { useLanguage } from "../i18n/i18n";
 import { parseSessionPath } from "../shared/format";
 import type { SyncReport } from "../tauri/protocol";

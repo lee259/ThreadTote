@@ -10,7 +10,8 @@
     "check:frontend": "node scripts/check-frontend.mjs",
     "test": "vitest run",
     "start": "tauri dev",
-    "build:desktop": "tauri build"
+    "build:desktop": "tauri build",
+    "build:desktop:release": "node scripts/build-desktop-release.mjs"
   },
   "dependencies": {
     "@mantine/core": "9.8.3",

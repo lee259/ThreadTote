@@ -1,4 +1,4 @@
-import styles from "./ItemPreviewModal.module.css";
+import * as styles from "./ItemPreviewModal.css";
 import { useLanguage } from "../i18n/i18n";
 import { Modal, Stack, Text } from "@mantine/core";
 import { useState } from "react";

@@ -1,7 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod desktop_update;
+
 use threadtote_desktop::migration;
-use threadtote_desktop::update;
 use migration::{PreviewCategory, Roots, Selection};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -202,20 +203,6 @@ async fn open_restored_project(dest: PathBuf, index: Option<usize>) -> Result<Va
 }
 
 #[tauri::command]
-async fn check_update() -> Result<Value, String> {
-    work(|| Ok(serde_json::to_value(update::check(update::Product::Desktop)?)?)).await
-}
-
-#[tauri::command]
-async fn download_update(version: String, path: PathBuf) -> Result<Value, String> {
-    work(move || {
-        update::download_desktop(&version, &path)?;
-        Ok(Value::Null)
-    })
-    .await
-}
-
-#[tauri::command]
 fn take_opened_bundle(pending: State<'_, PendingBundle>) -> Option<PathBuf> {
     pending.0.lock().ok()?.take()
 }
@@ -223,6 +210,8 @@ fn take_opened_bundle(pending: State<'_, PendingBundle>) -> Option<PathBuf> {
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(desktop_update::Installation::default())
         .manage(PendingBundle::default())
         .invoke_handler(tauri::generate_handler![
             inventory,
@@ -240,8 +229,9 @@ fn main() {
             open_restored_project,
             manage_configuration,
             load_restore_report,
-            check_update,
-            download_update,
+            desktop_update::check_update,
+            desktop_update::install_update,
+            desktop_update::restart_after_update,
             take_opened_bundle,
             restore
         ])

@@ -1,4 +1,4 @@
-import styles from "./SyncView.module.css";
+import * as styles from "./SyncView.css";
 import { Button } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
 import type { RestoreHistory, SyncRollback } from "../tauri/protocol";

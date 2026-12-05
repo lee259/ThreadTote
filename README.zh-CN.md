@@ -216,10 +216,16 @@ Codex 迁移包会恢复到新的隔离目录。受支持的本地图片和 Mark
 
 ## 更新 ThreadTote
 
-- **桌面端**打开「设置 → 更新 → 检查更新」。点「下载更新」保存校验过的 DMG，打开磁盘映像，退出 ThreadTote，再替换「应用程序」中的 App。
+- **桌面端**启动时会自动检查更新，也可以在侧栏左下角手动检查。发现新版后点「更新」，ThreadTote 会下载、验签、安装并重启。如果已安装的旧版仍通过 DMG 更新，先用 DMG 手动装一次支持应用内更新的版本。
 - **CLI** 通过 Homebrew 安装的版本运行 `brew upgrade lee259/threadtote/threadtote`。通过发行压缩包独立安装的版本运行 `threadtote update` 检查更新，或运行 `threadtote update --apply` 安装更新。
 
-两端均在你主动检查时读取 GitHub 已公开的发行版。在线更新包适用于 Apple Silicon Mac，下载会核对发行版中的 `SHA256SUMS`。
+桌面端的应用内更新适用于 Apple Silicon Mac，读取 GitHub 的最新稳定发行版。独立安装的 CLI 更新包会按发行版中的 `SHA256SUMS` 核对。
+
+### 构建签名桌面发行包
+
+在 Apple Silicon Mac 上运行 `pnpm build:desktop:release`。将 `TAURI_UPDATER_PUBLIC_KEY` 设为项目的 Tauri Updater 公钥内容，将 `TAURI_SIGNING_PRIVATE_KEY` 设为对应的私钥内容或文件路径。私钥设有密码时再设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。后续发行版使用同一密钥，已安装的版本才能通过验签。
+
+将 macOS 打包目录中生成的 `ThreadTote-<version>-macos-arm64.app.tar.gz`、对应的 `.sig` 和 `latest.json` 与 DMG 一起上传到对应的 `v<version>` 发行版。应用从 GitHub 的最新稳定发行版读取 `latest.json`。
 
 ## 开发与构建
 

@@ -1,4 +1,4 @@
-import workbenchStyles from "./ExportWorkbench.module.css";
+import * as workbenchStyles from "./ExportWorkbench.css";
 import { Button, Checkbox, CloseButton, TextInput } from "@mantine/core";
 import { type ReactNode, useRef } from "react";
 import { useLanguage } from "../i18n/i18n";
@@ -67,6 +67,7 @@ export function ExportCategoryPanel({
         id="export-search"
         ref={searchInput}
         className={workbenchStyles.exportSearchInput}
+        classNames={{ input: workbenchStyles.exportSearchField }}
         size="xs"
         aria-label={t("Filter items")}
         placeholder={t("Search by path, project, or name")}
@@ -148,6 +149,7 @@ export function ExportCategoryPanel({
                 data-checked={checked || undefined}
               >
                 <Checkbox
+                  classNames={workbenchStyles.itemCheckbox}
                   aria-label={file}
                   checked={checked}
                   onChange={event =>

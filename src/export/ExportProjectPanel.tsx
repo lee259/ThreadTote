@@ -1,5 +1,5 @@
 import { pill, surfaceIcon } from "../shared/appearance.css";
-import workbenchStyles from "./ExportWorkbench.module.css";
+import * as workbenchStyles from "./ExportWorkbench.css";
 import { Button, Textarea } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
 import { pathName } from "../shared/format";

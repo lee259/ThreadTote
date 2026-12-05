@@ -1,8 +1,8 @@
 import { currentLanguage, translate } from "../i18n/i18n";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, Pick, RestoreReport, SessionVerification, SyncReport, UpdateStatus } from "./protocol";
+import type { ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, Pick, RestoreReport, SessionVerification, SyncReport, UpdateDownloadProgress, UpdateStatus } from "./protocol";
 
 const t = (message: string) => translate(currentLanguage(), message);
 const pickers: Record<Pick, () => Promise<string | null>> = {
@@ -21,16 +21,11 @@ export const desktop: Desktop = {
   onBundleOpened: notify => listen("bundle-opened", notify),
   takeOpenedBundle: () => invoke<string | null>("take_opened_bundle"),
   checkUpdate: () => invoke<UpdateStatus>("check_update"),
-  async downloadUpdate({ version, asset_name }) {
-    const path = await save({
-      title: t("Save update installer"),
-      defaultPath: asset_name,
-      filters: [{ name: t("Disk image"), extensions: ["dmg"] }],
-    });
-    if (!path) return false;
-    await invoke("download_update", { version, path });
-    return true;
+  installUpdate(version, onProgress) {
+    const progress = new Channel<UpdateDownloadProgress>(onProgress);
+    return invoke<void>("install_update", { version, progress });
   },
+  restartAfterUpdate: () => invoke<void>("restart_after_update"),
   pick: (kind) => pickers[kind](),
   previewItem: (category, name, agent) => invoke<ItemPreview>("preview_item", { category, name, agent }),
   previewExport: (selection, recipient) => invoke<ExportPreview>("preview_export", { selection, recipient }),

@@ -1,5 +1,5 @@
 import { inlineNote, pill, surfaceIcon } from "../shared/appearance.css";
-import styles from "./RestoreView.module.css";
+import * as styles from "./RestoreView.css";
 import { ClaudeProfile, ConfigurationPanel, LinkedCheckout, ReferenceList } from "./RestoreDetails";
 import { CopyCommand, MemoryPanel, SessionVerificationPanel, VerificationList } from "./RestoreVerification";
 import { DependencyPanel } from "./DependencyPanel";

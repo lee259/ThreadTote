@@ -1,5 +1,5 @@
 import { pill } from "../shared/appearance.css";
-import styles from "./SyncView.module.css";
+import * as styles from "./SyncView.css";
 import { useLanguage } from "../i18n/i18n";
 import { Alert, Button, Checkbox, NativeSelect } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";

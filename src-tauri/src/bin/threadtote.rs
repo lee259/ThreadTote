@@ -220,7 +220,7 @@ fn run(cli: Cli) -> migration::Result<Value> {
         ),
         Action::Open { bundle } => handoff::open_bundle(bundle),
         Action::Update { apply: true } => update::apply_cli(),
-        Action::Update { apply: false } => Ok(serde_json::to_value(update::check(update::Product::Cli)?)?),
+        Action::Update { apply: false } => Ok(serde_json::to_value(update::check()?)?),
         Action::Keygen { identity } => migration::generate_key(identity),
         Action::Export {
             selection,

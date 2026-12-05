@@ -1,6 +1,6 @@
 import { inlineNote } from "../shared/appearance.css";
-import summaryStyles from "./ExportSelectionSummary.module.css";
-import workbenchStyles from "./ExportWorkbench.module.css";
+import * as summaryStyles from "./ExportSelectionSummary.css";
+import * as workbenchStyles from "./ExportWorkbench.css";
 import { ActionIcon, Button, Checkbox } from "@mantine/core";
 import type { ReactNode } from "react";
 import { useLanguage } from "../i18n/i18n";

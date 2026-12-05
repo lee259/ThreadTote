@@ -1,4 +1,4 @@
-import styles from "./KeyModal.module.css";
+import * as styles from "./KeyModal.css";
 import { useLanguage } from "../i18n/i18n";
 import { Button, CopyButton, Group, Modal, Stack, Text, TextInput } from "@mantine/core";
 import { IconCheck, IconCopy, IconKey, IconLock } from "../shared/icons";

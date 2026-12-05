@@ -1,6 +1,6 @@
 import { inlineNote, pill, surfaceIcon } from "../shared/appearance.css";
-import previewStyles from "./ExportPreviewPanel.module.css";
-import workbenchStyles from "./ExportWorkbench.module.css";
+import * as previewStyles from "./ExportPreviewPanel.css";
+import * as workbenchStyles from "./ExportWorkbench.css";
 import { Button } from "@mantine/core";
 import { type RefObject, useState } from "react";
 import { useLanguage } from "../i18n/i18n";

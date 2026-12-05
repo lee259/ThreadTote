@@ -39,6 +39,11 @@ export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
   "The configuration changed. Refresh the preview.": "配置已变化，请重新预览。",
 
   "Choose a regular migration bundle file.": "请选择一个常规迁移包文件。",
+  "Could not check for updates. {0}": "检查更新失败。{0}",
+  "Could not install the update. {0}": "安装更新失败。{0}",
+  "An update is already in progress.": "更新正在进行中。",
+  "Restart ThreadTote to finish updating.": "请重启 ThreadTote 完成更新。",
+  "No update is ready to activate.": "没有待生效的更新。",
   "Could not read ThreadTote release information from GitHub.": "无法从 GitHub 获取 ThreadTote 的发布信息。",
   "The update checksum is missing or invalid.": "更新包的校验和缺失或无效。",
   "Could not download the update from GitHub.": "无法从 GitHub 下载更新。",

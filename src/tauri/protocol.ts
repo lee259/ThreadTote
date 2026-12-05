@@ -187,16 +187,21 @@ export interface SyncReport {
 
 export type Pick = "bundle" | "identity" | "project" | "destination" | "syncDestination" | "codex" | "knowledge" | "reference";
 export type UpdateStatus =
-  | { status: "current" | "unsupported"; current_version: string }
-  | { status: "unavailable"; current_version: string; version: string }
-  | { status: "available"; current_version: string; version: string; asset_name: string };
+  | { status: "unsupported" | "unconfigured" }
+  | { status: "current"; current_version: string }
+  | { status: "available"; version: string };
+
+export type UpdateDownloadProgress =
+  | { phase: "installing" }
+  | { phase: "downloading"; percent: number | null };
 
 export interface Desktop {
   inventory(agent?: Agent): Promise<Inventory>;
   onBundleOpened(notify: () => void): Promise<() => void>;
   takeOpenedBundle(): Promise<string | null>;
   checkUpdate(): Promise<UpdateStatus>;
-  downloadUpdate(offer: Extract<UpdateStatus, { status: "available" }>): Promise<boolean>;
+  installUpdate(version: string, onProgress: (progress: UpdateDownloadProgress) => void): Promise<void>;
+  restartAfterUpdate(): Promise<void>;
   pick(kind: Pick): Promise<string | null>;
   previewItem(category: "skills" | "sessions" | "artifacts" | "guidance" | "memories" | "configuration", name: string, agent?: Agent): Promise<ItemPreview>;
   previewExport(selection: Selection, recipient?: string): Promise<ExportPreview>;

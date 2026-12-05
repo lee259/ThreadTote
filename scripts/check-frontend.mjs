@@ -7,16 +7,27 @@ const globalStyles = new Set([
   "./app.css",
   "./shared/flow.css",
 ]);
-const sourceFiles = readdirSync("src", { recursive: true, withFileTypes: true })
-  .filter(entry => entry.isFile() && /\.tsx?$/.test(entry.name) && !/\.(test|spec)\.tsx?$/.test(entry.name))
-  .map(entry => join(entry.parentPath, entry.name))
+const toProjectPath = path => relative(".", path).split(sep).join("/");
+const files = readdirSync("src", { recursive: true, withFileTypes: true })
+  .filter(entry => entry.isFile())
+  .map(entry => join(entry.parentPath, entry.name));
+const sourceFiles = files
+  .filter(path => /\.tsx?$/.test(path) && !/\.(test|spec)\.tsx?$/.test(path))
   .sort();
 
 let failures = 0;
 let reviewNotes = 0;
 
+for (const path of files) {
+  const name = toProjectPath(path);
+  if (name.endsWith(".module.css")) {
+    console.error(`${name}:1: TT-FE-06 Use a vanilla-extract .css.ts file for component styles.`);
+    failures++;
+  }
+}
+
 for (const path of sourceFiles) {
-  const name = relative(".", path).split(sep).join("/");
+  const name = toProjectPath(path);
   const text = readFileSync(path, "utf8");
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
   const lineCount = text.trimEnd().split(/\r?\n/).length;
@@ -40,12 +51,12 @@ for (const path of sourceFiles) {
 
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       const imported = node.moduleSpecifier.text;
-      if (imported.endsWith(".css") && !imported.endsWith(".module.css") &&
+      if (imported.endsWith(".css") &&
           !(name === "src/App.tsx" && globalStyles.has(imported))) {
         const target = resolve(dirname(path), imported);
         const isTypedStyle = imported.startsWith(".") && !existsSync(target) && existsSync(`${target}.ts`);
         if (!isTypedStyle) {
-          fail(node, "Use a .module.css or .css.ts file for component styles. Load shared global styles from App.tsx.");
+          fail(node, "Use a vanilla-extract .css.ts file for component styles. Load shared global styles from App.tsx.");
         }
       }
       if (/^@vanilla-extract\/(?:css|recipes)(?:\/|$)/.test(imported) && !name.endsWith(".css.ts")) {
