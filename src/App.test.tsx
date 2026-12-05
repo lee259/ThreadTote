@@ -850,6 +850,30 @@ describe("桌面迁移", () => {
     expect(screen.getByRole("checkbox", { name: other })).toHaveProperty("checked", true);
   });
 
+  it("按最近活动排列会话，并可按标题筛选", async () => {
+    const user = userEvent.setup();
+    const inventory = await api.inventory();
+    const older = "sessions/older.jsonl";
+    const newer = "sessions/newer.jsonl";
+    api.inventory.mockResolvedValue({
+      ...inventory,
+      sessions: [older, newer],
+      session_projects: [{ project: "/work/example-project", sessions: [older, newer] }],
+      session_titles: { [newer]: "整理项目依赖" },
+      session_activity_ms: { [older]: 1_700_000_000_000, [newer]: 1_710_000_000_000 },
+    });
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("tab", { name: /^Codex 会话/ }));
+
+    const [firstSession] = screen.getAllByRole("checkbox", { name: /sessions\// });
+    const recent = screen.getByRole("checkbox", { name: /整理项目依赖/ });
+    expect(firstSession).toBe(recent);
+    expect(screen.getByText("整理项目依赖")).toBeTruthy();
+    await user.type(screen.getByRole("textbox", { name: "筛选候选项" }), "项目依赖");
+    expect(screen.getByRole("checkbox", { name: /整理项目依赖/ })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: older })).toBeNull();
+  });
+
   it("加密公钥格式不合法时显示实时行内校验提示", async () => {
     const user = userEvent.setup();
     render(<DesktopApp />);

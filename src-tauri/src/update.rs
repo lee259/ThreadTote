@@ -12,8 +12,8 @@ use tempfile::NamedTempFile;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const RELEASES_FEED: &str = "https://github.com/lee259/threadtote/releases.atom";
-const RELEASES_PAGE: &str = "https://github.com/lee259/threadtote/releases";
+const RELEASES_FEED: &str = "https://github.com/lee259/ThreadTote/releases.atom";
+const RELEASES_PAGE: &str = "https://github.com/lee259/ThreadTote/releases";
 const CHECKSUMS: &str = "SHA256SUMS";
 const MAX_METADATA_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_PACKAGE_BYTES: u64 = 32 * 1024 * 1024;
@@ -81,12 +81,17 @@ fn select(
     has_asset: impl Fn(&str) -> Result<bool>,
 ) -> Result<Status> {
     let current_version = current.to_string();
-    let tag_prefix = format!("{RELEASES_PAGE}/tag/v");
     let latest = feed
         .entries
         .into_iter()
         .flat_map(|entry| entry.links)
-        .filter_map(|link| Version::parse(link.href.strip_prefix(&tag_prefix)?).ok())
+        .filter_map(|link| {
+            let (releases_page, version) = link.href.split_once("/tag/v")?;
+            if !releases_page.eq_ignore_ascii_case(RELEASES_PAGE) {
+                return None;
+            }
+            Version::parse(version).ok()
+        })
         .filter(|version| version > current && version.pre.is_empty() && version.build.is_empty())
         .max();
     let Some(version) = latest else {
@@ -378,6 +383,37 @@ mod tests {
                 current_version: "0.2.0".into()
             }
         );
+    }
+
+    #[test]
+    fn recognizes_release_links_with_either_repository_casing() {
+        for repository in ["ThreadTote", "threadtote"] {
+            let xml = format!(
+                r#"<feed>
+                    <entry><link rel="alternate" href="https://github.com/lee259/{repository}/releases/tag/v0.3.0"/></entry>
+                    <entry><link rel="alternate" href="https://github.com/other/ThreadTote/releases/tag/v9.0.0"/></entry>
+                    <entry><link rel="alternate" href="https://example.com/lee259/ThreadTote/releases/tag/v9.0.0"/></entry>
+                </feed>"#
+            );
+            let feed = quick_xml::de::from_str(&xml).unwrap();
+            let status = select(
+                &Version::parse("0.2.0").unwrap(),
+                Product::Cli,
+                feed,
+                |_| Ok(true),
+            )
+            .unwrap();
+
+            assert_eq!(
+                status,
+                Status::Available(Offer {
+                    current_version: "0.2.0".into(),
+                    version: "0.3.0".into(),
+                    asset_name: "threadtote-0.3.0-macos-arm64.tar.gz".into(),
+                }),
+                "repository: {repository}",
+            );
+        }
     }
 
     #[test]

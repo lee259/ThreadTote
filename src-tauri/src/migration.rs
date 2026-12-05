@@ -288,18 +288,28 @@ pub fn inventory(roots: Roots) -> Result<Value> {
     let skills = available_skills(&roots.skills)?;
     let sessions = discover(&roots.codex, &SESSION_ROOTS, true)?;
     let state = local_project_state(&roots.codex).unwrap_or_default();
+    let titles = codex_session_titles(&roots.codex).unwrap_or_default();
     let mut project_for_cwd = BTreeMap::new();
     let mut groups: BTreeMap<Option<String>, Vec<&str>> = BTreeMap::new();
     let mut locations = BTreeMap::new();
+    let mut session_titles = BTreeMap::new();
+    let mut activity = BTreeMap::new();
     let source_codex = roots
         .codex
         .canonicalize()
         .ok()
         .and_then(|root| path_name(&root).ok());
     for session in &sessions {
-        let project = session_meta(&roots.codex.join(session))
+        let file = roots.codex.join(session);
+        if let Some(modified) = session_modified(&file) {
+            activity.insert(session, modified);
+        }
+        let project = session_meta(&file)
             .ok()
             .map(|(id, cwd)| {
+                if let Some(title) = titles.get(&id) {
+                    session_titles.insert(session, title);
+                }
                 let git_root = project_for_cwd
                     .entry(cwd.clone())
                     .or_insert_with(|| continuation::git_root(&cwd));
@@ -339,12 +349,57 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         "sessions": sessions,
         "session_projects": session_projects,
         "session_locations": locations,
+        "session_titles": session_titles,
+        "session_activity_ms": activity,
         "memories": memories,
         "memory_sizes": memory_sizes,
         "configuration": configuration::inventory(&roots.codex)?,
         "artifacts": discover(&roots.codex, &ARTIFACT_ROOTS, false)?,
         "guidance": if roots.codex.join("AGENTS.md").is_file() { vec!["AGENTS.md"] } else { vec![] },
     }))
+}
+
+fn codex_session_titles(codex: &Path) -> Result<BTreeMap<String, String>> {
+    let root = codex.canonicalize()?;
+    let file = fs::File::open(disk_file(&root, "session_index.jsonl")?)?;
+    let mut titles = BTreeMap::new();
+    let mut reader = BufReader::new(file.take(8 * 1024 * 1024));
+    let mut line = Vec::new();
+    while reader.read_until(b'\n', &mut line)? != 0 {
+        let record = serde_json::from_slice::<Value>(&line);
+        line.clear();
+        let Ok(record) = record else {
+            continue;
+        };
+        if let (Some(id), Some(title)) = (
+            record["id"].as_str(),
+            record["thread_name"].as_str().and_then(session_label),
+        ) {
+            titles.insert(id.to_owned(), title);
+        }
+    }
+    Ok(titles)
+}
+
+fn session_label(text: &str) -> Option<String> {
+    Some(
+        text.lines()
+            .find(|line| !line.trim().is_empty())?
+            .trim()
+            .chars()
+            .take(160)
+            .collect(),
+    )
+}
+
+fn session_modified(path: &Path) -> Option<u64> {
+    let elapsed = fs::metadata(path)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    elapsed.as_millis().try_into().ok()
 }
 
 fn local_project_state(codex: &Path) -> Result<Value> {
@@ -1014,6 +1069,13 @@ fn memory_files(entries: &BTreeMap<String, Entry>) -> BTreeMap<&str, u64> {
 }
 
 fn verify(archive: &mut ZipArchive<fs::File>, stage: Option<&Path>) -> Result<Manifest> {
+    verify_with_stage(archive, |_, _| stage)
+}
+
+fn verify_with_stage<'a>(
+    archive: &mut ZipArchive<fs::File>,
+    stage_for: impl Fn(&Manifest, &[&str]) -> Option<&'a Path>,
+) -> Result<Manifest> {
     let header = archive.by_name("manifest.json")?;
     if header.size() > 32 * 1024 * 1024 {
         return Err("The bundle manifest is too large".into());
@@ -1071,7 +1133,7 @@ fn verify(archive: &mut ZipArchive<fs::File>, stage: Option<&Path>) -> Result<Ma
         if data.size() != entry.bytes {
             return Err(format!("File size does not match: {name}").into());
         }
-        let (checksum, bytes) = if let Some(stage) = stage {
+        let (checksum, bytes) = if let Some(stage) = stage_for(&manifest, &path) {
             let target = stage.join(name);
             fs::create_dir_all(parent(&target))?;
             let mut out = fs::File::options()
@@ -1899,8 +1961,18 @@ mod tests {
             skills: roots.skills.clone(),
             claude: roots.claude.clone(),
         };
+        fs::write(
+            roots.codex.join("session_index.jsonl"),
+            format!(
+                "{{unfinished}}\n{}\n",
+                json!({"id": id, "thread_name": "Audit project dependencies\nMore details"})
+            ),
+        )?;
+        let scanned = inventory(inventory_roots())?;
+        assert_eq!(scanned["session_titles"][&rollout], "Audit project dependencies");
+        assert!(scanned["session_activity_ms"][&rollout].as_u64().is_some());
         assert_eq!(
-            inventory(inventory_roots())?["session_projects"][0]["project"],
+            scanned["session_projects"][0]["project"],
             path_name(&project)?
         );
         let assigned = root.join("assigned-project");

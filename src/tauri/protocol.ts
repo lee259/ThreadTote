@@ -13,6 +13,8 @@ export interface Inventory {
   session_projects: { project: string | null; sessions: string[] }[];
   session_locations?: Record<string, { git_root: string | null; within_codex_home: boolean }>;
   session_dates?: Record<string, string | null>;
+  session_titles?: Record<string, string>;
+  session_activity_ms?: Record<string, number>;
 }
 
 export interface Selection {

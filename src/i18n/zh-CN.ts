@@ -194,6 +194,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Rescan": "重新盘点",
   "Filter items": "筛选候选项",
   "Search by path, project, or name": "按路径、项目或名称筛选",
+  "Last activity: {0}": "最近活动：{0}",
   "Clear filter": "清空筛选",
   "Export categories": "导出分类",
   "Git project": "Git 项目",

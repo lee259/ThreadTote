@@ -1,0 +1,48 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+      - name: Install Rust
+        run: rustup update stable && rustup default stable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - name: Test the Rust core and CLI interoperability
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli
+      - name: Build and verify the macOS app and disk image
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+        run: |
+          pnpm build:desktop --bundles app,dmg --ci -- --locked
+          bundles=src-tauri/target/release/bundle
+          app="$bundles/macos/ThreadTote.app"
+          version="$(node -p "require('./package.json').version")"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
+          test "$(lipo -archs "$app/Contents/MacOS/threadtote-desktop")" = arm64
+          codesign --verify --deep --strict "$app"
+          hdiutil verify "$bundles"/dmg/ThreadTote_*.dmg
+      - name: Smoke-test the standalone CLI
+        run: |
+          cargo build --release --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli --bin threadtote
+          cli=src-tauri/target/release/threadtote
+          version="$(node -p "require('./package.json').version")"
+          test "$("$cli" --version)" = "threadtote $version"
+          test "$(lipo -archs "$cli")" = arm64

@@ -3,7 +3,7 @@ use super::{
     history::{check_parents, checksum, current, Operation},
     open_bundle, rewrite_session,
     session_verification::verify_sessions,
-    verify, Result, SESSION_ROOTS,
+    verify_with_stage, Agent, Result, SESSION_ROOTS,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -99,8 +99,13 @@ pub fn sync_with_options(
     let scratch = tempdir()?;
     let input = scratch.path().canonicalize()?.join("input");
     let mut archive = open_bundle(bundle, key)?;
-    let manifest = verify(&mut archive, Some(&input))?;
-    if manifest.agent != super::Agent::Codex || report["agent"] == "claude-code" {
+    let codex_destination = report["agent"] != "claude-code";
+    let manifest = verify_with_stage(&mut archive, |manifest, path| {
+        let needed = matches!(path, ["original", group, ..] if SESSION_ROOTS.contains(group))
+            || options.merge_configuration && matches!(path, ["configuration", ..]);
+        (codex_destination && manifest.agent == Agent::Codex && needed).then_some(input.as_path())
+    })?;
+    if manifest.agent != Agent::Codex || !codex_destination {
         return Err("Session sync currently supports Codex restores and bundles".into());
     }
     let original = input.join("original");

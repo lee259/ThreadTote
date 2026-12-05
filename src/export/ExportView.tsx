@@ -174,13 +174,19 @@ export function ExportView({
   }
   function displaySession(file: string, id?: string) {
     const parsed = parseSessionPath(file, id);
-    if (!isClaude) return parsed;
     const timestamp = inventory.session_dates?.[file];
     const date = timestamp ? new Date(timestamp) : undefined;
+    const fallback = isClaude
+      ? date && !Number.isNaN(date.getTime()) ? date.toLocaleString(language) : t("Claude Code session")
+      : parsed.title;
+    const title = inventory.session_titles?.[file];
+    const activity = inventory.session_activity_ms?.[file];
     return {
       ...parsed,
-      title: date && !Number.isNaN(date.getTime()) ? date.toLocaleString(language) : t("Claude Code session"),
-      shortId: parsed.filename.replace(/\.jsonl$/, "").slice(0, 8),
+      title: title || fallback,
+      activityLabel: activity === undefined ? undefined : t("Last activity: {0}", new Date(activity).toLocaleString(language)),
+      accessibleName: title ? `${title} · ${file}` : file,
+      shortId: isClaude ? parsed.filename.replace(/\.jsonl$/, "").slice(0, 8) : parsed.shortId,
     };
   }
 
@@ -223,13 +229,16 @@ export function ExportView({
       inventory.session_projects
         .map(group => ({
           ...group,
-          sessions:
+          sessions: [...(
             !search || group.project?.toLowerCase().includes(search)
               ? group.sessions
-              : group.sessions.filter(file => file.toLowerCase().includes(search)),
+              : group.sessions.filter(file => file.toLowerCase().includes(search)
+                || inventory.session_titles?.[file]?.toLowerCase().includes(search))
+          )].sort((a, b) =>
+            (inventory.session_activity_ms?.[b] ?? 0) - (inventory.session_activity_ms?.[a] ?? 0)),
         }))
         .filter(group => group.sessions.length > 0),
-    [inventory.session_projects, search],
+    [inventory.session_projects, inventory.session_titles, inventory.session_activity_ms, search],
   );
 
   const filteredByCategory = useMemo<Record<CategoryKey, string[]>>(
@@ -648,7 +657,7 @@ export function ExportView({
                                     data-checked={checked || undefined}
                                   >
                                     <Checkbox
-                                      aria-label={file}
+                                      aria-label={parsed.accessibleName}
                                       checked={checked}
                                       onChange={event =>
                                         onToggleFile(
@@ -660,13 +669,16 @@ export function ExportView({
                                       label={
                                         <span className="item-label-stack">
                                           <span className="item-label-main">
-                                            <span className="item-title tabular">
+                                            <span className="item-title tabular" title={parsed.title}>
                                               {parsed.title}
                                             </span>
                                             {parsed.shortId && (
                                               <span className="item-id mono">{parsed.shortId}</span>
                                             )}
                                           </span>
+                                          {parsed.activityLabel && (
+                                            <span className="item-subpath tabular">{parsed.activityLabel}</span>
+                                          )}
                                           {!isClaude && <span className="item-subpath mono" title={file}>{file}</span>}
                                           {checked && location && !location.within_codex_home && location.git_root && !projects.includes(location.git_root) && (
                                             <span className="item-warning">

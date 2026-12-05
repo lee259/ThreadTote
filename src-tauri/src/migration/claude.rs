@@ -109,6 +109,8 @@ pub(super) fn inventory(home: &Path) -> Result<Value> {
     let mut locations = BTreeMap::new();
     let mut roots = BTreeMap::new();
     let mut dates = BTreeMap::new();
+    let mut titles = BTreeMap::new();
+    let mut activity = BTreeMap::new();
     if home.is_dir() {
         let home = home.canonicalize()?;
         let projects = home.join("projects");
@@ -129,7 +131,7 @@ pub(super) fn inventory(home: &Path) -> Result<Value> {
                     };
                     let Ok(data) = File::open(&path)
                         .map_err(Into::into)
-                        .and_then(|file| metadata(file, &name, false))
+                        .and_then(|file| metadata(file, &name, true))
                     else {
                         continue;
                     };
@@ -148,6 +150,12 @@ pub(super) fn inventory(home: &Path) -> Result<Value> {
                         json!({"git_root": git_root, "within_codex_home": false}),
                     );
                     dates.insert(name.clone(), data.timestamp);
+                    if let Some(title) = data.text.as_deref().and_then(super::session_label) {
+                        titles.insert(name.clone(), title);
+                    }
+                    if let Some(modified) = super::session_modified(&path) {
+                        activity.insert(name.clone(), modified);
+                    }
                     sessions.push(name);
                 }
             }
@@ -166,6 +174,7 @@ pub(super) fn inventory(home: &Path) -> Result<Value> {
         "agent": "claude-code", "sessions": sessions, "session_projects": session_projects,
         "session_root": home.join("projects"),
         "session_locations": locations, "session_dates": dates,
+        "session_titles": titles, "session_activity_ms": activity,
         "skills": super::available_skills(&home.join("skills"))?,
         "guidance": if home.join("CLAUDE.md").is_file() { vec!["CLAUDE.md"] } else { vec![] },
         "memories": memories.keys().collect::<Vec<_>>(), "memory_sizes": memories,
