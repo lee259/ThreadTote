@@ -149,7 +149,11 @@ gh skill install /path/to/threadtote threadtote --from-local --agent codex --sco
 
 在 macOS 上，如果 CLI 和桌面端版本都支持交接，运行 `threadtote open move.zip` 会打开「导入并恢复」并选好本机的迁移包。你也可以让 Skill 执行这一步，接着在 App 里选恢复目录、预览并确认。
 
+当前源码构建也会盘点 Codex 用户目录 `skills/` 中的 Skill。与共享 Skill 同名时，优先使用共享目录里的版本。
+
 ## 续接 Claude Code 会话
+
+当前源码构建的「配置」也可以选择用户级 `output-styles/*.md` 自定义输出风格。两台设备都要使用支持该项的构建。文件会恢复到隔离的 Claude Code 配置目录中，可以在该配置中选择所需风格。
 
 用户级 Markdown 规则、命令和子 Agent 可以在「配置」中选择，CLI 可重复使用 `--configuration PATH`，例如 `rules/team.md`、`commands/review.md`、`agents/reviewer.md`。文件按原相对路径恢复到隔离的 Claude Code 配置目录。包含这些文件的包需要两端都使用支持这些选项的 ThreadTote 版本。
 
@@ -166,15 +170,19 @@ threadtote verify restored
 
 `SESSION_PATH` 使用 `inventory` 返回的路径。若来源端用了自定义配置目录，可设置 `CLAUDE_CONFIG_DIR` 或在盘点和导出时传入 `--claude-home PATH`。恢复时自动识别包所属的 Agent。从桌面端复制对应会话的续接命令，或使用 CLI 报告中的 `claude_sessions[].resume_command`。命令会进入映射后的工作目录，用隔离的 `restored/claude` 配置目录启动 Claude Code。按需在接收端登录或配置模型服务。CLI 的 `verify` 检查本地文件，运行续接命令后才会在 Claude Code 中打开会话。
 
-原始记录保存在 `original/claude/`，无法映射到有效目录的会话会归档。现已覆盖本地顶层会话、Git 工作区、指令、选定的用户 Skill、自动记忆和可移植偏好。凭证和工具连接在接收端配置。子 Agent 会话、附件重绑和增量同步仍待支持。
+原始记录保存在 `original/claude/`，无法映射到有效目录的会话会归档。现已覆盖本地顶层会话、Git 工作区、指令、选定的用户 Skill、自动记忆和可移植偏好。子 Agent 会话、附件重绑和增量同步仍待支持。
 
 迁移自动记忆时，在「自动记忆」里选择 Markdown 文件（含 `MEMORY.md`），并加入对应的 Git 工作区。CLI 可用 `--memory projects/PROJECT_KEY/memory` 选择整份记忆，也可重复传入盘点结果里的文件路径。用 `--agent claude-code preview-memory PATH` 查看内容。恢复后，匹配的笔记会写到隔离配置目录中对应工作区的默认记忆位置，原始文件同时保留。无法匹配的记忆只归档。自定义记忆目录需要在接收端另行配置。
 
 迁移可移植偏好时，在「配置」里选择 `settings.json`，或使用 `--configuration settings.json`。CLI 可用 `--agent claude-code preview-configuration settings.json` 预览。可迁移的用户偏好包括支持的模型名、推理强度、延伸思考、自动记忆、转圈提示及耗时显示。该选项会过滤 Hooks、权限审批、环境变量、模型服务配置和设备专属路径。Git 已跟踪的项目设置随工作区快照恢复。[Claude Code 会话存储与续接](https://code.claude.com/docs/en/how-claude-code-works) · [Claude Code Skills](https://code.claude.com/docs/en/skills)
 
+迁移 Claude Code 用户级 MCP 时，在「配置」中选 `.claude.json`，或在 CLI 导出时传 `--agent claude-code --configuration .claude.json`。当前支持使用域名的 HTTPS 地址，且地址无账号密码、查询参数或片段，服务无自定义请求头。本地服务和认证在接收端配置。恢复后，从「高级恢复详情」点击「预览启用」，或运行 `threadtote configuration restored activate`。请在首次启动隔离的 Claude Code 配置之前确认启用。如果目标已有内容不同的 `.claude.json`，启用时会保留该文件。两台设备都要使用支持该功能的构建。[Claude Code 配置说明](https://code.claude.com/docs/en/settings)
+
 ## 重连 Codex 工具
 
-在来源端导出时勾选「包含 Codex 重连清单」。CLI 可先运行 `threadtote dependencies --project /work/example` 检查，再在导出的预览和确认命令中加上 `--include-dependencies`。清单包含插件名、市场名及本机识别到的版本、MCP 服务及环境变量名称、Hook 事件。命令、URL、凭证和脚本都不会进入清单。
+要迁移可移植的 Codex 用户级 MCP，在「配置」里选 `config.toml`，或在 CLI 导出时传 `--configuration config.toml`。可用 `threadtote preview-configuration config.toml` 查看实际内容。支持使用域名的 HTTPS 端点，URL 里不能有账号密码、查询参数或片段，也不接受写死的请求头。需要环境变量认证时会保留变量名。本地命令和含不支持字段的服务器可以通过重连清单在目标端手动配置。恢复后先预览，再启用到隔离的 Codex 目录。已有不同的 `config.toml` 时，预览会标记冲突并跳过。
+
+要带走重连清单，在来源端勾选「包含 Codex 重连清单」。CLI 可先运行 `threadtote dependencies --project /work/example` 检查，再在导出时加 `--include-dependencies`。清单会记录插件名、市场名、符合条件的 GitHub HTTPS 市场来源、本机识别到的版本和启用状态，以及 MCP 服务名、环境变量名和 Hook 事件。两台设备都使用当前构建可保留市场来源，在接收端核对来源后重新安装插件。
 
 在接收端，从恢复结果打开「Codex 重连清单」，或运行 `threadtote reconnect restored`。将 `CODEX_HOME` 指向恢复目录下的 `codex`，从可信市场重装插件，用 `codex mcp add` 配置 MCP 服务并按需登录，核对原 Hook 后在 Codex 用 `/hooks` 审查并授权。点击「检查目标配置」可刷新本地状态。网络连通性和工具授权请在 Codex 中验证。[插件](https://learn.chatgpt.com/docs/plugins) · [MCP](https://learn.chatgpt.com/docs/extend/mcp) · [Hooks](https://learn.chatgpt.com/docs/hooks)
 

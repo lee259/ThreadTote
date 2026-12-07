@@ -1028,6 +1028,192 @@ command = "/old/path"
 }
 
 #[test]
+fn portable_codex_http_mcp_requires_previewed_activation() -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    let config = r#"
+[mcp_servers.docs]
+url = "https://tools.example.test/v1/mcp"
+enabled = false
+bearer_token_env_var = "TOOLS_TOKEN"
+env_http_headers = { "X-Org" = "TOOLS_ORG" }
+enabled_tools = ["read_docs"]
+
+[mcp_servers.stdio]
+command = "LOCAL-COMMAND"
+
+[mcp_servers.headers]
+url = "https://header.example.test/mcp"
+http_headers = { Authorization = "RAW-CREDENTIAL" }
+
+[mcp_servers.query]
+url = "https://query.example.test/mcp?access_token=RAW-QUERY"
+
+[mcp_servers.userinfo]
+url = "https://name:RAW-PASSWORD@account.example.test/mcp"
+
+[mcp_servers.loopback]
+url = "https://localhost./mcp"
+"#;
+    fs::write(fixture.codex.join("config.toml"), config)?;
+    let preview = fixture.ok(&["preview-configuration", "config.toml"]);
+    let portable: toml::Table = toml::from_str(preview["text"].as_str().unwrap())?;
+    let servers = portable["mcp_servers"].as_table().unwrap();
+    assert_eq!(servers.len(), 1);
+    assert_eq!(
+        servers["docs"]["url"].as_str(),
+        Some("https://tools.example.test/v1/mcp")
+    );
+    assert_eq!(servers["docs"]["enabled"].as_bool(), Some(false));
+    assert_eq!(
+        servers["docs"]["bearer_token_env_var"].as_str(),
+        Some("TOOLS_TOKEN")
+    );
+    assert_eq!(
+        servers["docs"]["env_http_headers"]["X-Org"].as_str(),
+        Some("TOOLS_ORG")
+    );
+    assert_eq!(
+        servers["docs"]["enabled_tools"][0].as_str(),
+        Some("read_docs")
+    );
+
+    fixture.export(&["--configuration", "config.toml"], "portable.zip");
+    fixture.restore("portable.zip", "restored");
+    let destination = fixture.home.join("restored/codex/config.toml");
+    assert!(!destination.exists());
+    let args = ["configuration", "restored", "activate"];
+    let plan = fixture.ok(&args);
+    assert_eq!(plan["items"][0]["preview"], preview["text"]);
+    fs::write(&destination, "# existing config\n")?;
+    assert!(!fixture
+        .cli(&[args.as_slice(), &["--apply", plan_id(&plan)]].concat())
+        .status
+        .success());
+    assert_eq!(fs::read_to_string(&destination)?, "# existing config\n");
+    fs::remove_file(&destination)?;
+
+    let plan = fixture.ok(&args);
+    fixture.ok(&[args.as_slice(), &["--apply", plan_id(&plan)]].concat());
+    assert_eq!(
+        fs::read_to_string(&destination)?,
+        preview["text"].as_str().unwrap()
+    );
+    let rollback = ["configuration", "restored", "rollback"];
+    let plan = fixture.ok(&rollback);
+    fixture.ok(&[rollback.as_slice(), &["--apply", plan_id(&plan)]].concat());
+    assert!(!destination.exists());
+    Ok(())
+}
+
+#[test]
+fn portable_claude_http_mcp_requires_previewed_activation() -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    let profile = fixture.home.join("claude-profile");
+    fs::create_dir_all(profile.join("rules"))?;
+    fs::write(profile.join("rules/review.md"), "Review the result.")?;
+    let source_config = profile.join(".claude.json");
+    fs::write(
+        &source_config,
+        serde_json::to_vec(&json!({
+            "oauthAccount": {"emailAddress": "fixture@example.test"},
+            "projects": {"/work/private": {"hasTrustDialogAccepted": true}},
+            "mcpServers": {
+                "docs": {"type": "http", "url": "https://tools.example.test/v1/mcp"},
+                "stdio": {"type": "stdio", "command": "LOCAL-COMMAND"},
+                "auth": {"type": "http", "url": "https://auth.example.test/mcp", "headers": {"Authorization": "RAW-CREDENTIAL"}},
+                "query": {"type": "http", "url": "https://query.example.test/mcp?access_token=RAW-QUERY"},
+                "loopback": {"type": "http", "url": "https://127.0.0.1/mcp"},
+                "malformed": {"url": "https://broken.example.test/mcp", "other": true}
+            }
+        }))?,
+    )?;
+    let source = [
+        "--agent",
+        "claude-code",
+        "--claude-home",
+        profile.to_str().unwrap(),
+    ];
+    let list = fixture.ok(&[["inventory"].as_slice(), &source].concat());
+    assert_eq!(
+        list["configuration"],
+        json!([".claude.json", "rules/review.md"])
+    );
+    let preview = fixture.ok(&[
+        ["preview-configuration", ".claude.json"].as_slice(),
+        &source,
+    ]
+    .concat());
+    let portable_text = preview["text"].as_str().unwrap();
+    let portable: Value = serde_json::from_str(portable_text)?;
+    assert_eq!(
+        portable,
+        json!({"mcpServers": {"docs": {"type": "http", "url": "https://tools.example.test/v1/mcp"}}})
+    );
+    fixture.export(
+        &[
+            source.as_slice(),
+            &[
+                "--configuration",
+                ".claude.json",
+                "--configuration",
+                "rules/review.md",
+            ],
+        ]
+        .concat(),
+        "claude-mcp.zip",
+    );
+    let restored = fixture.restore("claude-mcp.zip", "restored");
+    assert_eq!(restored["configuration"], json!([".claude.json"]));
+    assert_eq!(
+        fs::read_to_string(fixture.home.join("restored/claude/rules/review.md"))?,
+        "Review the result."
+    );
+    let staged = fixture.home.join("restored/configuration/.claude.json");
+    assert_eq!(fs::read_to_string(&staged)?, portable_text);
+    let destination = fixture.home.join("restored/claude/.claude.json");
+    assert!(!destination.exists());
+
+    let activate = ["configuration", "restored", "activate"];
+    let plan = fixture.ok(&activate);
+    assert_eq!(plan["items"][0]["status"], "create");
+    assert_eq!(plan["items"][0]["preview"], portable_text);
+    assert!(!destination.exists());
+    let existing = r#"{"projects":{"/work/receiving":{"hasTrustDialogAccepted":true}}}"#;
+    fs::write(&destination, existing)?;
+    let stale = fixture.cli(&[activate.as_slice(), &["--apply", plan_id(&plan)]].concat());
+    assert!(!stale.status.success());
+    assert_eq!(
+        fixture.ok(&activate)["items"][0]["status"],
+        "conflict_skipped"
+    );
+    assert_eq!(fs::read_to_string(&destination)?, existing);
+    fs::remove_file(&destination)?;
+
+    let plan = fixture.ok(&activate);
+    let applied = fixture.ok(&[activate.as_slice(), &["--apply", plan_id(&plan)]].concat());
+    assert_eq!(applied["changed"], json!([".claude.json"]));
+    assert_eq!(fs::read_to_string(&destination)?, portable_text);
+    assert_eq!(fixture.ok(&activate)["items"][0]["status"], "unchanged");
+    let rollback = ["configuration", "restored", "rollback"];
+    let plan = fixture.ok(&rollback);
+    assert_eq!(plan["items"][0]["status"], "remove");
+    fs::write(&destination, existing)?;
+    assert_eq!(
+        fixture.ok(&rollback)["items"][0]["status"],
+        "edited_skipped"
+    );
+    let stale = fixture.cli(&[rollback.as_slice(), &["--apply", plan_id(&plan)]].concat());
+    assert!(!stale.status.success());
+    assert_eq!(fs::read_to_string(&destination)?, existing);
+    fs::write(&destination, portable_text)?;
+    let plan = fixture.ok(&rollback);
+    fixture.ok(&[rollback.as_slice(), &["--apply", plan_id(&plan)]].concat());
+    assert!(!destination.exists());
+    assert_eq!(fs::read_to_string(staged)?, portable_text);
+    Ok(())
+}
+
+#[test]
 fn reconnect_checklist_carries_identifiers_without_values_or_executable_hooks(
 ) -> migration::Result<()> {
     let fixture = Fixture::new()?;
@@ -1041,6 +1227,14 @@ fn reconnect_checklist_carries_identifiers_without_values_or_executable_hooks(
         r#"
 [plugins."fixture-plugin@fixture-market"]
 enabled = true
+[plugins."other-plugin@secret-market"]
+enabled = false
+[marketplaces.fixture-market]
+source_type = "git"
+source = "https://github.com/example/fixture-market.git"
+[marketplaces.secret-market]
+source_type = "git"
+source = "https://github.com/example/fixture-market.git?token=PRIVATE-TOKEN"
 [mcp_servers.fixture_local]
 command = "/private/executable"
 args = ["PRIVATE-ARG"]
@@ -1064,8 +1258,14 @@ command = "PRIVATE-INLINE"
         r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"PRIVATE-HOOK"}]}]}}"#,
     )?;
     let list = fixture.ok(&["dependencies"]);
-    assert_eq!(list["entries"].as_array().unwrap().len(), 5);
+    assert_eq!(list["entries"].as_array().unwrap().len(), 6);
     assert_eq!(list["entries"][0]["version"], "1.2.3");
+    assert_eq!(
+        list["entries"][0]["marketplace_source"],
+        "https://github.com/example/fixture-market.git"
+    );
+    assert_eq!(list["entries"][0]["enabled"], true);
+    assert!(list["entries"][1].get("marketplace_source").is_none());
     let rendered = list.to_string();
     for name in [
         "SERVICE_TOKEN",
@@ -1095,7 +1295,12 @@ command = "PRIVATE-INLINE"
         .as_array()
         .unwrap()
         .iter()
-        .all(|item| item["status"] == "needs_setup"));
+        .all(|item| item["status"]
+            == if item["entry"]["enabled"] == true {
+                "needs_setup"
+            } else {
+                "disabled_at_source"
+            }));
     fs::write(
         home.join("config.toml"),
         "[mcp_servers.fixture_local]\ncommand = \"test-stub\"\n",
@@ -1591,6 +1796,55 @@ fn restores_claude_memory_by_workspace_and_filters_preferences() -> migration::R
 }
 
 #[test]
+fn migrates_codex_user_skills_from_both_roots() -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    let legacy = fixture.codex.join("skills");
+    for (name, text) in [
+        ("old-workflow", "legacy instructions"),
+        ("take", "legacy duplicate"),
+        (".system", "built-in skill"),
+    ] {
+        let folder = legacy.join(name);
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("SKILL.md"), text)?;
+    }
+    fs::write(legacy.join("old-workflow/reference.md"), "supporting file")?;
+
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&fixture.skills.join("leave"), legacy.join("linked-skill"))?;
+
+    assert_eq!(
+        fixture.ok(&["inventory"])["skills"],
+        json!(["leave", "old-workflow", "take"])
+    );
+    for (name, text) in [("old-workflow", "legacy instructions"), ("take", "take")] {
+        let preview =
+            migration::preview_item(fixture.roots(), migration::PreviewCategory::Skills, name)?;
+        assert_eq!(preview["text"], text);
+    }
+    assert!(!fixture
+        .cli(&["export", "--skill", ".system"])
+        .status
+        .success());
+    fixture.export(
+        &["--skill", "old-workflow", "--skill", "take"],
+        "skills.zip",
+    );
+    fixture.restore("skills.zip", "restored");
+    let skills = fixture.home.join("restored/shared/skills");
+    assert_eq!(
+        fs::read_to_string(skills.join("old-workflow/SKILL.md"))?,
+        "legacy instructions"
+    );
+    assert_eq!(
+        fs::read_to_string(skills.join("old-workflow/reference.md"))?,
+        "supporting file"
+    );
+    assert_eq!(fs::read_to_string(skills.join("take/SKILL.md"))?, "take");
+    Ok(())
+}
+
+#[test]
 fn migrates_selected_claude_library_markdown_into_the_isolated_profile() -> migration::Result<()> {
     let fixture = Fixture::new()?;
     let profile = fixture.home.join("claude-profile");
@@ -1600,6 +1854,10 @@ fn migrates_selected_claude_library_markdown_into_the_isolated_profile() -> migr
             "---\nname: reviewer\ndescription: Review a draft\n---\nReview the requested draft.\n",
         ),
         ("commands/review.md", "Review the requested document.\n"),
+        (
+            "output-styles/concise.md",
+            "---\nname: Concise\n---\nKeep responses concise.\n",
+        ),
         ("rules/team/style.md", "Use active voice.\n"),
     ];
     for (name, content) in selected.into_iter().chain([
@@ -1620,14 +1878,15 @@ fn migrates_selected_claude_library_markdown_into_the_isolated_profile() -> migr
         json!([
             "agents/reviewer.md",
             "commands/review.md",
+            "output-styles/concise.md",
             "rules/leave.md",
             "rules/team/style.md"
         ])
     );
 
-    let mut preview_args = vec!["preview-configuration", selected[0].0];
+    let mut preview_args = vec!["preview-configuration", "output-styles/concise.md"];
     preview_args.extend(source);
-    assert_eq!(fixture.ok(&preview_args)["text"], selected[0].1);
+    assert_eq!(fixture.ok(&preview_args)["text"], selected[2].1);
 
     let mut export_args = source.to_vec();
     for (name, _) in selected {
@@ -1641,6 +1900,7 @@ fn migrates_selected_claude_library_markdown_into_the_isolated_profile() -> migr
         json!([
             "claude/agents/reviewer.md",
             "claude/commands/review.md",
+            "claude/output-styles/concise.md",
             "claude/rules/team/style.md"
         ])
     );

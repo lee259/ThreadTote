@@ -193,7 +193,7 @@ export function useRestoreFlow({
     onConfiguration: (action, plan) => {
       if (!restored) return;
       const { report } = restored;
-      void work(t("Checking Codex configuration…"), async () => {
+      void work(t("Checking restored configuration…"), async () => {
         updateRestored(report, { configuration: undefined });
         const result = await desktop.manageConfiguration(report.destination, action, plan);
         if (plan) notify(t("Configuration files changed: {0}", result.changed.length));

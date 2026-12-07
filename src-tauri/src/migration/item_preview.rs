@@ -1,6 +1,6 @@
 use super::{
-    disk_file, is_rollout, parts, session_meta_record, skill_directory, Result, Roots,
-    Agent, ARTIFACT_ROOTS, SESSION_ROOTS,
+    codex_skill_directory, disk_file, is_rollout, parts, session_meta_record, skill_directory,
+    Agent, Result, Roots, ARTIFACT_ROOTS, SESSION_ROOTS,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
@@ -35,7 +35,11 @@ pub fn preview_item_for(roots: Roots, agent: Agent, category: PreviewCategory, n
     if agent == Agent::ClaudeCode {
         let path = match category {
             PreviewCategory::Configuration => {
-                return super::claude_profile::preview_settings(&roots.claude, name)
+                return super::claude_profile::preview_settings(
+                    &roots.claude,
+                    &roots.claude_user_config,
+                    name,
+                );
             }
             PreviewCategory::Memories if super::claude_profile::memory_file(&parts(name)?) => {
                 disk_file(&roots.claude.canonicalize()?, name)?
@@ -53,7 +57,10 @@ pub fn preview_item_for(roots: Roots, agent: Agent, category: PreviewCategory, n
     }
     let path = match category {
         PreviewCategory::Configuration => return super::configuration::preview(&roots.codex, name),
-        PreviewCategory::Skills => disk_file(&skill_directory(&roots.skills, name)?, "SKILL.md")?,
+        PreviewCategory::Skills => disk_file(
+            &codex_skill_directory(&roots.codex, &roots.skills, name)?,
+            "SKILL.md",
+        )?,
         PreviewCategory::Guidance if name == "AGENTS.md" => {
             disk_file(&roots.codex.canonicalize()?, name)?
         }
@@ -218,6 +225,7 @@ mod tests {
             codex: codex.clone(),
             skills: skills.clone(),
             claude: temp.path().join("claude"),
+            claude_user_config: temp.path().join(super::super::claude_profile::USER_CONFIG),
         };
         fs::create_dir_all(codex.join("attachments"))?;
         fs::create_dir_all(skills.join("demo"))?;

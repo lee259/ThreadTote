@@ -38,6 +38,7 @@ export interface Dependency {
   workspace: number | null;
   enabled: boolean;
   marketplace: string | null;
+  marketplace_source?: string;
   version: string | null;
   transport: "http" | "stdio" | null;
   environment: string[];

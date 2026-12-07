@@ -242,7 +242,7 @@ impl BundleReader {
         let manifest: Manifest = serde_json::from_reader(header)?;
         if !matches!(
             (manifest.agent, manifest.format),
-            (Agent::Codex, 1..=3) | (Agent::ClaudeCode, 4..=5)
+            (Agent::Codex, 1..=3) | (Agent::ClaudeCode, 4..=6)
         ) {
             return Err("Unsupported bundle version".into());
         }
@@ -291,11 +291,14 @@ impl BundleReader {
                     manifest.format >= 3 && manifest.knowledge.contains_key(name)
                 }
                 ["reconnect", "dependencies.json"] => manifest.format == 3,
-                ["configuration", rest @ ..] => {
+                ["configuration", rest @ ..] if codex => {
                     manifest.format == 3 && configuration::supported(rest)
                 }
+                ["configuration", super::claude_profile::USER_CONFIG] => {
+                    manifest.format == 6 && entry.bytes <= configuration::LIMIT
+                }
                 _ if !codex && super::claude_profile::bundle_library_file(&path) => {
-                    manifest.format == 5 && entry.bytes <= super::claude_profile::LIBRARY_LIMIT
+                    manifest.format >= 5 && entry.bytes <= super::claude_profile::LIBRARY_LIMIT
                 }
                 _ => !codex && claude::allowed(&path),
             };

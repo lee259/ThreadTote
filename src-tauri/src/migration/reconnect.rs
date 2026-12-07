@@ -26,6 +26,8 @@ pub struct Dependency {
     workspace: Option<usize>,
     enabled: bool,
     marketplace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    marketplace_source: Option<String>,
     version: Option<String>,
     transport: Option<Transport>,
     environment: Vec<String>,
@@ -46,7 +48,7 @@ enum Transport {
     Http,
 }
 
-fn identifier(name: &str) -> bool {
+pub(super) fn identifier(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 128
         && name
@@ -62,6 +64,7 @@ fn new(kind: Kind, name: &str, workspace: Option<usize>, enabled: bool) -> Depen
         workspace,
         enabled,
         marketplace: None,
+        marketplace_source: None,
         version: None,
         transport: None,
         environment: Vec::new(),
@@ -104,6 +107,25 @@ fn plugin_version(home: &Path, market: &str, plugin: &str) -> Option<String> {
     });
     let version = versions.next()?;
     versions.next().is_none().then_some(version)
+}
+
+fn github_marketplace_source(source: &str) -> Option<String> {
+    let url = url::Url::parse(source).ok()?;
+    if url.scheme() != "https"
+        || url.domain() != Some("github.com")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let parts = url.path_segments()?.collect::<Vec<_>>();
+    let [owner, repo] = parts.as_slice() else {
+        return None;
+    };
+    (identifier(owner) && identifier(repo.strip_suffix(".git").unwrap_or(repo))).then(|| url.into())
 }
 
 fn inspect_layer(home: &Path, workspace: Option<usize>, list: &mut Checklist) {
@@ -149,6 +171,15 @@ fn inspect_layer(home: &Path, workspace: Option<usize>, list: &mut Checklist) {
                             .unwrap_or(true),
                     );
                     item.marketplace = Some(market.to_owned());
+                    item.marketplace_source = config
+                        .get("marketplaces")
+                        .and_then(|markets| markets.get(market))
+                        .filter(|entry| {
+                            entry.get("source_type").and_then(toml::Value::as_str) == Some("git")
+                        })
+                        .and_then(|entry| entry.get("source"))
+                        .and_then(toml::Value::as_str)
+                        .and_then(github_marketplace_source);
                     if workspace.is_none() {
                         item.version = plugin_version(&home, market, plugin);
                     }
@@ -273,6 +304,10 @@ pub(super) fn decode(reader: impl Read) -> Result<Checklist> {
                 .marketplace
                 .as_deref()
                 .is_some_and(|value| !identifier(value))
+            || item.marketplace_source.as_deref().is_some_and(|value| {
+                item.kind != Kind::Plugin
+                    || github_marketplace_source(value).as_deref() != Some(value)
+            })
             || item
                 .version
                 .as_deref()

@@ -40,6 +40,9 @@ export function DependencyPanel({ checklist, check, onCheck, disabled }: {
               {entry.transport && ` · ${entry.transport}`}
               {" · "}{status in STATUS ? t(STATUS[status as keyof typeof STATUS]) : t(entry.kind === "hook" ? "Declared on source" : entry.enabled ? "Enabled on source" : "Disabled on source")}
             </div>
+            {entry.marketplace_source && (
+              <div className="view-subtitle item-preview-path">{t("Marketplace source: {0}", entry.marketplace_source)}</div>
+            )}
             {!!entry.environment.length && <div className="view-subtitle item-preview-path">{t("Environment variables: {0}", entry.environment.join(", "))}</div>}
             {onCheck && entry.enabled && (!status || status === "needs_setup") && <div className="view-subtitle">{t({
               plugin: "Install it from the indicated marketplace in Codex.",

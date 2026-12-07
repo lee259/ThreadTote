@@ -84,7 +84,7 @@ export function ConfigurationPanel({ files, plan, onPlan, disabled }: {
       <div className={styles.verifyPanelHead}>
         <div>
           <h3>{t("Restored configuration")}</h3>
-          <p className="view-subtitle">{t("Review configuration before activating it in the isolated Codex home. Existing files are kept.")}</p>
+          <p className="view-subtitle">{t("Review configuration before activating it in the isolated agent profile. Existing files are kept.")}</p>
         </div>
         <div className={styles.verifyPanelActions}>
           <Button size="xs" variant="default" disabled={disabled} onClick={() => onPlan("activate")}>{t("Preview activation")}</Button>

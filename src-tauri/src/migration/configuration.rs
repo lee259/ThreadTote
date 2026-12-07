@@ -1,4 +1,4 @@
-use super::{disk_file, parts, plan_id, Result};
+use super::{claude_profile, disk_file, parts, plan_id, Agent, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -10,7 +10,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const LIMIT: u64 = 1024 * 1024;
+pub(super) const LIMIT: u64 = 1024 * 1024;
 const STATE: &str = "configuration/.rollback.json";
 
 #[derive(Clone, Copy, Deserialize)]
@@ -105,6 +105,70 @@ fn preferences(value: &mut toml::Table, with_profiles: bool) {
     });
 }
 
+pub(super) fn portable_https_url(raw: &str) -> Option<url::Url> {
+    let url = url::Url::parse(raw).ok()?;
+    let domain = url.domain()?.trim_end_matches('.');
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !domain.contains('.')
+        || domain.ends_with(".localhost")
+        || domain.ends_with(".local")
+    {
+        return None;
+    }
+    Some(url)
+}
+
+fn portable_mcp_servers(value: toml::Value) -> toml::Table {
+    fn env_name(name: &str) -> bool {
+        let mut bytes = name.bytes();
+        bytes
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == b'_')
+            && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    }
+
+    let toml::Value::Table(servers) = value else {
+        return toml::Table::new();
+    };
+    servers
+        .into_iter()
+        .filter_map(|(name, mut server)| {
+            if !super::reconnect::identifier(&name) {
+                return None;
+            }
+            let config = server.as_table_mut()?;
+            if !config.iter().all(|(key, value)| match key.as_str() {
+                "url" => value.is_str(),
+                "enabled" | "required" => value.is_bool(),
+                "startup_timeout_sec" | "tool_timeout_sec" => {
+                    value.as_integer().is_some_and(|seconds| seconds > 0)
+                }
+                "bearer_token_env_var" => value.as_str().is_some_and(env_name),
+                "env_http_headers" => value.as_table().is_some_and(|headers| {
+                    headers.iter().all(|(header, name)| {
+                        super::reconnect::identifier(header) && name.as_str().is_some_and(env_name)
+                    })
+                }),
+                "enabled_tools" | "disabled_tools" => value.as_array().is_some_and(|tools| {
+                    tools
+                        .iter()
+                        .all(|tool| tool.as_str().is_some_and(super::reconnect::identifier))
+                }),
+                _ => false,
+            }) {
+                return None;
+            }
+            let url = portable_https_url(config.get("url")?.as_str()?)?;
+            config.insert("url".into(), toml::Value::String(url.into()));
+            Some((name, server))
+        })
+        .collect()
+}
+
 pub(super) fn sanitized(name: &str, text: String) -> Result<String> {
     if name.starts_with("rules/") {
         return Ok(text);
@@ -138,7 +202,16 @@ pub(super) fn sanitized(name: &str, text: String) -> Result<String> {
             .into());
         }
     } else {
+        let servers = (name == "config.toml")
+            .then(|| value.remove("mcp_servers"))
+            .flatten();
         preferences(&mut value, name == "config.toml");
+        if let Some(servers) = servers {
+            let servers = portable_mcp_servers(servers);
+            if !servers.is_empty() {
+                value.insert("mcp_servers".into(), toml::Value::Table(servers));
+            }
+        }
     }
     Ok(toml::to_string_pretty(&value)?)
 }
@@ -231,7 +304,19 @@ pub fn manage(dest: PathBuf, action: ConfigurationAction, approved: Option<&str>
     if report["destination"].as_str().map(Path::new) != Some(dest.as_path()) {
         return Err("The restore folder moved or does not match its restore report".into());
     }
-    let home = dest.join("codex");
+    let agent = if report["agent"].is_null() {
+        Agent::Codex
+    } else {
+        serde_json::from_value(report["agent"].clone())?
+    };
+    let supported_path = |path: &[&str]| match agent {
+        Agent::Codex => supported(path),
+        Agent::ClaudeCode => matches!(path, [claude_profile::USER_CONFIG]),
+    };
+    let home = dest.join(match agent {
+        Agent::Codex => "codex",
+        Agent::ClaudeCode => "claude",
+    });
     if home.canonicalize()? != home {
         return Err("The configuration destination must be a regular directory".into());
     }
@@ -251,13 +336,14 @@ pub fn manage(dest: PathBuf, action: ConfigurationAction, approved: Option<&str>
                 .flatten()
                 .filter_map(Value::as_str)
             {
-                if !supported(&parts(path)?) {
+                if !supported_path(&parts(path)?) {
                     return Err("Invalid restored configuration path".into());
                 }
-                let text = sanitized(
-                    path,
-                    read_text(&disk_file(&dest, &format!("configuration/{path}"))?)?,
-                )?;
+                let raw = read_text(&disk_file(&dest, &format!("configuration/{path}"))?)?;
+                let text = match agent {
+                    Agent::Codex => sanitized(path, raw)?,
+                    Agent::ClaudeCode => claude_profile::sanitized_mcp(&raw)?,
+                };
                 let sha256 = hash(&text);
                 let existing = current(&home, path)?;
                 let status = match &existing {
@@ -276,7 +362,7 @@ pub fn manage(dest: PathBuf, action: ConfigurationAction, approved: Option<&str>
         }
         ConfigurationAction::Rollback => {
             for (path, sha256) in &state {
-                if !supported(&parts(path)?) {
+                if !supported_path(&parts(path)?) {
                     return Err("Invalid restored configuration path".into());
                 }
                 let existing = current(&home, path)?;
@@ -299,7 +385,7 @@ pub fn manage(dest: PathBuf, action: ConfigurationAction, approved: Option<&str>
         ConfigurationAction::Activate => "activate",
         ConfigurationAction::Rollback => "rollback",
     };
-    let id = plan_id(json!([&dest, mode, items, state, observed]))?;
+    let id = plan_id(json!([&home, mode, items, state, observed]))?;
     if approved.is_some_and(|approved| approved != id) {
         return Err("The configuration changed. Refresh the preview.".into());
     }

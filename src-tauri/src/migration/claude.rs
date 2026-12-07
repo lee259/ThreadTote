@@ -103,7 +103,7 @@ pub(super) fn preview_session(file: &Path, name: &str) -> Result<Value> {
     }))
 }
 
-pub(super) fn inventory(home: &Path) -> Result<Value> {
+pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
     let mut sessions = Vec::new();
     let mut groups = BTreeMap::<String, Vec<String>>::new();
     let mut locations = BTreeMap::new();
@@ -169,7 +169,7 @@ pub(super) fn inventory(home: &Path) -> Result<Value> {
             json!({"project": project, "sessions": sessions})
         })
         .collect::<Vec<_>>();
-    let (memories, settings) = super::claude_profile::inventory(home)?;
+    let (memories, settings) = super::claude_profile::inventory(home, user_config)?;
     Ok(json!({
         "agent": "claude-code", "sessions": sessions, "session_projects": session_projects,
         "session_root": home.join("projects"),

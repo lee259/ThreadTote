@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Desktop, RestoreReport, SyncReport, UpdateDownloadProgress } from "./tauri/protocol";
+import type { ConfigurationPlan, Desktop, RestoreReport, SyncReport, UpdateDownloadProgress } from "./tauri/protocol";
 import { DesktopApp } from "./App";
 import { desktop } from "./tauri/native";
 
@@ -374,11 +374,41 @@ describe("桌面迁移", () => {
     expect(api.manageConfiguration).toHaveBeenLastCalledWith("/tmp/restored", "activate", "settings");
   });
 
+  it("能从 Claude Code 的恢复报告预览并确认启用便携 MCP", async () => {
+    const user = userEvent.setup();
+    const destination = "/tmp/restored/claude-code";
+    api.pick.mockResolvedValueOnce(destination);
+    api.loadRestoreReport.mockResolvedValue({
+      agent: "claude-code", plan_id: "recorded", destination, selected_files: ["configuration/.claude.json"],
+      configuration: [".claude.json"],
+    });
+    const plan: ConfigurationPlan = {
+      plan_id: "claude-mcp", action: "activate", rollback_available: false, changed: [],
+      items: [{ path: ".claude.json", status: "create", preview: '{"mcpServers": {}}' }],
+    };
+    api.manageConfiguration
+      .mockResolvedValueOnce(plan)
+      .mockResolvedValueOnce({ ...plan, rollback_available: true, changed: [".claude.json"], items: [] });
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "打开已有恢复目录" }));
+    await user.click(await screen.findByText("高级恢复详情"));
+    await user.click(screen.getByRole("button", { name: "预览启用" }));
+    expect(api.manageConfiguration).toHaveBeenLastCalledWith(destination, "activate", undefined);
+    expect(await screen.findByText("将启用")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "确认启用" }));
+    expect(api.manageConfiguration).toHaveBeenLastCalledWith(destination, "activate", "claude-mcp");
+  });
+
   it("重新打开已有恢复目录后仍能预览配置回滚", async () => {
     const user = userEvent.setup();
     api.pick.mockResolvedValueOnce("/tmp/restored");
     api.loadRestoreReport.mockResolvedValue({
       plan_id: "recorded", destination: "/tmp/restored", selected_files: [], configuration: ["config.toml"],
+      dependencies: { unreadable: [], entries: [{
+        kind: "plugin", name: "review", workspace: null, enabled: true, marketplace: "fixture-market",
+        marketplace_source: "https://github.com/example/fixture-market.git", version: "1.2.3", transport: null, environment: [],
+      }] },
     });
     api.manageConfiguration.mockResolvedValue({
       plan_id: "rollback", action: "rollback", rollback_available: true, changed: [],
@@ -388,6 +418,9 @@ describe("桌面迁移", () => {
     await user.click(await screen.findByRole("button", { name: "导入" }));
     await user.click(screen.getByRole("button", { name: "打开已有恢复目录" }));
     await user.click(await screen.findByText("高级恢复详情"));
+    const checklist = within(screen.getByRole("region", { name: "Codex 重连清单" }));
+    expect(checklist.getByText(/review@fixture-market · 1\.2\.3/)).toBeTruthy();
+    expect(checklist.getByText("市场来源：https://github.com/example/fixture-market.git")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "预览回滚" }));
     await screen.findByRole("button", { name: "确认回滚" });
     expect(api.loadRestoreReport).toHaveBeenCalledWith("/tmp/restored");

@@ -84,14 +84,20 @@ pub struct Roots {
     codex: PathBuf,
     skills: PathBuf,
     claude: PathBuf,
+    claude_user_config: PathBuf,
 }
 
 impl Roots {
     pub fn new(home: &Path) -> Self {
+        let claude_override = env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
         Self {
             codex: env::var_os("CODEX_HOME").map_or_else(|| home.join(".codex"), PathBuf::from),
             skills: home.join(".agents/skills"),
-            claude: env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from),
+            claude_user_config: claude_override
+                .as_deref()
+                .unwrap_or(home)
+                .join(claude_profile::USER_CONFIG),
+            claude: claude_override.unwrap_or_else(|| home.join(".claude")),
         }
     }
 
@@ -107,6 +113,7 @@ impl Roots {
 
     pub fn with_claude_home(mut self, home: Option<PathBuf>) -> Self {
         if let Some(home) = home {
+            self.claude_user_config = home.join(claude_profile::USER_CONFIG);
             self.claude = home;
         }
         self
@@ -251,12 +258,22 @@ fn available_skills(root: &Path) -> Result<Vec<String>> {
 pub fn inventory_for(roots: Roots, agent: Agent) -> Result<Value> {
     match agent {
         Agent::Codex => inventory(roots),
-        Agent::ClaudeCode => claude::inventory(&roots.claude),
+        Agent::ClaudeCode => claude::inventory(&roots.claude, &roots.claude_user_config),
     }
 }
 
 pub fn inventory(roots: Roots) -> Result<Value> {
-    let skills = available_skills(&roots.skills)?;
+    let mut skills = available_skills(&roots.skills)?;
+    let legacy = roots.codex.join("skills");
+    if fs::symlink_metadata(&legacy).is_ok_and(|metadata| metadata.is_dir()) {
+        skills.extend(
+            available_skills(&legacy)?
+                .into_iter()
+                .filter(|name| legacy_skill_directory(&roots.codex, name).is_ok()),
+        );
+        skills.sort();
+        skills.dedup();
+    }
     let sessions = discover(&roots.codex, &SESSION_ROOTS, true)?;
     let state = local_project_state(&roots.codex).unwrap_or_default();
     let titles = codex_session_titles(&roots.codex).unwrap_or_default();
@@ -424,6 +441,26 @@ fn skill_directory(root: &Path, name: &str) -> Result<PathBuf> {
     Ok(skill)
 }
 
+fn legacy_skill_directory(codex: &Path, name: &str) -> Result<PathBuf> {
+    if parts(name)?.len() != 1 || name.starts_with('.') {
+        return Err("Choose a user skill by name".into());
+    }
+    let entry = disk_file(&codex.canonicalize()?, &format!("skills/{name}/SKILL.md"))?;
+    Ok(parent(&entry).to_path_buf())
+}
+
+fn codex_skill_directory(codex: &Path, shared: &Path, name: &str) -> Result<PathBuf> {
+    if parts(name)?.len() != 1 {
+        return Err("Choose a single skill".into());
+    }
+    // Keep existing name-based selections pointing at the shared copy when both exist.
+    if shared.join(name).join("SKILL.md").is_file() {
+        skill_directory(shared, name)
+    } else {
+        legacy_skill_directory(codex, name)
+    }
+}
+
 struct Selected {
     agent: Agent,
     files: BTreeMap<String, PathBuf>,
@@ -483,6 +520,7 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
     if is_claude {
         claude_profile::collect(
             &codex,
+            &roots.claude_user_config,
             chosen.memories,
             chosen.configuration,
             cache.path(),
@@ -516,8 +554,14 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
         files.insert(format!("worktree/{name}"), path);
     }
     for name in chosen.skills {
-        let skill = skill_directory(&skill_root, &name)?;
-        let prefix = if is_claude { "claude/skills" } else { "shared/skills" };
+        let (skill, prefix) = if is_claude {
+            (skill_directory(&skill_root, &name)?, "claude/skills")
+        } else {
+            (
+                codex_skill_directory(&codex, &skill_root, &name)?,
+                "shared/skills",
+            )
+        };
         for entry in WalkDir::new(&skill).follow_links(false) {
             let entry = entry?;
             if entry.path_is_symlink() {
@@ -699,6 +743,7 @@ pub fn export(
         parts(name).is_ok_and(|path| claude_profile::bundle_library_file(&path))
     };
     let format = match selected.agent {
+        Agent::ClaudeCode if selected.files.contains_key(claude_profile::STAGED_MCP) => 6,
         Agent::ClaudeCode if selected.files.keys().any(contains_claude_library) => 5,
         Agent::ClaudeCode => 4,
         Agent::Codex
@@ -1338,7 +1383,12 @@ mod tests {
             "unselected artifact",
         )?;
         fs::write(codex.join("auth.json"), "unselected credentials")?;
-        Ok(Roots { codex, skills, claude: temp.join(".claude") })
+        Ok(Roots {
+            codex,
+            skills,
+            claude: temp.join(".claude"),
+            claude_user_config: temp.join(claude_profile::USER_CONFIG),
+        })
     }
 
     fn recipient(key: &Path) -> Result<String> {
@@ -1448,11 +1498,7 @@ mod tests {
             }})
         );
         fs::write(source, &raw)?;
-        let inventory_roots = || Roots {
-            codex: roots.codex.clone(),
-            skills: roots.skills.clone(),
-            claude: roots.claude.clone(),
-        };
+        let inventory_roots = || roots.clone();
         fs::write(
             roots.codex.join("session_index.jsonl"),
             format!(

@@ -15,8 +15,10 @@ use zip::ZipArchive;
 
 pub(super) const SETTINGS: &str = "claude/settings.json";
 pub(super) const MEMORY: &str = "original/claude-memory/";
+pub(super) const USER_CONFIG: &str = ".claude.json";
+pub(super) const STAGED_MCP: &str = "configuration/.claude.json";
 const INDEX: &str = "MEMORY.md";
-const LIBRARY_FOLDERS: [&str; 3] = ["agents", "commands", "rules"];
+const LIBRARY_FOLDERS: [&str; 4] = ["agents", "commands", "output-styles", "rules"];
 pub(super) const LIBRARY_LIMIT: u64 = 1024 * 1024;
 
 pub(super) fn library_file(path: &[&str]) -> bool {
@@ -94,15 +96,60 @@ fn settings_text(home: &Path) -> Result<String> {
     ))
 }
 
-pub(super) fn preview_settings(home: &Path, name: &str) -> Result<Value> {
+pub(super) fn sanitized_mcp(raw: &str) -> Result<String> {
+    let config: Value =
+        serde_json::from_str(raw).map_err(|_| "Invalid Claude Code user configuration JSON")?;
+    let servers = config["mcpServers"]
+        .as_object()
+        .ok_or("No portable Claude Code MCP servers were found")?;
+    let portable: Map<String, Value> = servers
+        .iter()
+        .filter_map(|(name, server)| {
+            let entry = server.as_object()?;
+            if !super::reconnect::identifier(name)
+                || entry.len() != 2
+                || entry.get("type")?.as_str()? != "http"
+            {
+                return None;
+            }
+            let url = configuration::portable_https_url(entry.get("url")?.as_str()?)?;
+            Some((name.clone(), json!({"type": "http", "url": url.as_str()})))
+        })
+        .collect();
+    if portable.is_empty() {
+        return Err("No portable Claude Code MCP servers were found".into());
+    }
+    let text = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&json!({"mcpServers": portable}))?
+    );
+    if text.len() as u64 > configuration::LIMIT {
+        return Err("A configuration file is too large".into());
+    }
+    Ok(text)
+}
+
+fn user_mcp_text(path: &Path) -> Result<String> {
+    let path = disk_file(&parent(path).canonicalize()?, USER_CONFIG)?;
+    sanitized_mcp(&configuration::read_text(&path)?)
+}
+
+fn configuration_text(home: &Path, user_config: &Path, name: &str) -> Result<String> {
+    if name == USER_CONFIG {
+        return user_mcp_text(user_config);
+    }
     let home = home.canonicalize()?;
-    let mut text = if name == "settings.json" {
-        settings_text(&home)?
+    if name == "settings.json" {
+        settings_text(&home)
     } else if library_file(&parts(name)?) {
-        configuration::read_text(&disk_file(&home, name)?)?
+        configuration::read_text(&disk_file(&home, name)?)
     } else {
-        return Err("Unsupported Claude Code configuration path".into());
-    };
+        Err(format!("Unsupported Claude Code configuration path: {name}").into())
+    }
+}
+
+pub(super) fn preview_settings(home: &Path, user_config: &Path, name: &str) -> Result<Value> {
+    let mut text = configuration_text(home, user_config, name)?;
     let truncated = text.len() > 64 * 1024;
     if truncated {
         text.truncate(text.floor_char_boundary(64 * 1024));
@@ -130,9 +177,16 @@ fn memory_files(home: &Path, root: &Path) -> Result<BTreeMap<String, u64>> {
     Ok(files)
 }
 
-pub(super) fn inventory(home: &Path) -> Result<(BTreeMap<String, u64>, Vec<String>)> {
+pub(super) fn inventory(
+    home: &Path,
+    user_config: &Path,
+) -> Result<(BTreeMap<String, u64>, Vec<String>)> {
+    let mut config = Vec::new();
+    if user_mcp_text(user_config).is_ok() {
+        config.push(USER_CONFIG.into());
+    }
     if !home.is_dir() {
-        return Ok((BTreeMap::new(), Vec::new()));
+        return Ok((BTreeMap::new(), config));
     }
     let home = home.canonicalize()?;
     let projects = home.join("projects");
@@ -145,8 +199,11 @@ pub(super) fn inventory(home: &Path) -> Result<(BTreeMap<String, u64>, Vec<Strin
             }
         }
     }
-    let mut config = super::discover(&home, &LIBRARY_FOLDERS, false)?;
-    config.retain(|name| parts(name).is_ok_and(|path| library_file(&path)));
+    config.extend(
+        super::discover(&home, &LIBRARY_FOLDERS, false)?
+            .into_iter()
+            .filter(|name| parts(name).is_ok_and(|path| library_file(&path))),
+    );
     if disk_file(&home, "settings.json").is_ok() {
         config.push("settings.json".into());
     }
@@ -155,6 +212,7 @@ pub(super) fn inventory(home: &Path) -> Result<(BTreeMap<String, u64>, Vec<Strin
 
 pub(super) fn collect(
     home: &Path,
+    user_config: &Path,
     memories: Vec<String>,
     config: Vec<String>,
     cache: &Path,
@@ -177,14 +235,12 @@ pub(super) fn collect(
         }
     }
     for name in config {
-        let content = if name == "settings.json" {
-            settings_text(home)?
-        } else if library_file(&parts(&name)?) {
-            configuration::read_text(&disk_file(home, &name)?)?
+        let content = configuration_text(home, user_config, &name)?;
+        let member = if name == USER_CONFIG {
+            STAGED_MCP.into()
         } else {
-            return Err(format!("Unsupported Claude Code configuration path: {name}").into());
+            format!("claude/{name}")
         };
-        let member = format!("claude/{name}");
         let target = cache.join(&member);
         fs::create_dir_all(parent(&target))?;
         fs::write(&target, content)?;
