@@ -9,35 +9,30 @@ if ($LASTEXITCODE -ne 0 -or $latestTag -notmatch '^v([0-9]+\.[0-9]+\.[0-9]+)$') 
 $targetVersion = [version]$Matches[1]
 
 # Start with the newest older stable release that shipped a Windows installer.
-$installerQuery = @'
-.[] | select(.draft == false and .prerelease == false)
-| .tag_name as $tag
-| .assets[]
-| select(.name == ("ThreadTote-" + ($tag | ltrimstr("v")) + "-windows-x64-setup.exe"))
-| [$tag, .name, .browser_download_url, .digest] | @tsv
-'@
-$releasedInstallers = gh api "${releaseApi}?per_page=100" --paginate --jq $installerQuery
+$releaseJson = gh api "${releaseApi}?per_page=100" --paginate --slurp
 if ($LASTEXITCODE -ne 0) { throw 'Could not list stable Windows installers' }
-$candidates = foreach ($line in $releasedInstallers) {
-    $tag, $name, $url, $digest = $line -split "`t", 4
-    if ($tag -match '^v([0-9]+\.[0-9]+\.[0-9]+)$') {
-        $version = [version]$Matches[1]
-        if ($version -lt $targetVersion) {
-            [PSCustomObject]@{ Version = $version; Name = $name; Url = $url; Digest = $digest }
-        }
+$pages = ($releaseJson -join "`n") | ConvertFrom-Json
+$candidates = foreach ($release in ($pages | ForEach-Object { $_ })) {
+    if ($release.draft -or $release.prerelease -or $release.tag_name -notmatch '^v([0-9]+\.[0-9]+\.[0-9]+)$') {
+        continue
     }
+    $version = [version]$Matches[1]
+    if ($version -ge $targetVersion) { continue }
+    $asset = $release.assets | Where-Object { $_.name -eq "ThreadTote-$version-windows-x64-setup.exe" } |
+        Select-Object -First 1
+    if ($asset) { [PSCustomObject]@{ Version = $version; Asset = $asset } }
 }
 $source = $candidates | Sort-Object Version -Descending | Select-Object -First 1
 if (!$source) { throw "No previous stable Windows installer was found for $targetVersion" }
-if ($source.Digest -notmatch '^sha256:([0-9a-f]{64})$') {
+if ($source.Asset.digest -notmatch '^sha256:([0-9a-f]{64})$') {
     throw "The v$($source.Version) installer has no SHA-256 digest"
 }
 $expectedHash = $Matches[1]
 
-$setup = Join-Path $env:RUNNER_TEMP $source.Name
+$setup = Join-Path $env:RUNNER_TEMP $source.Asset.name
 $destination = Join-Path $env:LOCALAPPDATA 'ThreadToteUpgradeVerification'
 Write-Host "Verifying Windows app update from v$($source.Version) to v$targetVersion"
-Invoke-WebRequest -UseBasicParsing $source.Url -OutFile $setup
+Invoke-WebRequest -UseBasicParsing $source.Asset.browser_download_url -OutFile $setup
 if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne $expectedHash) {
     throw "v$($source.Version) installer checksum mismatch"
 }
