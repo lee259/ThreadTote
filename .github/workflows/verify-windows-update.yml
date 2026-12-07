@@ -1,0 +1,27 @@
+name: Verify Windows in-app update
+
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-update:
+    # The app uses the upstream repository's public release feed.
+    if: github.repository == 'lee259/ThreadTote' && (github.event_name != 'release' || !github.event.release.prerelease)
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Upgrade between published versions from the desktop
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/verify-windows-update.ps1
