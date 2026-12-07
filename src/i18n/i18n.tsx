@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { type Context, createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { nativeErrorsZhCN } from "./native-errors";
 import { zhCN } from "./zh-CN";
 
@@ -27,12 +27,25 @@ function translateError(language: Language, message: string) {
   return match ? match.template.replace("{0}", () => message.slice(match.prefix.length)) : message;
 }
 
-const LanguageContext = createContext<{
+type LanguageContextValue = {
   language: Language;
   setLanguage: (value: Language) => void;
   t: Translate;
   errorText: (message: string) => string;
-}>({ language: "en", setLanguage: () => {}, errorText: message => message, t: (message, ...args) => translate("en", message, ...args) });
+};
+
+const hotData = import.meta.hot?.data as { LanguageContext?: Context<LanguageContextValue> } | undefined;
+const LanguageContext = hotData?.LanguageContext ?? createContext<LanguageContextValue>({
+  language: "en",
+  setLanguage: () => {},
+  errorText: message => message,
+  t: (message, ...args) => translate("en", message, ...args),
+});
+if (import.meta.hot) {
+  import.meta.hot.dispose(data => {
+    data.LanguageContext = LanguageContext;
+  });
+}
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, updateLanguage] = useState(currentLanguage);

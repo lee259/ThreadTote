@@ -34,6 +34,7 @@ export function SettingsModal({ opened, onClose, onLanguageChange, onOpenKeys, d
       centered
       size="md"
       radius={12}
+      transitionProps={{ duration: transitionDuration ?? 120 }}
     >
       <div className={styles.preferences}>
         <div className={styles.row}>
@@ -74,7 +75,6 @@ export function SettingsModal({ opened, onClose, onLanguageChange, onOpenKeys, d
           </Button>
         </div>
         <section className={styles.updateRow} aria-labelledby="settings-updates">
-          <h2 id="settings-updates" className={styles.sectionHeading}>{t("Updates")}</h2>
           {updates}
         </section>
       </div>

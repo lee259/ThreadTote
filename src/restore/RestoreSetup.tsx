@@ -19,12 +19,19 @@ export function RestoreSetup({
   const { t } = useLanguage();
   if (!paths.bundle) {
     return (
-      <div className={styles.dropArea} data-dragging={dragging || undefined}>
+      <button
+        type="button"
+        className={styles.dropArea}
+        data-dragging={dragging || undefined}
+        disabled={disabled}
+        onClick={onPickBundle}
+      >
         <span className={surfaceIcon({ shape: "route", tone: "neutral" })}><IconPackage size={19} /></span>
-        <strong>{t("Drop a migration bundle here")}</strong>
-        <p className={stage.metadata}>{t("Select a .zip or .age migration bundle")}</p>
-        <Button disabled={disabled} onClick={onPickBundle}>{t("Choose file")}</Button>
-      </div>
+        <span className={styles.setupText}>
+          <strong>{t("Drop a migration bundle here")}</strong>
+          <span className={stage.metadata}>{t("Select a .zip or .age migration bundle")}</span>
+        </span>
+      </button>
     );
   }
 

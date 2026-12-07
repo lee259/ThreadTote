@@ -1,6 +1,7 @@
 import * as styles from "./KeyModal.css";
 import { useLanguage } from "../i18n/i18n";
 import { Button, CopyButton, Group, Modal, Stack, Text, TextInput } from "@mantine/core";
+import { useReducedMotion } from "@mantine/hooks";
 import { IconCheck, IconCopy, IconKey, IconLock } from "../shared/icons";
 
 export interface KeyModalProps {
@@ -21,10 +22,14 @@ export function KeyModal({
   onGenerate,
 }: KeyModalProps) {
   const { t } = useLanguage();
+  const transitionDuration = useReducedMotion() ? 0 : 120;
   return (
     <Modal
       opened={opened}
       onClose={onClose}
+      closeOnEscape={!disabled}
+      closeOnClickOutside={!disabled}
+      closeButtonProps={{ "aria-label": t("Close encryption keys"), disabled }}
       title={
         <span className="modal-title">
           <IconLock size={16} />
@@ -34,7 +39,7 @@ export function KeyModal({
       centered
       size="md"
       radius={12}
-      transitionProps={{ duration: 120 }}
+      transitionProps={{ duration: transitionDuration }}
     >
       <Stack gap="md">
         <Text size="sm" c="dimmed" lh={1.55}>{t("Generate a key pair on the receiving device. Keep the private key here and send the public key to the source device.")}</Text>

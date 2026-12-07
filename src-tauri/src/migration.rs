@@ -280,6 +280,7 @@ pub fn inventory(roots: Roots) -> Result<Value> {
     let mut project_for_cwd = BTreeMap::new();
     let mut groups: BTreeMap<Option<String>, Vec<&str>> = BTreeMap::new();
     let mut locations = BTreeMap::new();
+    let mut session_sizes = BTreeMap::new();
     let mut session_titles = BTreeMap::new();
     let mut activity = BTreeMap::new();
     let source_codex = roots
@@ -289,6 +290,9 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         .and_then(|root| path_name(&root).ok());
     for session in &sessions {
         let file = roots.codex.join(session);
+        if let Ok(metadata) = fs::metadata(&file) {
+            session_sizes.insert(session, metadata.len());
+        }
         if let Some(modified) = session_modified(&file) {
             activity.insert(session, modified);
         }
@@ -337,6 +341,8 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         "sessions": sessions,
         "session_projects": session_projects,
         "session_locations": locations,
+        "session_sizes": session_sizes,
+        "workspace_object_sizes": workspace::object_sizes(project_for_cwd.values().flatten()),
         "session_titles": session_titles,
         "session_activity_ms": activity,
         "memories": memories,
@@ -791,6 +797,7 @@ pub fn export(
     Ok(json!({
         "agent": manifest.agent, "bundle": output, "files": manifest.files.keys().collect::<Vec<_>>(),
         "memory_files": memory_files(&manifest.files),
+        "bundle_bytes": fs::metadata(&output).ok().map(|metadata| metadata.len()),
     }))
 }
 

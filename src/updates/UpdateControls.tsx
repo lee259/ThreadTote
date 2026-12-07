@@ -17,7 +17,14 @@ export function UpdateControls({ disabled, work, update }: {
   const checkLabel = t("Check for updates");
 
   if (state.phase === "restarting") {
-    return <div className={styles.panel()} role="status">{t("Restarting ThreadTote…")}</div>;
+    return (
+      <div className={styles.row}>
+        <div className={styles.info}>
+          <h2 id="settings-updates" className={styles.title}>{t("Updates")}</h2>
+          <p className={styles.message} role="status">{t("Restarting ThreadTote…")}</p>
+        </div>
+      </div>
+    );
   }
 
   if (state.phase === "updating") {
@@ -28,10 +35,13 @@ export function UpdateControls({ disabled, work, update }: {
       : progress ? t("Downloading…") : t("Preparing download…");
 
     return (
-      <div className={styles.panel()}>
+      <div className={styles.progressPanel}>
         <div className={styles.progressLabel}>
-          <span role="status">{label}</span>
-          {percent !== null && <span aria-hidden="true">{percent}%</span>}
+          <h2 id="settings-updates" className={styles.title}>{t("Updates")}</h2>
+          <span className={styles.progressMeta}>
+            <span role="status">{label}</span>
+            {percent !== null && <span aria-hidden="true">{percent}%</span>}
+          </span>
         </div>
         <Progress.Root
           size={4}
@@ -63,16 +73,17 @@ export function UpdateControls({ disabled, work, update }: {
   const error = "error" in state ? state.error : undefined;
 
   return (
-    <div className={styles.panel({ available: Boolean(offer) })}>
-      {message && <p className={offer ? styles.availableMessage : styles.message} role="status">{message}</p>}
-      {error && (
-        <p className={styles.error} role="alert">{errorText(error)}</p>
-      )}
+    <div className={styles.row}>
+      <div className={styles.info}>
+        <h2 id="settings-updates" className={styles.title}>{t("Updates")}</h2>
+        {message && <p className={offer ? styles.availableMessage : styles.message} role="status">{message}</p>}
+        {error && <p className={styles.error} role="alert">{errorText(error)}</p>}
+      </div>
       <div className={styles.actions}>
         {state.phase === "restart_required" ? (
           <Button
-            size="compact-xs"
-            variant="light"
+            size="xs"
+            variant="filled"
             disabled={disabled}
             onClick={() => void work(t("Restarting ThreadTote…"), restart)}
           >
@@ -81,9 +92,8 @@ export function UpdateControls({ disabled, work, update }: {
         ) : offer ? (
           <>
             <Button
-              size="compact-xs"
-              variant="light"
-              className={styles.install}
+              size="xs"
+              variant="filled"
               aria-label={t("Install update")}
               disabled={disabled}
               onClick={() => void work(t("Updating ThreadTote…"), () => install(offer.version))}
@@ -104,11 +114,9 @@ export function UpdateControls({ disabled, work, update }: {
           </>
         ) : (
           <Button
-            size="compact-xs"
-            variant="subtle"
-            color="gray"
-            className={styles.check}
-            leftSection={<IconRefresh size={14} />}
+            size="xs"
+            variant="default"
+            leftSection={<IconRefresh size={13} />}
             disabled={disabled || state.phase === "checking" ||
               status?.status === "unsupported" || status?.status === "unconfigured"}
             onClick={() => void check()}

@@ -14,6 +14,9 @@
       {
         "label": "main",
         "title": "ThreadTote",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 16, "y": 20 },
         "width": 1100,
         "height": 800,
         "minWidth": 720,

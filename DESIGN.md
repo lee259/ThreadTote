@@ -32,22 +32,21 @@ The [theme contract](src/shared/theme.css.ts) gives typed styles access to that 
 
 ## Window layout and actions
 
-- Use a top navigation bar for Export and Import and a sidebar for source agents. Use the sidebar checkbox to include each agent and the adjacent button to open its export summary. Both agents are selected initially. Import detects the providers in the bundle and provides access to session sync. Keep preferences, receiving keys and update controls in Settings. Show a compact Settings indicator when an update is available or a restart is required. Keep receiving keys reachable from the encrypted restore flow.
+- Keep Export and Import as the two fixed navigation entries. Settings is a separate control in the same bar. Show source agent logos in the migration checklist. Keep session sync and existing restore folders inside Import. Show a compact Settings indicator when an update is available or a restart is required. Keep receiving keys reachable from the encrypted restore flow.
 - Open Move out when the local scan finds migratable content. When all supported agents have been checked and the inventory is empty, open Move in. Keep a visible scan error and rescan action when detection fails.
 - Give each stage one primary action. Use secondary controls for choosing files, reviewing details, and revisiting the other direction.
 - The current minimum window is `720 × 560`. Check long paths, English and Chinese labels, scrollable content, and footer actions at that size. Keep the primary action reachable and any blocking reason discoverable. Keep keyboard focus visible as it moves through scrollable regions.
 
 ## Move out
 
-- Show the focused agent’s inventory in the summary and the full bundle scope beside the export action. Include all migratable items from each selected agent by default. Save one bundle for the selection. Show session, workspace, skill, configuration and instruction, and memory counts. Show selected and total counts when the user narrows the scope. Show an approximate size when the inventory can estimate it, including the effect of workspace selection.
-- Open the agent's details for search, individual selection, content previews and manual additions. Group sessions by workspace, using the project and session title or timestamp as the primary labels. Keep exclusions when the user returns to the summary or switches agents.
-- Include eligible Git workspaces associated with selected sessions by default. Let users turn off automatic inclusion or remove individual workspaces while retaining their sessions. Explain that a bundled Git workspace carries repository history, and distinguish sessions that will need a workspace from those without a known workspace.
-- Fold encryption and the reconnection checklist under bundle options. Default to ZIP. Ask for the recipient's public key inline when encryption is enabled. Remind users that their own content can contain sensitive information.
-- Create bundle prepares the validated export plan and opens the native save dialog. Offer a detailed export preview on demand. After saving, show the saved path and how to use the bundle on the other computer.
+- Open directly into the unified Move out workbench (no separate empty overview card or intermediate inventory page). Place agent include toggles (`Codex` / `Claude Code` with logos, counts, and a compact rescan control) at the top of the left sidebar, followed by a two-tab sidebar switch (`Workspaces` | `Global & options`) paired with a high-density right-hand content list.
+- Avoid deeply nested accordions or raw browser `<details>` disclosures inside lists. Support global `Clear all` / `Select all`, group-level select/clear, inline content preview directly from list rows, and search clear (`CloseButton` + `Escape`). Place bundle encryption (`ZIP / .age` + inline recipient public key), workspace/reconnect options, manual Git projects, knowledge files, and untracked files together under `Global & options → Options & extra files`, with a quick status shortcut in the bottom action bar.
+- Include eligible Git workspaces associated with selected sessions by default. Let users turn off automatic inclusion or remove individual workspaces while retaining their sessions. Show the selected Git workspace count and the measured source size in the bottom bar alongside the primary `Preview export` action, and show the actual size after saving the bundle.
+- Preview export always opens the validated plan. Save from the preview to open the native destination dialog. After saving, show the saved path (with copy action) and how to use the bundle on the other computer (prefilling the saved bundle when moving in locally).
 
 ## Move in
 
-Use the same centered, compact panel as Move out. Show a file drop target and file picker in the empty state. After opening a bundle, show its path and destination in compact rows. In the preview, show the agent and summary counts with the full file list collapsed. Ask for the receiving private key inline when the package is encrypted. Restore to a new directory by default and show the planned writes before the primary restore action.
+Use the same centered, compact panel and aligned action bar as Move out. Show a compact file drop row and place the file picker in the action bar. After opening a bundle, show its path and destination in compact rows. In the preview, show the agent and summary counts with the full file list collapsed. Ask for the receiving private key inline when the package is encrypted. Restore to a new directory by default and show the planned writes before the primary restore action.
 
 For a combined bundle, preview each provider’s destination and restore all providers under the chosen folder. Let users open the individual provider reports to continue. Show the result summary and copyable resume commands. Place file lists, Git checkout association, reference relinking, verification, configuration activation and history rollback under details. Surface items that need attention and keep successful writes visible when verification fails. Ask users to sign in or configure their provider if the resumed agent requires it.
 
@@ -67,6 +66,15 @@ Show writes, write failures, retained conflicts and verification results individ
 | Complete or partially complete | Summarize the outcome and show per-item results. Use a short notification for acknowledgments such as copying a command. |
 
 Keep native button, checkbox, and dialog interactions available by keyboard. Give icon buttons accessible names and show focus visibly. Return focus to the trigger when a dialog closes. On stage transitions, move focus to the new heading or relevant error. Use transitions to clarify state changes and respect the system’s reduced-motion setting.
+
+## Minimalist craft and interaction details
+
+- Treat Mantine as a structural primitive, never as raw default chrome: normalize buttons, checkboxes, inputs, segmented controls, and modals through [`src/app.css`](src/app.css) using hairline `1px` borders, subtle surface contrast, soft focus rings, and crisp typography (`-0.01em` to `-0.02em` headings, tabular numerals).
+- Keep secondary row actions (such as `Preview` and `Remove`) subtly visible at rest (`opacity` around `0.45–0.55`, ramping to `1` on hover/focus) rather than hidden at `opacity: 0`.
+- Never use negative margin hacks to overlap labels, badges, or controls. Use explicit flex or grid rows that wrap cleanly down to `720 × 560`.
+- Never leave a primary action disabled without an inline blocking reason nearby (for example, missing recipient public key, private key, or destination folder).
+- Style every `<details>` disclosure explicitly, give every `<Modal>` a localized `closeButtonProps` label and `useReducedMotion()`-aware `transitionProps`, and keep `:focus-visible` outlines visible on every custom interactive control.
+- Position transient toasts where they cannot cover wrapped bottom footer actions, and pause auto-dismiss while hovered or focused.
 
 ## UI checks
 

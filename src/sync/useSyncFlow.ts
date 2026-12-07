@@ -32,7 +32,7 @@ function requestSync(request: SyncRequest, approval?: { plan: string; codexBin?:
 }
 
 type SyncFlowProps = Omit<SyncViewProps,
-  "disabled" | "onPickBundle" | "onPickIdentity" | "onPickCodex" | "onOpenKeyModal"
+  "disabled" | "dragging" | "onPickBundle" | "onPickIdentity" | "onPickCodex" | "onOpenKeyModal" | "onBackToRestore"
 >;
 
 export function useSyncFlow({ source, work, codexBin }: {
@@ -139,6 +139,7 @@ export function useSyncFlow({ source, work, codexBin }: {
         setHistory(await desktop.restoreHistory(destination));
       }
     }),
+    onCancelRollback: () => setRollback(undefined),
     onPreview: () => void work(t("Checking the bundle…"), async () => {
       setPhase(editing);
       const request: SyncRequest = {

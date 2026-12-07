@@ -12,6 +12,7 @@ import * as stage from "../shared/MigrationStage.css";
 import { pathName } from "../shared/format";
 import {
   IconAlertTriangle,
+  IconArrowRight,
   IconCheck,
   IconChevronRight,
   IconInfo,
@@ -42,6 +43,7 @@ export interface RestoreViewProps {
   onPickCodex: () => void;
   onOpenKeyModal: () => void;
   onOpenRestoreFolder: () => void;
+  onOpenSync: () => void;
   onOpenProvider: (destination: string) => void;
   onBackToCombined?: () => void;
   onPreview: () => void;
@@ -78,6 +80,7 @@ export function RestoreView({
   onPickCodex,
   onOpenKeyModal,
   onOpenRestoreFolder,
+  onOpenSync,
   onOpenProvider,
   onBackToCombined,
   onPreview,
@@ -108,22 +111,13 @@ export function RestoreView({
 
   return (
     <section className="view-shell" aria-label={t("Restore bundle")}>
-      <header className="view-head">
-        <div className="view-head-copy">
-          <h1>{t("Restore bundle")}</h1>
-        </div>
-        <Button className={styles.restoreOpenFolder} size="xs" variant="subtle" disabled={disabled} onClick={onOpenRestoreFolder}>
-          {t("Open existing restore folder")}
-        </Button>
-      </header>
-
       <div className={stage.body}>
-        <div className={stage.stage}>
+        <div className={`${stage.stage} ${stage.taskPanel}`}>
           {!restored && !restorePreview && (
-            <div className={stage.content}>
+            <div className={stage.taskContent}>
               <div className={stage.intro}>
-                <h2 className={stage.heading} tabIndex={-1} ref={restoreError ? undefined : restoreHeading}>{t("Bring your Agent environment here")}</h2>
-                <p className={stage.metadata}>{t("Open a bundle and choose where to restore its contents.")}</p>
+                <h1 className={stage.heading} tabIndex={-1} ref={restoreError ? undefined : restoreHeading}>{t("Move in")}</h1>
+                <p className={stage.metadata}>{t("On the new computer, open a bundle and choose where to restore it.")}</p>
               </div>
               <RestoreSetup
                 paths={paths} bundleEncrypted={bundleEncrypted} disabled={disabled} dragging={dragging}
@@ -267,15 +261,6 @@ export function RestoreView({
                     </ul>
                   </section>
                 )}
-                <details className={styles.restorePathDetails}>
-                  <summary>{t("Restore folder")} · {pathName(restored.destination)}</summary>
-                  <p className="mono item-preview-path">{restored.destination}</p>
-                </details>
-                {restored.linked_checkout && <LinkedCheckout checkout={restored.linked_checkout} />}
-                <ClaudeProfile profile={restored.claude_profile} restored />
-                {!sessionCheck && (
-                  <VerificationList label={t("Archived only")} tone="neutral" values={restored.archive_only ?? []} />
-                )}
                 {!isClaude && restored.native_candidates?.length ? (
                   <SessionVerificationPanel
                     sessionCheck={sessionCheck}
@@ -286,6 +271,15 @@ export function RestoreView({
                     onVerify={onVerify}
                   />
                 ) : null}
+                <details className={styles.restorePathDetails}>
+                  <summary>{t("Restore folder")} · {pathName(restored.destination)}</summary>
+                  <p className="mono item-preview-path">{restored.destination}</p>
+                </details>
+                {restored.linked_checkout && <LinkedCheckout checkout={restored.linked_checkout} />}
+                <ClaudeProfile profile={restored.claude_profile} restored />
+                {!sessionCheck && (
+                  <VerificationList label={t("Archived only")} tone="neutral" values={restored.archive_only ?? []} />
+                )}
 
                 <MemoryPanel stores={restored.memory_stores ?? []} check={memoryCheck}
                   onVerify={onVerifyMemories} onPickCodex={onPickCodex} codexBin={codexBin} disabled={disabled} />
@@ -336,13 +330,27 @@ export function RestoreView({
                 </>}
             </div>
           ) : null}
-          {((!restored && Boolean(paths.bundle)) || needsVerification) && (
-            <footer className={stage.footer}>
+          {!restorePreview && <div className={styles.secondaryActions}>
+            <Button size="compact-sm" variant="subtle" disabled={disabled} onClick={onOpenRestoreFolder}>
+              {t("Open existing restore folder")}
+            </Button>
+            <Button size="compact-sm" variant="subtle" disabled={disabled} onClick={onOpenSync}>
+              {t("Sync sessions")}
+            </Button>
+          </div>}
+        </div>
+      </div>
+      {(!restored || needsVerification) && (
+        <footer className="stage-footer">
+          <div className={stage.taskFooter}>
               {restorePreview
                 ? <Button size="compact-sm" variant="subtle" disabled={disabled} onClick={onReset}>{t("Edit restore settings")}</Button>
                 : <span className={stage.metadata}>{needsVerification
                   ? t("Verify the restored sessions to get resume commands.")
-                  : t("Restore writes to a separate folder and keeps the bundle intact.")}</span>}
+                  : !paths.bundle ? ""
+                    : bundleEncrypted && !paths.identity ? t("Select the matching private key to preview.")
+                      : !paths.destination ? t("Choose a restore folder to preview.")
+                        : t("Restore writes to a separate folder and keeps the bundle intact.")}</span>}
               <div className={styles.verifyPanelActions}>
                 {restorePreview ? (
                   <>
@@ -351,14 +359,15 @@ export function RestoreView({
                   </>
                 ) : needsVerification ? (
                   <Button disabled={disabled} onClick={onVerify}>{t("Verify with Codex")}</Button>
+                ) : paths.bundle ? (
+                  <Button rightSection={<IconArrowRight size={15} />} disabled={!canPreview || disabled} onClick={onPreview}>{restoreError && canPreview ? t("Refresh preview") : t("Preview restore")}</Button>
                 ) : (
-                  <Button disabled={!canPreview || disabled} onClick={onPreview}>{restoreError && canPreview ? t("Refresh preview") : t("Preview restore")}</Button>
+                  <Button rightSection={<IconArrowRight size={15} />} disabled={disabled} onClick={onPickBundle}>{t("Choose file")}</Button>
                 )}
               </div>
-            </footer>
-          )}
-        </div>
-      </div>
+          </div>
+        </footer>
+      )}
     </section>
   );
 }

@@ -81,13 +81,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function openExportDetails(user: ReturnType<typeof userEvent.setup>, agent = "Codex") {
-  const source = await screen.findByRole("button", { name: agent });
-  await waitFor(() => expect(source).toHaveProperty("disabled", false));
-  if (source.getAttribute("aria-pressed") !== "true") await user.click(source);
-  const details = await screen.findByRole("button", { name: `查看 ${agent} 详情` });
-  await waitFor(() => expect(details).toHaveProperty("disabled", false));
-  await user.click(details);
+async function waitForExportReady() {
+  await screen.findByRole("region", { name: "导出清单" });
+  await waitFor(() => expect(screen.getByRole("button", { name: "导入" })).toHaveProperty("disabled", false));
+}
+
+async function openGlobalCategory(user: ReturnType<typeof userEvent.setup>, name: RegExp | string) {
+  await waitForExportReady();
+  await user.click(screen.getByRole("tab", { name: "全局与选项" }));
+  await user.click(await screen.findByRole("button", { name }));
+}
+
+async function openOptions(user: ReturnType<typeof userEvent.setup>) {
+  await waitForExportReady();
+  await user.click(screen.getByRole("tab", { name: "全局与选项" }));
+  await user.click(screen.getByRole("button", { name: "选项与额外文件" }));
+}
+
+async function previewBundle(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "导出" }));
+  await user.click(screen.getByRole("button", { name: "预览搬家包" }));
 }
 
 async function openSyncPreview(plan: SyncReport) {
@@ -96,7 +109,7 @@ async function openSyncPreview(plan: SyncReport) {
   api.pick.mockResolvedValueOnce("/tmp/new.zip").mockResolvedValueOnce("/tmp/work");
   api.syncSessions.mockResolvedValueOnce(plan);
   render(<DesktopApp />);
-  await screen.findByRole("button", { name: "查看 Codex 详情" });
+  await screen.findByRole("region", { name: "导出清单" });
   await waitFor(() => expect(screen.getByRole("button", { name: "导入" })).toHaveProperty("disabled", false));
   await user.click(screen.getByRole("button", { name: "导入" }));
   await user.click(screen.getByRole("button", { name: "同步会话" }));
@@ -118,7 +131,7 @@ const syncPlan: SyncReport = {
 };
 
 describe("桌面迁移", () => {
-  it("默认包含两个 Provider，确认后写入一个迁移包，导入后可打开各自的结果", async () => {
+  it("默认包含两个 Provider，确认后写入一个搬家包，导入后可打开各自的结果", async () => {
     const user = userEvent.setup();
     const claude = { agent: "claude-code" as const, sessions: [], session_projects: [],
       artifacts: [], guidance: ["CLAUDE.md"], skills: [], memories: [], configuration: [] };
@@ -146,14 +159,21 @@ describe("桌面迁移", () => {
       .mockResolvedValueOnce(codexRestore);
 
     render(<DesktopApp />);
-    await openExportDetails(user);
+    await screen.findByRole("region", { name: "导出清单" });
+    const scope = () => within(screen.getByRole("group", { name: "打包范围" }));
     for (const name of ["Codex", "Claude Code"]) {
-      expect(screen.getByRole("checkbox", { name: `将 ${name} 加入迁移包` })).toHaveProperty("checked", true);
+      expect(scope().getByRole("checkbox", { name: `将 ${name} 加入搬家包`, checked: true })).toBeTruthy();
     }
-    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
-    await screen.findByRole("heading", { name: "导出预览" });
+    const claudeToggle = scope().getByRole("checkbox", { name: "将 Claude Code 加入搬家包" });
+    await user.click(claudeToggle);
+    expect(screen.queryByRole("button", { name: "在这台电脑导入" })).toBeNull();
+    expect(screen.getByRole("button", { name: "ZIP，未加密" })).toBeTruthy();
+    expect(scope().getByRole("checkbox", { name: "将 Claude Code 加入搬家包", checked: false })).toBeTruthy();
+    await user.click(scope().getByRole("checkbox", { name: "将 Claude Code 加入搬家包" }));
+    await previewBundle(user);
+    await screen.findByRole("heading", { name: "搬家包预览" });
     expect(screen.getByText("claude/CLAUDE.md")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "保存迁移包" }));
+    await user.click(screen.getByRole("button", { name: "保存搬家包" }));
     await screen.findByText("/tmp/both.zip");
     expect(api.saveExportSet).toHaveBeenCalledTimes(1);
     expect(api.saveExportSet).toHaveBeenCalledWith([
@@ -214,28 +234,23 @@ describe("桌面迁移", () => {
       ...report, claude_sessions: [{ id, source: file, cwd: "/tmp/received/project", resume_command: command }],
     });
     render(<DesktopApp />);
-    await screen.findByRole("button", { name: "查看 Codex 详情" });
-    expect(await screen.findAllByText("会话", { selector: "dt" })).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Codex", pressed: true })).toBeTruthy();
-    await openExportDetails(user, "Claude Code");
-    await user.click(screen.getByRole("checkbox", { name: "将 Codex 加入迁移包" }));
-    expect(await screen.findByText("/tmp/.claude/projects")).toBeTruthy();
-    expect(screen.getByText(/工作目录 · \/tmp\/\.codex\/worktrees\/example/)).toBeTruthy();
-    expect(screen.queryByText(file)).toBeNull();
+    await waitForExportReady();
+    await user.click(within(screen.getByRole("group", { name: "打包范围" })).getByRole("button", { name: /Claude Code/ }));
     api.previewItem.mockResolvedValueOnce({ kind: "text", text: "Example conversation", truncated: false });
     await user.click(screen.getByRole("button", { name: `预览 ${file}` }));
     const preview = await screen.findByRole("dialog", { name: "内容预览" });
     expect(within(preview).getByText(`/tmp/.claude/${file}`)).toBeTruthy();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await user.click(screen.getByRole("tab", { name: /自动记忆/ }));
-    expect(screen.getByRole("checkbox", { name: memory })).toHaveProperty("checked", true);
-    await user.click(screen.getByRole("tab", { name: /配置/ }));
-    for (const name of [settings, rule]) {
+    await openGlobalCategory(user, /记忆/);
+    expect(screen.getByRole("checkbox", { name: "MEMORY.md" })).toHaveProperty("checked", true);
+    await user.click(screen.getByRole("button", { name: /配置/ }));
+    for (const name of [settings, "team.md"]) {
       expect(screen.getByRole("checkbox", { name })).toHaveProperty("checked", true);
     }
-    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
-    await screen.findByRole("heading", { name: "导出预览" });
+    await user.click(screen.getByRole("checkbox", { name: "将 Codex 加入搬家包" }));
+    await previewBundle(user);
+    await screen.findByRole("heading", { name: "搬家包预览" });
     expect(api.previewExport).toHaveBeenCalledWith(expect.objectContaining({
       agent: "claude-code", sessions: [file], memories: [memory], configuration: [settings, rule], skills: [],
     }), undefined);
@@ -282,15 +297,14 @@ describe("桌面迁移", () => {
     });
     render(<DesktopApp />);
 
-    await openExportDetails(user);
-    await user.click(await screen.findByRole("tab", { name: /记忆/ }));
-    const selected = await screen.findByRole("checkbox", { name: file });
+    await openGlobalCategory(user, /记忆/);
+    const selected = await screen.findByRole("checkbox", { name: "memory_summary.md" });
     expect(selected).toHaveProperty("checked", true);
     expect(screen.queryByText("synthetic memory")).toBeNull();
     await user.click(screen.getByRole("button", { name: `预览 ${file}` }));
     await screen.findByText("synthetic memory");
     await user.click(screen.getByRole("button", { name: "关闭内容预览" }));
-    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
+    await previewBundle(user);
     await screen.findByText(`codex/${file}`);
     expect(api.previewExport).toHaveBeenCalledWith(expect.objectContaining({ memories: [file] }), undefined);
 
@@ -328,8 +342,9 @@ describe("桌面迁移", () => {
       },
     });
     render(<DesktopApp />);
-    await user.click(await screen.findByRole("button", { name: "导入" }));
-    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await waitForExportReady();
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(await screen.findByRole("button", { name: "选择文件" }));
     await user.click(await screen.findByText("恢复选项"));
     await user.click(screen.getByRole("button", { name: "关联已有 Git 仓库" }));
     await user.click(screen.getByRole("button", { name: "设置位置" }));
@@ -358,8 +373,9 @@ describe("桌面迁移", () => {
     };
     api.manageConfiguration.mockResolvedValueOnce(plan).mockResolvedValueOnce({ ...plan, changed: ["config.toml"], rollback_available: true });
     render(<DesktopApp />);
-    await user.click(await screen.findByRole("button", { name: "导入" }));
-    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await waitForExportReady();
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(await screen.findByRole("button", { name: "选择文件" }));
     await screen.findByText("workspaces.zip");
     await user.click(screen.getByRole("button", { name: "设置位置" }));
     await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
@@ -465,14 +481,14 @@ describe("桌面迁移", () => {
     const user = await openSyncPreview(syncPlan);
     const updatedPlan: SyncReport = { ...syncPlan, plan_id: "plan-2" };
     api.syncSessions
-      .mockRejectedValueOnce("迁移包或目标会话已经变化，请重新预览")
+      .mockRejectedValueOnce("搬家包或目标会话已经变化，请重新预览")
       .mockResolvedValueOnce(updatedPlan)
       .mockResolvedValueOnce({ ...updatedPlan, applied: ["a"] });
     await user.click(screen.getByRole("button", { name: "确认同步" }));
     const alert = await screen.findByRole("alert", { name: "需要重新预览" });
     expect(document.activeElement).toBe(within(alert).getByRole("heading", { name: "需要重新预览" }));
     expect(
-      within(alert).getByText("迁移包或目标会话已经变化，请重新预览"),
+      within(alert).getByText("搬家包或目标会话已经变化，请重新预览"),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "确认同步" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "重新预览" }));
@@ -606,23 +622,16 @@ describe("桌面迁移", () => {
   it("按项目路径查找会话并保留默认勾选", async () => {
     const user = userEvent.setup();
     render(<DesktopApp />);
-    await openExportDetails(user);
+    await waitForExportReady();
     await user.type(
-      screen.getByRole("textbox", { name: "筛选候选项" }),
+      screen.getByRole("textbox", { name: "搜索工作区或内容" }),
       "example-project",
     );
-    const skillsTab = screen.getByRole("tab", { selected: true });
-    await user.click(skillsTab);
-    await user.keyboard("{ArrowRight}");
-    const sessionsTab = screen.getByRole("tab", { name: /Codex 会话/, selected: true });
-    const panel = screen.getByRole("tabpanel", { name: /Codex 会话/ });
-    expect(document.activeElement).toBe(sessionsTab);
-    expect(sessionsTab.getAttribute("aria-controls")).toBe(panel.id);
     expect(screen.getByText(/\/work\/example-project/)).toBeTruthy();
     expect(
       (
         (await screen.findByRole("checkbox", {
-          name: "sessions/a.jsonl",
+          name: "a.jsonl",
         })) as HTMLInputElement
       ).checked,
     ).toBe(true);
@@ -632,7 +641,7 @@ describe("桌面迁移", () => {
     const user = userEvent.setup();
     api.previewItem.mockResolvedValue({ kind: "text", text: "Skill 示例正文", truncated: false });
     render(<DesktopApp />);
-    await openExportDetails(user);
+    await openGlobalCategory(user, /共享 Skill/);
     const checkbox = await screen.findByRole("checkbox", { name: "keep-skill" }) as HTMLInputElement;
     await user.click(checkbox);
     const preview = screen.getByRole("button", { name: "预览 keep-skill" });
@@ -652,7 +661,7 @@ describe("桌面迁移", () => {
     expect(checkbox.checked).toBe(true);
   });
 
-  it("导出预览提示原档会话，明确补选项目后重新生成预览", async () => {
+  it("搬家包预览提示原档会话，明确补选项目后重新生成预览", async () => {
     const user = userEvent.setup();
     const path = "/work/example-project";
     const session = "sessions/a.jsonl";
@@ -670,19 +679,15 @@ describe("桌面迁移", () => {
       })
       .mockResolvedValueOnce({ ...plan, project: path });
     render(<DesktopApp />);
-    const options = await screen.findByText("迁移包选项");
-    await user.click(options);
-    await user.click(screen.getByRole("checkbox", { name: "包含关联工作区" }));
-    await openExportDetails(user);
-    await user.click(screen.getByRole("tab", { name: /Codex 会话/ }));
-    expect(screen.getByText("需要关联项目")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "关联 example-project" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "返回本机清单" }));
-    await user.click(screen.getByRole("button", { name: "创建搬家包" }));
+    await openOptions(user);
+    const codexOptions = screen.getByRole("region", { name: "Codex 选项" });
+    await user.click(within(codexOptions).getByRole("checkbox", { name: "包含关联工作区" }));
+    await user.click(screen.getByRole("tab", { name: "工作区" }));
+    expect(screen.getByText("续接需要工作区")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "预览搬家包" }));
     await screen.findByText(/恢复后只保留原档/);
     expect(api.saveExport).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "一并迁移项目 example-project" }));
-    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
     await screen.findByText("Git 项目范围");
     expect(api.previewExport).toHaveBeenLastCalledWith(expect.objectContaining({
       project: path,
@@ -719,23 +724,21 @@ describe("桌面迁移", () => {
     }
 
     render(<DesktopApp />);
-    await openExportDetails(user);
-    if (!combined) await user.click(screen.getByRole("checkbox", { name: "将 Codex 加入迁移包" }));
-    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
+    if (!combined) await user.click(screen.getByRole("checkbox", { name: "将 Codex 加入搬家包" }));
+    await previewBundle(user);
     await user.click(await screen.findByRole("button", { name: "一并迁移项目 claude-workspace" }));
-    expect(screen.queryByRole("button", { name: "保存迁移包" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Codex" }).getAttribute("aria-pressed")).toBe("true");
-    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
 
     const updatedSelection = expect.objectContaining({ agent: "claude-code", project: path, sessions: [session] });
-    if (combined) {
-      expect(api.previewExportSet).toHaveBeenLastCalledWith([
-        expect.objectContaining({ project: "/work/example-project" }), updatedSelection,
-      ], undefined);
-    } else {
-      expect(api.previewExport).toHaveBeenLastCalledWith(updatedSelection, undefined);
-    }
-    expect(await screen.findByRole("button", { name: "保存迁移包" })).toBeTruthy();
+    await waitFor(() => {
+      if (combined) {
+        expect(api.previewExportSet).toHaveBeenLastCalledWith([
+          expect.objectContaining({ project: "/work/example-project" }), updatedSelection,
+        ], undefined);
+      } else {
+        expect(api.previewExport).toHaveBeenLastCalledWith(updatedSelection, undefined);
+      }
+    });
+    expect(await screen.findByRole("button", { name: "保存搬家包" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "一并迁移项目 claude-workspace" })).toBeNull();
   });
 
@@ -748,24 +751,27 @@ describe("桌面迁移", () => {
     api.saveExport.mockResolvedValueOnce(null).mockResolvedValueOnce({ bundle: "/tmp/selected.age" });
     render(<DesktopApp />);
 
-    await openExportDetails(user);
+    await openGlobalCategory(user, /共享 Skill/);
     const skip = screen.getByRole("checkbox", { name: "skip-skill" });
     expect(skip).toHaveProperty("checked", true);
     await user.click(skip);
-    await user.click(screen.getByRole("button", { name: "返回本机清单" }));
-    await user.click(screen.getByRole("button", { name: "创建搬家包" }));
+    await user.click(screen.getByRole("button", { name: "预览搬家包" }));
+    await user.click(await screen.findByRole("button", { name: "保存搬家包" }));
     await waitFor(() => expect(api.saveExport).toHaveBeenCalledWith(expect.objectContaining({
       sessions: ["sessions/a.jsonl"], skills: ["keep-skill"], project: "/work/example-project",
     }), "export-plan", undefined));
-    expect(screen.queryByRole("heading", { name: "导出预览" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "搬家包预览" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "搬家包已准备好" })).toBeNull();
 
-    await user.click(screen.getByText("迁移包选项"));
-    await user.click(screen.getByRole("checkbox", { name: "包含关联工作区" }));
+    await user.click(screen.getByRole("button", { name: "返回选择" }));
+    await openOptions(user);
+    const codexOptions = screen.getByRole("region", { name: "Codex 选项" });
+    await user.click(within(codexOptions).getByRole("checkbox", { name: "包含关联工作区" }));
     await user.click(screen.getByRole("checkbox", { name: "使用接收设备公钥加密" }));
-    expect(screen.getByRole("button", { name: "创建搬家包" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "预览搬家包" })).toHaveProperty("disabled", true);
     await user.type(screen.getByLabelText("接收设备公钥"), "age1test");
-    await user.click(screen.getByRole("button", { name: "创建搬家包" }));
+    await user.click(screen.getByRole("button", { name: "预览搬家包" }));
+    await user.click(await screen.findByRole("button", { name: "保存加密搬家包" }));
     await screen.findByRole("heading", { name: "搬家包已准备好" });
     expect(api.saveExport).toHaveBeenLastCalledWith(expect.objectContaining({
       sessions: ["sessions/a.jsonl"], skills: ["keep-skill"], project: undefined,
@@ -773,12 +779,65 @@ describe("桌面迁移", () => {
     expect(screen.getByText("/tmp/selected.age")).toBeTruthy();
   });
 
+  it("同一工作区展示两个 Agent，取消工作区保留会话并更新预估体积", async () => {
+    const user = userEvent.setup();
+    const project = "/work/Northstar";
+    const codex = "sessions/north.jsonl";
+    const claude = "projects/north/session.jsonl";
+    api.inventory.mockImplementation(async agent => {
+      const file = agent === "claude-code" ? claude : codex;
+      return {
+        sessions: [file], artifacts: [], skills: [], guidance: [], memories: [], configuration: [],
+        session_projects: [{ project, sessions: [file] }],
+        session_locations: { [file]: { git_root: project, within_codex_home: false } },
+        session_titles: { [file]: agent === "claude-code" ? "发布清单" : "修复跳转" },
+        session_sizes: { [file]: 1024 },
+        workspace_object_sizes: agent === "claude-code" ? undefined : { [project]: 1024 * 1024 },
+      };
+    });
+    api.previewExportSet.mockResolvedValue({
+      plan_id: "plan", files: [], project: null, project_tracked_files: [], project_tracked_changes: [],
+    });
+    render(<DesktopApp />);
+    await screen.findByText("已测源数据约 1.0 MiB（部分大小未知）");
+    expect(screen.getByText(/2 个 Git 工作区/)).toBeTruthy();
+    const search = screen.getByRole("textbox", { name: "搜索工作区或内容" });
+    await user.type(search, "Northstar");
+    const matched = screen.getByRole("button", { name: /Northstar/ });
+    expect(matched.getAttribute("aria-current")).toBe("page");
+    const include = screen.getByRole("checkbox", { name: `包含 Git 工作区 ${project}` });
+    expect(include).toHaveProperty("checked", true);
+    await user.click(include);
+    expect(screen.getByRole("checkbox", { name: "修复跳转" })).toHaveProperty("checked", true);
+    expect(screen.getByRole("checkbox", { name: "发布清单" })).toHaveProperty("checked", true);
+    expect(screen.getAllByText("续接需要工作区")).toHaveLength(2);
+    api.previewItem.mockResolvedValueOnce({ kind: "text", text: "Northstar session preview", truncated: false });
+    await user.click(screen.getByRole("button", { name: `预览 ${codex}` }));
+    await screen.findByText("Northstar session preview");
+    await user.click(screen.getByRole("button", { name: "关闭内容预览" }));
+    expect(screen.getByText(/Git 对象约 2.0 KiB/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "导出", pressed: true })).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "全局与选项" }));
+    await user.click(screen.getByRole("button", { name: "选项与额外文件" }));
+    await user.click(screen.getByRole("tab", { name: "工作区" }));
+    expect(screen.getByRole("textbox", { name: "搜索工作区或内容" })).toHaveProperty("value", "Northstar");
+    expect(screen.getByRole("checkbox", { name: `包含 Git 工作区 ${project}` })).toHaveProperty("checked", false);
+
+    await user.click(screen.getByRole("button", { name: "预览搬家包" }));
+    await screen.findByRole("heading", { name: "搬家包预览" });
+    expect(api.previewExportSet).toHaveBeenCalledWith([
+      expect.objectContaining({ sessions: [codex], project: undefined }),
+      expect.objectContaining({ agent: "claude-code", sessions: [claude], project: undefined }),
+    ], undefined);
+    expect(api.saveExportSet).not.toHaveBeenCalled();
+  });
+
   it("两个 Agent 都没有可迁移内容时，启动后进入搬入", async () => {
     api.inventory.mockResolvedValue({
       sessions: [], artifacts: [], skills: [], guidance: [], memories: [], configuration: [], session_projects: [],
     });
     render(<DesktopApp />);
-    await screen.findByRole("heading", { name: "搬入" });
+    await screen.findByRole("heading", { name: "导入" });
     expect(api.inventory.mock.calls).toEqual([[], ["claude-code"]]);
     expect(api.previewExport).not.toHaveBeenCalled();
   });
@@ -790,18 +849,20 @@ describe("桌面迁移", () => {
       .mockResolvedValueOnce({ ...plan, plan_id: "fresh" });
     api.saveExport.mockRejectedValueOnce("Plan expired").mockResolvedValueOnce({ bundle: "/tmp/fresh.zip" });
     render(<DesktopApp />);
-    const create = await screen.findByRole("button", { name: "创建搬家包" });
+    const create = await screen.findByRole("button", { name: "预览搬家包" });
     await waitFor(() => expect(create).toHaveProperty("disabled", false));
     await user.click(create);
+    await user.click(await screen.findByRole("button", { name: "保存搬家包" }));
     await screen.findByText("Plan expired");
-    await user.click(create);
+    await previewBundle(user);
+    await user.click(await screen.findByRole("button", { name: "保存搬家包" }));
     await screen.findByText("/tmp/fresh.zip");
     expect(api.saveExport.mock.calls.map(([selection, planId]) => [selection.skills, planId])).toEqual([
       [["keep-skill", "skip-skill"], "old"], [["keep-skill", "skip-skill"], "fresh"],
     ]);
   });
 
-  it("切换页面后保留导出预览，保存时沿用原选择", async () => {
+  it("切换页面后保留搬家包预览，保存时沿用原选择", async () => {
     const user = userEvent.setup();
     api.previewExport.mockResolvedValue({
       plan_id: "export-plan",
@@ -813,13 +874,13 @@ describe("桌面迁移", () => {
     api.saveExport.mockResolvedValue({ bundle: "/tmp/selected.zip" });
     render(<DesktopApp />);
 
-    await openExportDetails(user);
+    await openGlobalCategory(user, /共享 Skill/);
     await user.click(await screen.findByRole("checkbox", { name: "keep-skill" }));
-    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
+    await previewBundle(user);
     await screen.findByText("shared/skills/keep-skill/SKILL.md");
     await user.click(screen.getByRole("button", { name: "导入" }));
     await user.click(screen.getByRole("button", { name: "导出" }));
-    await user.click(screen.getByRole("button", { name: "保存迁移包" }));
+    await user.click(screen.getByRole("button", { name: "保存搬家包" }));
 
     expect(api.inventory).toHaveBeenCalledTimes(2);
     expect(api.previewExport).toHaveBeenCalledTimes(1);
@@ -832,7 +893,7 @@ describe("桌面迁移", () => {
     api.bundleEncrypted.mockResolvedValueOnce(true);
     render(<DesktopApp />);
 
-    await screen.findByRole("heading", { name: "搬入" });
+    await screen.findByRole("heading", { name: "导入" });
     await screen.findByText("接收 #1.age");
     expect(screen.getByRole("button", { name: "预览恢复内容" })).toHaveProperty("disabled", true);
     expect(api.bundleEncrypted).toHaveBeenCalledWith("/tmp/接收 #1.age");
@@ -846,7 +907,7 @@ describe("桌面迁移", () => {
     api.pick.mockResolvedValueOnce("/tmp/first.zip").mockResolvedValueOnce("/tmp/old-folder");
     render(<DesktopApp />);
 
-    await screen.findByRole("button", { name: "查看 Codex 详情" });
+    await screen.findByRole("region", { name: "导出清单" });
     await user.click(screen.getByRole("button", { name: "导入" }));
     await user.click(await screen.findByRole("button", { name: "选择文件" }));
     await screen.findByText("first.zip");
@@ -859,6 +920,53 @@ describe("桌面迁移", () => {
     expect(screen.queryByText("old-folder")).toBeNull();
     expect(screen.getByRole("button", { name: "预览恢复内容" })).toHaveProperty("disabled", true);
     expect(api.restore).not.toHaveBeenCalled();
+  });
+
+  it("手动换包成功才清掉旧位置与密钥，校验失败仍保留原来的表单", async () => {
+    const user = userEvent.setup();
+    api.pick.mockResolvedValueOnce("/tmp/first.age")
+      .mockResolvedValueOnce("/tmp/first.key")
+      .mockResolvedValueOnce("/tmp/old-folder")
+      .mockResolvedValueOnce("/tmp/broken.zip")
+      .mockResolvedValueOnce("/tmp/replacement.age");
+    api.bundleEncrypted.mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(new Error("Invalid bundle format"))
+      .mockResolvedValueOnce(true);
+    render(<DesktopApp />);
+    await waitForExportReady();
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(await screen.findByRole("button", { name: "选择文件" }));
+    await user.click(await screen.findByRole("button", { name: "选择私钥" }));
+    await user.click(screen.getByRole("button", { name: "设置位置" }));
+    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await screen.findByRole("alert");
+    expect(screen.getByText("first.age")).toBeTruthy();
+    expect(screen.getByText("/tmp/first.key")).toBeTruthy();
+    expect(screen.getByText("old-folder")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await screen.findByText("replacement.age");
+    expect(screen.queryByText("/tmp/first.key")).toBeNull();
+    expect(screen.queryByText("old-folder")).toBeNull();
+    expect(screen.getByRole("button", { name: "预览恢复内容" })).toHaveProperty("disabled", true);
+    expect(api.restore).not.toHaveBeenCalled();
+  });
+
+  it("打开 Claude Code 的恢复报告时保留原来的 Codex 同步目录", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("agent-move.last-sync-destination", "/tmp/codex-recovery");
+    api.loadRestoreReport.mockImplementation(async path => ({
+      agent: path === "/tmp/claude-recovery" ? "claude-code" : "codex",
+      destination: path, plan_id: "report", selected_files: ["skills/example.md"],
+    }));
+    api.pick.mockResolvedValueOnce("/tmp/claude-recovery");
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "打开已有恢复目录" }));
+    await screen.findByRole("heading", { name: "恢复完成" });
+    expect(localStorage.getItem("agent-move.last-sync-destination")).toBe("/tmp/codex-recovery");
+    await user.click(screen.getByRole("button", { name: "同步会话" }));
+    expect(await screen.findByText("/tmp/codex-recovery")).toBeTruthy();
   });
 
   it("拖入搬家包只打开来源，设置位置和确认前不会写入", async () => {
@@ -877,7 +985,7 @@ describe("桌面迁移", () => {
     expect(api.restore).not.toHaveBeenCalled();
   });
 
-  it("预览期间收到新迁移包后，旧计划不能再确认", async () => {
+  it("预览期间收到新搬家包后，旧计划不能再确认", async () => {
     const user = userEvent.setup();
     api.pick
       .mockResolvedValueOnce("/tmp/first.zip")
@@ -893,8 +1001,9 @@ describe("桌面迁移", () => {
         plan_id: "new-plan",
       });
     render(<DesktopApp />);
-    await user.click(await screen.findByRole("button", { name: "导入" }));
-    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await waitForExportReady();
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(await screen.findByRole("button", { name: "选择文件" }));
     await user.click(screen.getByRole("button", { name: "设置位置" }));
     await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
 
@@ -917,7 +1026,7 @@ describe("桌面迁移", () => {
   it("较早的原生交接读回应答晚到时，保留更新的包", async () => {
     api.bundleEncrypted.mockResolvedValue(false);
     render(<DesktopApp />);
-    await screen.findByRole("button", { name: "查看 Codex 详情" });
+    await screen.findByRole("region", { name: "导出清单" });
 
     let resolveFirst!: (path: string) => void;
     api.takeOpenedBundle
@@ -935,7 +1044,7 @@ describe("桌面迁移", () => {
     expect(api.bundleEncrypted).toHaveBeenCalledTimes(1);
   });
 
-  it("普通迁移包直接预览并恢复，无需私钥", async () => {
+  it("普通搬家包直接预览并恢复，无需私钥", async () => {
     const user = userEvent.setup();
     api.bundleEncrypted.mockResolvedValue(false);
     api.pick
@@ -961,7 +1070,7 @@ describe("桌面迁移", () => {
       archive_only: ["archive-id"],
     });
     render(<DesktopApp />);
-    await screen.findByRole("button", { name: "查看 Codex 详情" });
+    await screen.findByRole("region", { name: "导出清单" });
     await user.click(screen.getByRole("button", { name: "导入" }));
     await user.click(await screen.findByRole("button", { name: "选择文件" }));
     await screen.findByText("/tmp/move.zip");
@@ -999,16 +1108,17 @@ describe("桌面迁移", () => {
     api.pick.mockResolvedValueOnce("/tmp/move.zip").mockResolvedValueOnce("/tmp/restored");
     const report = { destination: "/tmp/restored", selected_files: [], plan_id: "new-plan" };
     api.restore.mockResolvedValueOnce({ ...report, plan_id: "old-plan" })
-      .mockRejectedValueOnce("迁移包已变化，请重新预览")
+      .mockRejectedValueOnce("搬家包已变化，请重新预览")
       .mockResolvedValue(report);
     render(<DesktopApp />);
-    await user.click(await screen.findByRole("button", { name: "导入" }));
-    await user.click(screen.getByRole("button", { name: "选择文件" }));
+    await waitForExportReady();
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(await screen.findByRole("button", { name: "选择文件" }));
     await user.click(screen.getByRole("button", { name: "设置位置" }));
     await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
     await user.click(await screen.findByRole("button", { name: "确认恢复" }));
     const alert = await screen.findByRole("alert");
-    expect(within(alert).getByText("迁移包已变化，请重新预览")).toBeTruthy();
+    expect(within(alert).getByText("搬家包已变化，请重新预览")).toBeTruthy();
     expect(document.activeElement).toBe(within(alert).getByRole("heading"));
     expect(screen.queryByRole("button", { name: "确认恢复" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "重新预览" }));
@@ -1032,14 +1142,14 @@ describe("桌面迁移", () => {
       Promise.resolve(selected[kind]),
     );
     api.bundleEncrypted.mockResolvedValue(true);
-    api.restore.mockRejectedValueOnce("私钥不匹配，或者迁移包已损坏");
+    api.restore.mockRejectedValueOnce("私钥不匹配，或者搬家包已损坏");
     api.restore.mockResolvedValue({
       plan_id: "restore-plan",
       destination: "/tmp/restored",
       selected_files: ["shared/skills/keep-skill/SKILL.md"],
     });
     render(<DesktopApp />);
-    await screen.findByRole("button", { name: "查看 Codex 详情" });
+    await screen.findByRole("region", { name: "导出清单" });
     await user.click(screen.getByRole("button", { name: "导入" }));
     await user.click(await screen.findByRole("button", { name: "选择文件" }));
     await screen.findByText("/tmp/selected.age");
@@ -1047,7 +1157,7 @@ describe("桌面迁移", () => {
     await screen.findByText("/tmp/wrong.key");
     await user.click(screen.getByRole("button", { name: "设置位置" }));
     await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
-    await screen.findByText("私钥不匹配，或者迁移包已损坏");
+    await screen.findByText("私钥不匹配，或者搬家包已损坏");
     expect(screen.queryByRole("button", { name: "确认恢复" })).toBeNull();
     selected.identity = "/tmp/right.key";
     await user.click(screen.getByRole("button", { name: "选择私钥" }));
@@ -1067,64 +1177,50 @@ describe("桌面迁移", () => {
   it("支持分类全选与一键清空，初始项目均已选", async () => {
     const user = userEvent.setup();
     render(<DesktopApp />);
-    await openExportDetails(user);
-    const keep = (await screen.findByRole("checkbox", {
-      name: "keep-skill",
-    })) as HTMLInputElement;
-    const skip = screen.getByRole("checkbox", {
-      name: "skip-skill",
-    }) as HTMLInputElement;
+    await openGlobalCategory(user, /共享 Skill/);
+    const keep = (await screen.findByRole("checkbox", { name: "keep-skill" })) as HTMLInputElement;
+    const skip = screen.getByRole("checkbox", { name: "skip-skill" }) as HTMLInputElement;
     expect(keep.checked).toBe(true);
     expect(skip.checked).toBe(true);
 
     await user.click(screen.getByRole("button", { name: "清空" }));
     expect(keep.checked).toBe(false);
     expect(skip.checked).toBe(false);
-    expect(screen.getByText("已选 0 项")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "全选当前" }));
+    expect(screen.getAllByText("已选 0 项").length).toBeGreaterThan(0);
+    await user.click(screen.getByRole("button", { name: "全选本组" }));
     expect(keep.checked).toBe(true);
     expect(skip.checked).toBe(true);
-    expect(screen.getByText("已选 2 项")).toBeTruthy();
+    expect(screen.getAllByText("已选 2 项").length).toBeGreaterThan(0);
   });
 
-  it("键盘可折叠会话分组，搜索展开命中分组后恢复原折叠状态", async () => {
+  it("快捷键可聚焦搜索，搜索命中分组并在清空后恢复全部工作区", async () => {
     const user = userEvent.setup();
     const inventory = await api.inventory();
     const first = "sessions/first.jsonl";
     const second = "sessions/second.jsonl";
-    api.inventory.mockResolvedValue({
+    api.inventory.mockResolvedValueOnce({
       ...inventory,
       sessions: [first, second],
       session_projects: [
         { project: "/work/project one", sessions: [first] },
         { project: "/work/project two", sessions: [second] },
       ],
+      session_locations: {
+        [first]: { git_root: "/work/project one", within_codex_home: false },
+        [second]: { git_root: "/work/project two", within_codex_home: false },
+      },
     });
     render(<DesktopApp />);
+    await waitForExportReady();
 
-    await openExportDetails(user);
-    await user.click(await screen.findByRole("tab", { name: /^Codex 会话/ }));
-    const firstGroup = screen.getByRole("button", { name: /project one/ });
-    const secondGroup = screen.getByRole("button", { name: /project two/ });
-    const region = screen.getByRole("region", { name: /project one/ });
-    expect(firstGroup.getAttribute("aria-controls")).toBe(region.id);
-    expect(region.id).not.toMatch(/\s/);
-
-    firstGroup.focus();
-    await user.keyboard("{ArrowDown}");
-    expect(document.activeElement).toBe(secondGroup);
-    await user.keyboard("{Enter}");
-    expect(secondGroup.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("checkbox", { name: second })).toBeNull();
-
-    const filter = screen.getByRole("textbox", { name: "筛选候选项" });
+    const filter = screen.getByRole("textbox", { name: "搜索工作区或内容" });
     await user.keyboard("{Control>}f{/Control}");
     expect(document.activeElement).toBe(filter);
     await user.keyboard("second");
-    expect(screen.getByRole("checkbox", { name: second })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "second.jsonl" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "清空筛选" }));
-    expect(screen.queryByRole("checkbox", { name: second })).toBeNull();
-    expect(screen.getByRole("checkbox", { name: first })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /project one/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /project two/ })).toBeTruthy();
   });
 
   it("搜索结果中的会话批选只影响本组匹配项", async () => {
@@ -1132,28 +1228,29 @@ describe("桌面迁移", () => {
     const inventory = await api.inventory();
     const matching = "sessions/matching.jsonl";
     const other = "sessions/other.jsonl";
-    api.inventory.mockResolvedValue({
+    api.inventory.mockResolvedValueOnce({
       ...inventory,
       sessions: [matching, other],
       session_projects: [{ project: "/work/example-project", sessions: [matching, other] }],
+      session_locations: {
+        [matching]: { git_root: "/work/example-project", within_codex_home: false },
+        [other]: { git_root: "/work/example-project", within_codex_home: false },
+      },
     });
     render(<DesktopApp />);
+    await waitForExportReady();
 
-    await openExportDetails(user);
-    await user.click(await screen.findByRole("tab", { name: /^Codex 会话/ }));
-    const filter = screen.getByRole("textbox", { name: "筛选候选项" });
-    await user.click(screen.getByRole("checkbox", { name: matching }));
+    const filter = screen.getByRole("textbox", { name: "搜索工作区或内容" });
+    await user.click(screen.getByRole("checkbox", { name: "matching.jsonl" }));
     await user.type(filter, "matching");
     await user.click(screen.getByRole("button", { name: "全选本组匹配项" }));
-    expect(screen.getByRole("checkbox", { name: matching })).toHaveProperty("checked", true);
+    expect(screen.getByRole("checkbox", { name: "matching.jsonl" })).toHaveProperty("checked", true);
     await user.click(screen.getByRole("button", { name: "取消本组匹配项" }));
-    expect(screen.getByRole("checkbox", { name: matching })).toHaveProperty("checked", false);
+    expect(screen.getByRole("checkbox", { name: "matching.jsonl" })).toHaveProperty("checked", false);
     await user.click(screen.getByRole("button", { name: "清空筛选" }));
     expect(filter).toHaveProperty("value", "");
     expect(document.activeElement).toBe(filter);
-    expect(screen.getByRole("checkbox", { name: other })).toHaveProperty("checked", true);
-    await user.click(screen.getByRole("button", { name: `移除 ${other}` }));
-    expect(screen.getByRole("checkbox", { name: other })).toHaveProperty("checked", false);
+    expect(screen.getByRole("checkbox", { name: "other.jsonl" })).toHaveProperty("checked", true);
   });
 
   it("可组合项目和标题关键词，并且批量取消只影响筛选中的会话", async () => {
@@ -1162,13 +1259,18 @@ describe("桌面迁移", () => {
     const billing = "sessions/checkout.jsonl";
     const storefront = "sessions/storefront.jsonl";
     const reporting = "sessions/reporting.jsonl";
-    api.inventory.mockResolvedValue({
+    api.inventory.mockResolvedValueOnce({
       ...inventory,
       sessions: [billing, storefront, reporting],
       session_projects: [
         { project: "/work/billing", sessions: [billing, reporting] },
         { project: "/work/storefront", sessions: [storefront] },
       ],
+      session_locations: {
+        [billing]: { git_root: "/work/billing", within_codex_home: false },
+        [reporting]: { git_root: "/work/billing", within_codex_home: false },
+        [storefront]: { git_root: "/work/storefront", within_codex_home: false },
+      },
       session_titles: {
         [billing]: "修复退款计算",
         [storefront]: "修复退款计算",
@@ -1176,30 +1278,19 @@ describe("桌面迁移", () => {
       },
     });
     render(<DesktopApp />);
+    await waitForExportReady();
 
-    await openExportDetails(user);
-    await user.click(await screen.findByRole("tab", { name: /^Codex 会话/ }));
-    const filter = screen.getByRole("textbox", { name: "筛选候选项" });
-    const billingLabel = `修复退款计算 · ${billing}`;
-    const storefrontLabel = `修复退款计算 · ${storefront}`;
-    const reportingLabel = `整理报表 · ${reporting}`;
-
+    const filter = screen.getByRole("textbox", { name: "搜索工作区或内容" });
     await user.type(filter, "退款 BILLING");
-    expect(screen.getByRole("checkbox", { name: billingLabel })).toHaveProperty("checked", true);
-    expect(screen.queryByRole("checkbox", { name: storefrontLabel })).toBeNull();
-    expect(screen.queryByRole("checkbox", { name: reportingLabel })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "修复退款计算" })).toHaveProperty("checked", true);
+    expect(screen.queryByRole("checkbox", { name: "整理报表" })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "取消当前匹配项" }));
-    expect(screen.getByRole("checkbox", { name: billingLabel })).toHaveProperty("checked", false);
-    expect(screen.queryByRole("button", { name: "取消当前匹配项" })).toBeNull();
-    expect(document.activeElement).toBe(filter);
+    await user.click(screen.getByRole("button", { name: "取消本组匹配项" }));
+    expect(screen.getByRole("checkbox", { name: "修复退款计算" })).toHaveProperty("checked", false);
 
     await user.click(screen.getByRole("button", { name: "清空筛选" }));
-    expect(screen.getByRole("checkbox", { name: storefrontLabel })).toHaveProperty("checked", true);
-    expect(screen.getByRole("checkbox", { name: reportingLabel })).toHaveProperty("checked", true);
-    await user.click(screen.getByRole("button", { name: "取消本类" }));
-    expect(screen.getByRole("checkbox", { name: storefrontLabel })).toHaveProperty("checked", false);
-    expect(screen.getByRole("checkbox", { name: reportingLabel })).toHaveProperty("checked", false);
+    await user.click(screen.getByRole("button", { name: /billing/ }));
+    expect(screen.getByRole("checkbox", { name: "整理报表" })).toHaveProperty("checked", true);
   });
 
   it("按最近活动排列会话，并可按标题筛选", async () => {
@@ -1207,31 +1298,34 @@ describe("桌面迁移", () => {
     const inventory = await api.inventory();
     const older = "sessions/older.jsonl";
     const newer = "sessions/newer.jsonl";
-    api.inventory.mockResolvedValue({
+    api.inventory.mockResolvedValueOnce({
       ...inventory,
       sessions: [older, newer],
       session_projects: [{ project: "/work/example-project", sessions: [older, newer] }],
+      session_locations: {
+        [older]: { git_root: "/work/example-project", within_codex_home: false },
+        [newer]: { git_root: "/work/example-project", within_codex_home: false },
+      },
       session_titles: { [newer]: "整理项目依赖" },
       session_activity_ms: { [older]: 1_700_000_000_000, [newer]: 1_710_000_000_000 },
     });
     render(<DesktopApp />);
-    await openExportDetails(user);
-    await user.click(await screen.findByRole("tab", { name: /^Codex 会话/ }));
+    await waitForExportReady();
 
-    const [firstSession] = screen.getAllByRole("checkbox", { name: /sessions\// });
-    const recent = screen.getByRole("checkbox", { name: /整理项目依赖/ });
-    expect(firstSession).toBe(recent);
-    expect(within(screen.getByRole("tabpanel")).getByText("整理项目依赖")).toBeTruthy();
-    await user.type(screen.getByRole("textbox", { name: "筛选候选项" }), "项目依赖");
-    expect(screen.getByRole("checkbox", { name: /整理项目依赖/ })).toBeTruthy();
-    expect(screen.queryByRole("checkbox", { name: older })).toBeNull();
+    const list = screen.getByRole("list");
+    const checkboxes = within(list).getAllByRole("checkbox");
+    const recent = within(list).getByRole("checkbox", { name: "整理项目依赖" });
+    expect(checkboxes[0]).toBe(recent);
+    await user.type(screen.getByRole("textbox", { name: "搜索工作区或内容" }), "项目依赖");
+    expect(screen.getByRole("checkbox", { name: "整理项目依赖" })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: "older.jsonl" })).toBeNull();
   });
 
   it("加密公钥格式不合法时显示实时行内校验提示", async () => {
     const user = userEvent.setup();
     render(<DesktopApp />);
-    await screen.findByRole("button", { name: "查看 Codex 详情" });
-    await user.click(screen.getByText("迁移包选项"));
+    await waitForExportReady();
+    await user.click(screen.getByRole("button", { name: "ZIP，未加密" }));
     await user.click(
       screen.getByRole("checkbox", { name: "使用接收设备公钥加密" }),
     );
@@ -1239,8 +1333,7 @@ describe("桌面迁移", () => {
     expect(
       screen.getByText("公钥格式无效，需以 age1 开头且仅含小写字母和数字"),
     ).toBeTruthy();
-    await user.click(screen.getByText(/迁移包选项 · 需要接收设备公钥/));
-    expect(screen.getByText(/需要接收设备公钥/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "需要接收设备公钥" })).toBeTruthy();
   });
 
   it("从设置打开接收密钥，可生成并复制公钥", async () => {
@@ -1250,7 +1343,7 @@ describe("桌面迁移", () => {
       recipient: "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
     });
     render(<DesktopApp />);
-    await screen.findByRole("button", { name: "查看 Codex 详情" });
+    await screen.findByRole("region", { name: "导出清单" });
     const settingsButton = screen.getByRole("button", { name: "设置" });
     expect(screen.queryByRole("button", { name: "接收密钥" })).toBeNull();
     await user.click(settingsButton);
@@ -1271,7 +1364,31 @@ describe("桌面迁移", () => {
     await screen.findByRole("dialog", { name: "设置" });
   });
 
-  it("在侧栏提醒新版，显示下载和安装进度，成功后才重启", async () => {
+  it("切换搬出、搬入及同步时保持同一组主导航", async () => {
+    const user = userEvent.setup();
+    render(<DesktopApp />);
+    const nav = within(screen.getByRole("navigation", { name: "迁移方式" }));
+    const tabNames = () => nav.getAllByRole("button").map(button => button.textContent);
+    const moveIn = nav.getByRole("button", { name: "导入" });
+    expect(tabNames()).toEqual(["导出", "导入"]);
+    expect(moveIn.getAttribute("aria-pressed")).toBe("false");
+
+    await user.click(moveIn);
+    const restore = within(await screen.findByRole("region", { name: "导入" }));
+    expect(tabNames()).toEqual(["导出", "导入"]);
+    await user.click(restore.getByRole("button", { name: "同步会话" }));
+    await screen.findByRole("heading", { name: "同步会话" });
+    expect(tabNames()).toEqual(["导出", "导入"]);
+    expect(moveIn.getAttribute("aria-pressed")).toBe("true");
+
+    await user.click(screen.getByRole("button", { name: "返回导入" }));
+    await screen.findByRole("heading", { name: "导入" });
+    await user.click(nav.getByRole("button", { name: "导出" }));
+    expect(tabNames()).toEqual(["导出", "导入"]);
+    expect(moveIn.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("在导航栏提醒新版，显示下载和安装进度，成功后才重启", async () => {
     const user = userEvent.setup();
     let finishInstall: () => void = () => {};
     let report: (progress: UpdateDownloadProgress) => void = () => {};
@@ -1282,11 +1399,10 @@ describe("桌面迁移", () => {
     });
 
     render(<DesktopApp />);
-    const sidebar = within(screen.getByRole("complementary", { name: "主导航" }));
-    await sidebar.findByText("发现新版 0.3.1");
+    const settingsButton = await screen.findByRole("button", { name: "设置", description: "发现新版 0.3.1" });
     expect(api.installUpdate).not.toHaveBeenCalled();
-    expect(sidebar.queryByRole("button", { name: "安装更新" })).toBeNull();
-    await user.click(sidebar.getByRole("button", { name: "设置", description: "发现新版 0.3.1" }));
+    expect(screen.queryByRole("button", { name: "安装更新" })).toBeNull();
+    await user.click(settingsButton);
     const settings = within(await screen.findByRole("dialog", { name: "设置" }));
     await user.click(settings.getByRole("button", { name: "安装更新" }));
     expect(api.installUpdate).toHaveBeenCalledWith("0.3.1", expect.any(Function));
@@ -1327,7 +1443,7 @@ describe("桌面迁移", () => {
   it("在设置中切换浅色、深色和系统外观", async () => {
     const user = userEvent.setup();
     render(<DesktopApp />);
-    await screen.findByRole("button", { name: "查看 Codex 详情" });
+    await screen.findByRole("region", { name: "导出清单" });
     const settings = screen.getByRole("button", { name: "设置" });
     expect(screen.queryByRole("radio", { name: "深色" })).toBeNull();
     await user.click(settings);
@@ -1348,6 +1464,126 @@ describe("桌面迁移", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "设置" })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(settings));
   });
+
+  it("导出完成后可复制路径，点击在本机搬入时自动带入刚导出的包", async () => {
+    const user = userEvent.setup();
+    api.previewExport.mockResolvedValue({
+      plan_id: "export-ready",
+      files: ["codex/sessions/a.jsonl"],
+      project: null,
+      project_tracked_files: [],
+      project_tracked_changes: [],
+    });
+    api.saveExport.mockResolvedValue({ bundle: "/tmp/exported.zip", bundle_bytes: 2048 });
+    api.bundleEncrypted.mockResolvedValue(false);
+
+    render(<DesktopApp />);
+    await screen.findByRole("region", { name: "导出清单" });
+    await previewBundle(user);
+    await user.click(await screen.findByRole("button", { name: "保存搬家包" }));
+    await screen.findByText("/tmp/exported.zip");
+    await user.click(screen.getByRole("button", { name: "复制路径" }));
+    expect(await navigator.clipboard.readText()).toBe("/tmp/exported.zip");
+    await user.click(screen.getByRole("button", { name: "在这台电脑导入" }));
+    await screen.findByText("exported.zip");
+    expect(api.bundleEncrypted).toHaveBeenCalledWith("/tmp/exported.zip");
+  });
+
+  it("导入空拖拽区可直接点击选文件，同步页也支持拖入搬家包并留在同步页", async () => {
+    const user = userEvent.setup();
+    api.pick.mockResolvedValueOnce("/tmp/clicked.zip");
+    api.bundleEncrypted.mockResolvedValue(false);
+
+    render(<DesktopApp />);
+    await screen.findByRole("region", { name: "导出清单" });
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(await screen.findByRole("button", { name: /将搬家包拖到这里/ }));
+    await screen.findByText("clicked.zip");
+
+    await user.click(screen.getByRole("button", { name: "同步会话" }));
+    await screen.findByRole("heading", { name: "同步会话" });
+    await waitFor(() => expect(api.onBundleDrag).toHaveBeenCalled());
+    const [drag] = api.onBundleDrag.mock.lastCall!;
+    act(() => drag({ type: "drop", paths: ["/tmp/sync-drop.zip"] }));
+    await screen.findByText("sync-drop.zip");
+    expect(screen.getByRole("heading", { name: "同步会话" })).toBeTruthy();
+  });
+
+  it("工作台提示已排除的 Agent、支持清空搜索并可直达选项面板", async () => {
+    const user = userEvent.setup();
+    render(<DesktopApp />);
+    await waitForExportReady();
+    await user.click(screen.getByRole("checkbox", { name: "将 Codex 加入搬家包" }));
+    await screen.findByText(/Codex 当前未加入搬家包/);
+    const search = screen.getByRole("textbox", { name: "搜索工作区或内容" });
+    await user.type(search, "example");
+    await user.click(screen.getByRole("button", { name: "清空筛选" }));
+    expect(search).toHaveProperty("value", "");
+    await user.click(screen.getByRole("button", { name: "加入 Codex" }));
+    expect(screen.queryByText(/Codex 当前未加入搬家包/)).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "全局与选项" }));
+    await user.click(screen.getByRole("button", { name: "选项与额外文件" }));
+    await screen.findByRole("heading", { name: "选项与额外文件" });
+  });
+
+  it("同步回滚预览显示上下文并可取消，密钥弹窗在生成期间禁止关闭", async () => {
+    const user = userEvent.setup();
+    api.restoreHistory.mockResolvedValue({
+      restored_at: 1700000000,
+      operations: [{ id: "op-1", timestamp: 1700003600, changes: 1, recoverable: 1, rolled_back: 0 }],
+    });
+    api.rollbackSync.mockResolvedValue({
+      operation_id: "op-1",
+      plan_id: "rb-1",
+      items: [{ path: "sessions/a.jsonl", status: "restore_backup" }],
+      changed: [],
+      errors: [],
+    });
+    let resolveKey!: (value: { identity: string; recipient: string }) => void;
+    api.generateKey.mockReturnValue(new Promise(resolve => { resolveKey = resolve; }));
+    window.localStorage.setItem("agent-move.last-sync-destination", "/tmp/work");
+
+    render(<DesktopApp />);
+    await screen.findByRole("region", { name: "导出清单" });
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "同步会话" }));
+    await user.click(await screen.findByRole("button", { name: "查看记录" }));
+    await user.click(await screen.findByRole("button", { name: "预览同步回滚" }));
+    await screen.findByRole("heading", { name: /同步回滚预览/ });
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("heading", { name: /同步回滚预览/ })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "设置" }));
+    await user.click(await screen.findByRole("button", { name: "接收密钥" }));
+    const keyDialog = await screen.findByRole("dialog", { name: "加密接收设置" });
+    const closeBtn = within(keyDialog).getByRole("button", { name: "关闭加密接收设置" });
+    await user.click(within(keyDialog).getByRole("button", { name: "生成接收密钥" }));
+    expect(closeBtn).toHaveProperty("disabled", true);
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "加密接收设置" })).toBeTruthy();
+    act(() => resolveKey({ identity: "/tmp/key.txt", recipient: "age1example" }));
+    await waitFor(() => expect(closeBtn).toHaveProperty("disabled", false));
+  });
+
+  it("自定义范围支持整组取消/全选，导入与同步底栏明确提示前置缺失项", async () => {
+    const user = userEvent.setup();
+    api.pick.mockResolvedValueOnce("/tmp/secret.age");
+    api.bundleEncrypted.mockResolvedValue(true);
+
+    render(<DesktopApp />);
+    await waitForExportReady();
+    const clearButtons = screen.getAllByRole("button", { name: "取消本组" });
+    await user.click(clearButtons[0]!);
+    expect(screen.getByRole("button", { name: "全选本组" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "全选本组" }));
+    expect(screen.queryByRole("button", { name: "全选本组" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(await screen.findByRole("button", { name: "选择文件" }));
+    await screen.findByText("请先选择匹配的本机私钥后再预览。");
+    await user.click(screen.getByRole("button", { name: "同步会话" }));
+    await screen.findByText("请先选择匹配的本机私钥后再预览。");
+  });
 });
 
 it("uses English by default and persists the language chosen in Settings", async () => {
@@ -1355,20 +1591,28 @@ it("uses English by default and persists the language chosen in Settings", async
   const user = userEvent.setup();
   const { unmount } = render(<DesktopApp />);
   await screen.findByRole("heading", { name: "Move out" });
-  const codex = await screen.findByRole("button", { name: "Codex", pressed: true });
+  expect(screen.getByText("Bundle scope")).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Workspaces" })).toBeTruthy();
+  const codex = await screen.findByRole("checkbox", { name: "Include Codex in the bundle", checked: true });
   await user.click(screen.getByRole("button", { name: "Settings" }));
   const settings = await screen.findByRole("dialog", { name: "Settings" });
   await user.click(within(settings).getByRole("radio", { name: "简体中文" }));
   await user.click(screen.getByRole("button", { name: "关闭设置" }));
-  await screen.findByRole("heading", { name: "搬出" });
+  await screen.findByRole("heading", { name: "导出" });
+  expect(screen.getByText("打包范围")).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "工作区" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "预览搬家包" })).toBeTruthy();
   expect(document.documentElement.lang).toBe("zh-CN");
-  expect(codex.getAttribute("aria-pressed")).toBe("true");
+  expect(codex).toHaveProperty("checked", true);
   unmount();
   render(<DesktopApp />);
-  await screen.findByRole("heading", { name: "搬出" });
+  await screen.findByRole("heading", { name: "导出" });
   await user.click(screen.getByRole("button", { name: "设置" }));
   const zhSettings = await screen.findByRole("dialog", { name: "设置" });
   await user.click(within(zhSettings).getByRole("radio", { name: "English" }));
   await user.click(screen.getByRole("button", { name: "Close settings" }));
   await screen.findByRole("heading", { name: "Move out" });
+  expect(screen.getByText("Bundle scope")).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Workspaces" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Preview export" })).toBeTruthy();
 });

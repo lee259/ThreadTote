@@ -3,7 +3,7 @@ use super::{claude_profile, path_name, validate_names, Agent, Result, Selected};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     path::{Path, PathBuf},
     process::Command,
@@ -24,6 +24,26 @@ pub(super) struct WorkspaceSnapshots {
     pub(super) primary: Option<Project>,
     pub(super) additional: Vec<Project>,
     pub(super) preview: Vec<Value>,
+}
+
+pub(super) fn object_sizes<'a>(roots: impl Iterator<Item = &'a PathBuf>) -> BTreeMap<String, u64> {
+    roots
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|root| {
+            let stats = git(root, &["count-objects", "-v"]).ok()?;
+            let stats = std::str::from_utf8(&stats).ok()?;
+            let kib = |key| -> Option<u64> {
+                stats
+                    .lines()
+                    .find_map(|line| line.strip_prefix(key)?.parse().ok())
+            };
+            let bytes = kib("size: ")?
+                .checked_add(kib("size-pack: ")?)?
+                .checked_mul(1024)?;
+            Some((path_name(root).ok()?, bytes))
+        })
+        .collect()
 }
 
 pub(super) fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {

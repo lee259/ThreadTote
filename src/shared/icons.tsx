@@ -1,23 +1,29 @@
 import {
   ArrowRight,
+  Brain,
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
   Download,
+  FileText,
   Folder,
   FolderPlus,
   GitBranch,
   Info,
   KeyRound,
   Lock,
+  MessageSquare,
   Monitor,
   Moon,
   Package,
+  Paperclip,
   RefreshCcw,
   RefreshCw,
   Search,
   Settings,
+  SlidersHorizontal,
+  Sparkles,
   Sun,
   Terminal,
   Trash2,
@@ -40,25 +46,31 @@ function decorativeIcon(Icon: LucideIcon) {
 
 export const IconAlertTriangle = decorativeIcon(TriangleAlert);
 export const IconArrowRight = decorativeIcon(ArrowRight);
+export const IconBrain = decorativeIcon(Brain);
 export const IconCheck = decorativeIcon(Check);
 export const IconChevronDown = decorativeIcon(ChevronDown);
 export const IconChevronRight = decorativeIcon(ChevronRight);
 export const IconClose = decorativeIcon(X);
 export const IconCopy = decorativeIcon(Copy);
 export const IconExport = decorativeIcon(Upload);
+export const IconFileText = decorativeIcon(FileText);
 export const IconFolder = decorativeIcon(Folder);
 export const IconFolderPlus = decorativeIcon(FolderPlus);
 export const IconGitBranch = decorativeIcon(GitBranch);
 export const IconInfo = decorativeIcon(Info);
 export const IconKey = decorativeIcon(KeyRound);
 export const IconLock = decorativeIcon(Lock);
+export const IconMessage = decorativeIcon(MessageSquare);
 export const IconMonitor = decorativeIcon(Monitor);
 export const IconMoon = decorativeIcon(Moon);
 export const IconPackage = decorativeIcon(Package);
+export const IconPaperclip = decorativeIcon(Paperclip);
 export const IconRefresh = decorativeIcon(RefreshCw);
 export const IconRestore = decorativeIcon(Download);
 export const IconSearch = decorativeIcon(Search);
 export const IconSettings = decorativeIcon(Settings);
+export const IconSliders = decorativeIcon(SlidersHorizontal);
+export const IconSparkles = decorativeIcon(Sparkles);
 export const IconSun = decorativeIcon(Sun);
 export const IconSync = decorativeIcon(RefreshCcw);
 export const IconTerminal = decorativeIcon(Terminal);

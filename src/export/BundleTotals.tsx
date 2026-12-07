@@ -1,0 +1,24 @@
+import { useLanguage } from "../i18n/i18n";
+import { formatSize } from "../shared/format";
+import type { ExportViewProps } from "./ExportView.types";
+import * as styles from "./ExportOverview.css";
+
+export type BundleTotalsProps = Pick<ExportViewProps,
+  "bundleCount" | "bundleWorkspaceCount" | "sourceBytes" | "incompleteSourceSize"
+>;
+
+export function BundleTotals({ bundleCount, bundleWorkspaceCount, sourceBytes, incompleteSourceSize }: BundleTotalsProps) {
+  const { t } = useLanguage();
+  return (
+    <div className={styles.bundleTotals} aria-live="polite" aria-atomic="true">
+      <span>{t("{0} selected", bundleCount)}
+        {bundleWorkspaceCount > 0 && ` · ${t("{0} Git workspaces", bundleWorkspaceCount)}`}
+      </span>
+      {sourceBytes !== undefined
+        ? <small>{t(incompleteSourceSize
+          ? "Measured sessions, memory and Git objects: about {0} (partial)"
+          : "About {0} of sessions, memory and Git objects", formatSize(sourceBytes))}</small>
+        : incompleteSourceSize && <small>{t("Source size unavailable")}</small>}
+    </div>
+  );
+}

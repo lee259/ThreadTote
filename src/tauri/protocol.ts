@@ -10,6 +10,8 @@ export interface Inventory {
   memories: string[];
   configuration: string[];
   memory_sizes?: Record<string, number>;
+  session_sizes?: Record<string, number>;
+  workspace_object_sizes?: Record<string, number>;
   session_projects: { project: string | null; sessions: string[] }[];
   session_locations?: Record<string, { git_root: string | null; within_codex_home: boolean }>;
   session_dates?: Record<string, string | null>;
@@ -101,6 +103,11 @@ export type ItemPreview =
   | { kind: "text"; text: string; truncated: boolean }
   | { kind: "image"; mime: "image/png" | "image/jpeg" | "image/gif" | "image/webp"; data: string }
   | { kind: "metadata"; fileType: string | null; bytes: number; imageTooLarge?: boolean };
+
+export interface SavedBundle {
+  bundle: string;
+  bundle_bytes?: number | null;
+}
 
 export interface RestoreReport {
   providers?: (RestoreReport & { agent: Agent })[];
@@ -213,9 +220,9 @@ export interface Desktop {
   pick(kind: Pick): Promise<string | null>;
   previewItem(category: "skills" | "sessions" | "artifacts" | "guidance" | "memories" | "configuration", name: string, agent?: Agent): Promise<ItemPreview>;
   previewExport(selection: Selection, recipient?: string): Promise<ExportPreview>;
-  saveExport(selection: Selection, approvedPlan: string, recipient?: string): Promise<{ bundle: string } | null>;
+  saveExport(selection: Selection, approvedPlan: string, recipient?: string): Promise<SavedBundle | null>;
   previewExportSet(selections: Selection[], recipient?: string): Promise<ExportPreview>;
-  saveExportSet(selections: Selection[], approvedPlan: string, recipient?: string): Promise<{ bundle: string } | null>;
+  saveExportSet(selections: Selection[], approvedPlan: string, recipient?: string): Promise<SavedBundle | null>;
   generateKey(): Promise<{ identity: string; recipient: string } | null>;
   bundleEncrypted(bundle: string): Promise<boolean>;
   restore(bundle: string, identity: string | undefined, dest: string, approvedPlan?: string, relinks?: Record<string, string>, existingProject?: string): Promise<RestoreReport>;

@@ -1,45 +1,62 @@
-import type { RefObject } from "react";
+import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { Agent, Desktop, ExportPreview, Inventory, Selection } from "../tauri/protocol";
-import type { ExportSummary } from "./ExportOverview";
 import type { CategoryKey, ExportSelectionState } from "./selection";
 
-export interface ExportViewProps {
-  agent: Agent;
-  canExport: boolean;
-  bundleCount: number;
-  bundleAgents: Agent[];
-  inventory: Inventory;
-  summary?: ExportSummary;
-  selected: ExportSelectionState;
+export interface ScopeEditorState {
+  filter: Agent | "all";
   query: string;
-  project?: string;
+  section: "workspaces" | "global";
+  activeGroup?: string;
+}
+
+export interface AgentScopeSummary {
+  agent: Agent;
+  inventory?: Inventory;
+  selected: ExportSelectionState;
   projects: string[];
+  count: number;
+  includeWorkspaces: boolean;
+  includeDependencies: boolean;
   knowledge: string[];
   extras: string;
+}
+
+export interface ExportViewProps {
+  canExport: boolean;
+  bundleCount: number;
+  includedAgents: Agent[];
+  agentScopes: AgentScopeSummary[];
+  sourceBytes?: number;
+  bundleWorkspaceCount: number;
+  incompleteSourceSize: boolean;
+  scopeEditor: ScopeEditorState;
+  scopeScroll: RefObject<number>;
+  onScopeEditorChange: Dispatch<SetStateAction<ScopeEditorState>>;
+  missingBundleWorkspaces: number;
+  onToggleAgent: (agent: Agent) => void;
   encrypt: boolean;
-  includeDependencies: boolean;
-  includeWorkspaces: boolean;
   recipient: string;
   exportPreview?: { selections: Selection[]; plan: ExportPreview };
   savedPath?: string;
+  savedBytes?: number;
   exportHeading: RefObject<HTMLHeadingElement | null>;
   disabled: boolean;
-  onQueryChange: (value: string) => void;
-  onToggleFile: (key: CategoryKey, file: string, checked: boolean) => void;
-  onBatchSetFiles: (key: CategoryKey, files: string[]) => void;
-  onClearAll: () => void;
-  onPickProject: () => void;
-  onIncludeProject: (path: string, source?: Agent) => void;
-  onRemoveProject: (path: string) => void;
-  onPickKnowledge: () => void;
-  onRemoveKnowledge: (path: string) => void;
-  onExtrasChange: (value: string) => void;
+  onToggleFile: (key: CategoryKey, file: string, checked: boolean, agent?: Agent) => void;
+  onBatchToggleFiles: (items: ReadonlyArray<{ agent: Agent; category: CategoryKey; path: string }>, checked: boolean) => void;
+  onClearAgents: (agents: Agent[]) => void;
+  onSelectAllAgents: (agents: Agent[]) => void;
+  onPickProject: (source?: Agent) => void;
+  onIncludeProject: (path: string, source?: Agent, refreshPreview?: boolean) => void;
+  onRemoveProject: (path: string, source?: Agent) => void;
+  onToggleWorkspace: (path: string, agents: Agent[], checked: boolean) => void;
+  onPickKnowledge: (source?: Agent) => void;
+  onRemoveKnowledge: (path: string, source?: Agent) => void;
+  onExtrasChange: (value: string, source?: Agent) => void;
   onEncryptChange: (checked: boolean) => void;
-  onDependenciesChange: (checked: boolean) => void;
+  onDependenciesChange: (checked: boolean, source?: Agent) => void;
   onRecipientChange: (value: string) => void;
   onScan: () => void;
-  onWorkspacesChange: (checked: boolean) => void;
-  onCreate: () => void;
+  onWorkspacesChange: (checked: boolean, source?: Agent) => void;
   onPreviewItem: Desktop["previewItem"];
   onPreview: () => void;
   onBackToSelect: () => void;

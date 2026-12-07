@@ -106,7 +106,7 @@ export function ConfigurationPanel({ files, plan, onPlan, disabled }: {
                   already_missing: "Activated copy already missing",
                   edited_skipped: "File edited since activation. Kept.",
                 }[item.status])}</p>
-                {item.preview && <details><summary>{t("View configuration")}</summary><pre className="item-preview-text">{item.preview}</pre></details>}
+                {item.preview && <details className={styles.restorePathDetails}><summary>{t("View configuration")}</summary><pre className="item-preview-text">{item.preview}</pre></details>}
               </li>
             ))}
           </ul>

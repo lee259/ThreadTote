@@ -3,7 +3,7 @@ import { useLanguage } from "../i18n/i18n";
 import type { Work } from "../shared/migrationFlow";
 import { desktop } from "../tauri/native";
 import type { Agent, ExportPreview, Inventory, Selection } from "../tauri/protocol";
-import type { ExportViewProps } from "./ExportView.types";
+import type { ExportViewProps, ScopeEditorState } from "./ExportView.types";
 import {
   allItems, associatedWorkspaces, CATEGORIES, isValidRecipient,
   type CategoryKey, type ExportSelectionState, parseExtraProjectFiles,
@@ -15,6 +15,9 @@ const emptySelection: ExportSelectionState = {
   sessions: [], artifacts: [], skills: [], guidance: [], memories: [], configuration: [],
 };
 const emptyInventory: Inventory = { ...emptySelection, session_projects: [] };
+const emptyScopeEditor: ScopeEditorState = {
+  filter: "all", query: "", section: "workspaces",
+};
 
 const emptyDraft = {
   excluded: emptySelection,
@@ -29,7 +32,7 @@ const emptyDraft = {
 type Draft = typeof emptyDraft;
 
 type ExportPlan = { selections: Selection[]; plan: ExportPreview; recipient?: string };
-type Phase = { kind: "select" } | { kind: "preview"; preview: ExportPlan } | { kind: "saved"; path: string };
+type Phase = { kind: "select" } | { kind: "preview"; preview: ExportPlan } | { kind: "saved"; path: string; bytes?: number };
 
 function scopeFor(inventory: Inventory, draft: Draft) {
   const selected = allItems(inventory);
@@ -55,6 +58,8 @@ export function useExportFlow({
   const { t } = useLanguage();
   const [agent, setAgent] = useState<Agent>("codex");
   const [includedAgents, setIncludedAgents] = useState<Agent[]>(exportAgents);
+  const [scopeEditor, setScopeEditor] = useState(emptyScopeEditor);
+  const scopeScroll = useRef(0);
   const [inventories, setInventories] = useState<Partial<Record<Agent, Inventory>>>({});
   const [drafts, setDrafts] = useState<Partial<Record<Agent, Draft>>>({});
   const [encrypt, setEncrypt] = useState(false);
@@ -64,13 +69,32 @@ export function useExportFlow({
   const draft = drafts[agent] ?? emptyDraft;
   const inventory = inventories[agent] ?? emptyInventory;
   const { selected, projects, count } = scopeFor(inventory, draft);
-  const includedScopes = exportAgents.filter(source => includedAgents.includes(source)).map(source => {
-    const draft = drafts[source] ?? emptyDraft;
-    const inventory = inventories[source];
-    return { source, inventory, draft, ...scopeFor(inventory ?? emptyInventory, draft) };
-  });
+  function scopesFor(draftsMap: Partial<Record<Agent, Draft>>) {
+    return exportAgents.map(source => {
+      const sourceDraft = draftsMap[source] ?? emptyDraft;
+      const sourceInventory = inventories[source];
+      return { source, inventory: sourceInventory, draft: sourceDraft, ...scopeFor(sourceInventory ?? emptyInventory, sourceDraft) };
+    });
+  }
+  const scopes = scopesFor(drafts);
+  const includedScopes = scopes.filter(scope => includedAgents.includes(scope.source));
   const bundleScopes = includedScopes.filter(scope => scope.count > 0);
   const bundleCount = bundleScopes.reduce((sum, scope) => sum + scope.count, 0);
+  const bundleWorkspaceCount = bundleScopes.reduce((sum, scope) => sum + scope.projects.length, 0);
+  const sizes = bundleScopes.flatMap(({ inventory, selected, projects }) => [
+    ...selected.sessions.map(path => inventory?.session_sizes?.[path]),
+    ...selected.memories.map(path => inventory?.memory_sizes?.[path]),
+    ...projects.map(path => inventory?.workspace_object_sizes?.[path]),
+  ]);
+  const measuredSizes = sizes.filter(size => size !== undefined);
+  const sourceBytes = measuredSizes.length
+    ? measuredSizes.reduce((total, size) => total + size, 0) : undefined;
+  const incompleteSourceSize = measuredSizes.length < sizes.length;
+  const missingBundleWorkspaces = bundleScopes.reduce((total, scope) =>
+    total + scope.selected.sessions.filter(path => {
+      const location = scope.inventory?.session_locations?.[path];
+      return !location?.within_codex_home && (!location?.git_root || !scope.projects.includes(location.git_root));
+    }).length, 0);
   const canExport = bundleCount > 0 && includedScopes.every(scope => scope.inventory)
     && (!encrypt || isValidRecipient(recipient));
   const [project] = projects;
@@ -108,21 +132,94 @@ export function useExportFlow({
     setPhase({ kind: "select" });
   }
 
-  function includeProject(path: string, source = agent) {
-    changeDraft(old => ({
+  function includeProject(path: string, source = agent, refreshPreview = false) {
+    const update = (old: Draft): Draft => ({
       ...old,
       manualWorkspaces: Array.from(new Set([...old.manualWorkspaces, path])),
       excludedWorkspaces: old.excludedWorkspaces.filter(item => item !== path),
-    }), source);
+    });
+    if (!refreshPreview) {
+      changeDraft(update, source);
+      return;
+    }
+    const nextDrafts = { ...drafts, [source]: update(drafts[source] ?? emptyDraft) };
+    setDrafts(nextDrafts);
+    void work(t("Preparing the export preview…"), async () => {
+      try {
+        setPhase({ kind: "preview", preview: await prepare(nextDrafts) });
+      } catch (error) {
+        setPhase({ kind: "select" });
+        throw error;
+      }
+    });
   }
 
-  function removeProject(path: string) {
+  function removeProject(path: string, source = agent) {
     changeDraft(old => ({
       ...old,
       manualWorkspaces: old.manualWorkspaces.filter(item => item !== path),
       excludedWorkspaces: [...old.excludedWorkspaces, path],
       extras: path === old.extras?.project ? undefined : old.extras,
-    }));
+    }), source);
+  }
+
+  function toggleWorkspace(path: string, agents: Agent[], checked: boolean) {
+    setDrafts(previous => {
+      const next = { ...previous };
+      for (const source of agents) {
+        const old = previous[source] ?? emptyDraft;
+        next[source] = checked ? {
+          ...old,
+          manualWorkspaces: [...new Set([...old.manualWorkspaces, path])],
+          excludedWorkspaces: old.excludedWorkspaces.filter(item => item !== path),
+        } : {
+          ...old,
+          manualWorkspaces: old.manualWorkspaces.filter(item => item !== path),
+          excludedWorkspaces: [...new Set([...old.excludedWorkspaces, path])],
+          extras: path === old.extras?.project ? undefined : old.extras,
+        };
+      }
+      return next;
+    });
+    setPhase({ kind: "select" });
+  }
+
+  function toggleFile(key: CategoryKey, file: string, checked: boolean, source = agent) {
+    changeDraft(old => ({
+      ...old,
+      excluded: {
+        ...old.excluded,
+        [key]: checked ? old.excluded[key].filter(item => item !== file) : [...new Set([...old.excluded[key], file])],
+      },
+    }), source);
+  }
+
+  function batchToggleFiles(items: ReadonlyArray<{ agent: Agent; category: CategoryKey; path: string }>, checked: boolean) {
+    if (!items.length) return;
+    setDrafts(previous => {
+      const next = { ...previous };
+      const byAgent = new Map<Agent, Map<CategoryKey, string[]>>();
+      for (const item of items) {
+        const categories = byAgent.get(item.agent) ?? new Map<CategoryKey, string[]>();
+        const paths = categories.get(item.category) ?? [];
+        paths.push(item.path);
+        categories.set(item.category, paths);
+        byAgent.set(item.agent, categories);
+      }
+      for (const [source, categories] of byAgent) {
+        const old = previous[source] ?? emptyDraft;
+        const excluded = { ...old.excluded };
+        for (const [category, paths] of categories) {
+          const drop = new Set(paths);
+          excluded[category] = checked
+            ? excluded[category].filter(item => !drop.has(item))
+            : [...new Set([...excluded[category], ...paths])];
+        }
+        next[source] = { ...old, excluded };
+      }
+      return next;
+    });
+    setPhase({ kind: "select" });
   }
 
   function setCategory(key: CategoryKey, files: string[]) {
@@ -133,8 +230,9 @@ export function useExportFlow({
     });
   }
 
-  async function prepare(): Promise<ExportPlan> {
-    const selections: Selection[] = bundleScopes.map(({ source, selected, projects, draft }) => {
+  async function prepare(draftsMap = drafts): Promise<ExportPlan> {
+    const nextBundleScopes = scopesFor(draftsMap).filter(scope => includedAgents.includes(scope.source) && scope.count > 0);
+    const selections: Selection[] = nextBundleScopes.map(({ source, selected, projects, draft }) => {
       const [project, ...workspaces] = projects;
       return {
         ...selected,
@@ -159,87 +257,107 @@ export function useExportFlow({
       const result = plan.selections.length === 1
         ? await desktop.saveExport(plan.selections[0]!, plan.plan.plan_id, plan.recipient)
         : await desktop.saveExportSet(plan.selections, plan.plan.plan_id, plan.recipient);
-      if (result) setPhase({ kind: "saved", path: result.bundle });
+      if (result) setPhase({ kind: "saved", path: result.bundle, bytes: result.bundle_bytes ?? undefined });
     } catch (error) {
       setPhase({ kind: "select" });
       throw error;
     }
   }
 
-  const viewProps: ExportViewProps & { onAgentChange: (agent: Agent) => void } = {
-    agent,
+  const viewProps: ExportViewProps = {
     canExport,
     bundleCount,
-    bundleAgents: bundleScopes.map(scope => scope.source),
-    onAgentChange: source => {
-      setAgent(source);
-      setPhase({ kind: "select" });
-    },
-    inventory,
-    summary: inventories[agent] && {
-      current: { selected, projects, count },
-      total: scopeFor(inventory, emptyDraft),
-    },
-    selected,
-    query: draft.query,
-    project,
-    projects,
-    knowledge: draft.knowledge,
-    extras,
+    includedAgents,
+    agentScopes: scopes.map(({ source, inventory, draft: sourceDraft, selected, projects, count }) => ({
+      agent: source,
+      inventory,
+      selected,
+      projects,
+      count,
+      includeWorkspaces: sourceDraft.includeWorkspaces,
+      includeDependencies: sourceDraft.includeDependencies,
+      knowledge: sourceDraft.knowledge,
+      extras: sourceDraft.extras && sourceDraft.extras.project === projects[0] ? sourceDraft.extras.text : "",
+    })),
+    sourceBytes,
+    bundleWorkspaceCount,
+    incompleteSourceSize,
+    scopeEditor,
+    scopeScroll,
+    onScopeEditorChange: setScopeEditor,
+    missingBundleWorkspaces,
+    onToggleAgent: toggleAgent,
     encrypt,
-    includeDependencies: draft.includeDependencies,
-    includeWorkspaces: draft.includeWorkspaces,
     recipient,
     exportPreview: phase.kind === "preview" ? phase.preview : undefined,
     savedPath: phase.kind === "saved" ? phase.path : undefined,
+    savedBytes: phase.kind === "saved" ? phase.bytes : undefined,
     exportHeading,
     disabled,
-    onQueryChange: query => changeDraft(old => ({ ...old, query })),
-    onToggleFile: (key, file, checked) => setCategory(key, checked
-      ? [...selected[key], file]
-      : selected[key].filter(item => item !== file)),
-    onBatchSetFiles: setCategory,
-    onClearAll: () => changeDraft(old => ({
-      ...emptyDraft, excluded: allItems(inventory), query: old.query,
-      includeWorkspaces: old.includeWorkspaces,
-    })),
-    onPickProject: () => void work(t("Waiting for a project…"), async () => {
+    onToggleFile: toggleFile,
+    onBatchToggleFiles: batchToggleFiles,
+    onClearAgents: agents => {
+      setDrafts(previous => {
+        const next = { ...previous };
+        for (const source of agents) {
+          const old = previous[source] ?? emptyDraft;
+          const sourceInventory = inventories[source] ?? emptyInventory;
+          next[source] = {
+            ...emptyDraft,
+            excluded: allItems(sourceInventory),
+            query: old.query,
+            includeWorkspaces: old.includeWorkspaces,
+          };
+        }
+        return next;
+      });
+      setPhase({ kind: "select" });
+    },
+    onSelectAllAgents: agents => {
+      setDrafts(previous => {
+        const next = { ...previous };
+        for (const source of agents) {
+          const old = previous[source] ?? emptyDraft;
+          next[source] = {
+            ...old,
+            excluded: emptySelection,
+            excludedWorkspaces: [],
+          };
+        }
+        return next;
+      });
+      setPhase({ kind: "select" });
+    },
+    onPickProject: (source = agent) => void work(t("Waiting for a project…"), async () => {
       const path = await desktop.pick("project");
-      if (path) includeProject(path);
+      if (path) includeProject(path, source);
     }, { isPicker: true }),
     onIncludeProject: includeProject,
     onRemoveProject: removeProject,
-    onPickKnowledge: () => void work(t("Waiting for a location…"), async () => {
+    onToggleWorkspace: toggleWorkspace,
+    onPickKnowledge: (source = agent) => void work(t("Waiting for a location…"), async () => {
       const path = await desktop.pick("knowledge");
-      if (path) changeDraft(old => ({ ...old, knowledge: Array.from(new Set([...old.knowledge, path])) }));
+      if (path) changeDraft(old => ({ ...old, knowledge: Array.from(new Set([...old.knowledge, path])) }), source);
     }, { isPicker: true }),
-    onRemoveKnowledge: path => changeDraft(old => ({ ...old, knowledge: old.knowledge.filter(item => item !== path) })),
-    onExtrasChange: text => { if (project) changeDraft(old => ({ ...old, extras: { project, text } })); },
+    onRemoveKnowledge: (path, source = agent) => changeDraft(old => ({ ...old, knowledge: old.knowledge.filter(item => item !== path) }), source),
+    onExtrasChange: (text, source = agent) => {
+      const targetProject = scopes.find(scope => scope.source === source)?.projects[0];
+      if (targetProject) changeDraft(old => ({ ...old, extras: { project: targetProject, text } }), source);
+    },
     onEncryptChange: value => { setEncrypt(value); setPhase({ kind: "select" }); },
-    onDependenciesChange: includeDependencies => changeDraft(old => ({ ...old, includeDependencies })),
-    onWorkspacesChange: includeWorkspaces => changeDraft(old => ({ ...old, includeWorkspaces })),
+    onDependenciesChange: (includeDependencies, source = agent) => changeDraft(old => ({ ...old, includeDependencies }), source),
+    onWorkspacesChange: (includeWorkspaces, source = agent) => changeDraft(old => ({ ...old, includeWorkspaces }), source),
     onRecipientChange: value => { setRecipient(value); setPhase({ kind: "select" }); },
     onScan: () => void scan(),
-    onPreviewItem: (category, name) => agent === "codex"
+    onPreviewItem: (category, name, source = agent) => source === "codex"
       ? desktop.previewItem(category, name)
-      : desktop.previewItem(category, name, agent),
+      : desktop.previewItem(category, name, source),
     onPreview: () => {
       if (canExport) void work(t("Preparing the export preview…"), async () => {
         setPhase({ kind: "preview", preview: await prepare() });
       });
     },
     onBackToSelect: () => setPhase({ kind: "select" }),
-    onCreate: () => {
-      if (canExport) void work(t("Preparing the export preview…"), async () => {
-        const preview = await prepare();
-        const providers = preview.plan.providers ?? [preview.plan];
-        if (providers.some(provider => provider.session_plan?.some(session => session.status === "archive_only"))) {
-          setPhase({ kind: "preview", preview });
-          return;
-        }
-        await save(preview);
-      });
-    },
     onSave: () => {
       if (phase.kind === "preview") void work(t("Exporting the bundle…"), () => save(phase.preview));
     },
@@ -252,5 +370,5 @@ export function useExportFlow({
     setPhase({ kind: "select" });
   }
 
-  return { viewProps, includedAgents, toggleAgent };
+  return viewProps;
 }

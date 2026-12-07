@@ -9,7 +9,35 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  tests:
+    name: Automated tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+      - name: Install Rust
+        run: rustup update stable && rustup default stable
+      - run: pnpm install --frozen-lockfile
+      - name: Check frontend conventions
+        run: pnpm check:frontend
+      - name: Type-check and build frontend
+        run: pnpm build
+      - name: Run frontend unit and UI tests
+        run: pnpm test
+      - name: Test the Rust core and CLI interoperability
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli
+
   macos:
     runs-on: macos-15
     timeout-minutes: 30
@@ -65,6 +93,10 @@ jobs:
           rustup update stable-x86_64-pc-windows-msvc
           rustup default stable-x86_64-pc-windows-msvc
       - run: pnpm install --frozen-lockfile
+      - name: Run frontend unit and UI tests
+        run: pnpm test
+      - name: Test the Rust core and CLI interoperability
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli
       - name: Build the signed Windows x64 installer
         if: github.event_name != 'push'
         shell: pwsh

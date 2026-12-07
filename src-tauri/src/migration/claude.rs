@@ -107,6 +107,7 @@ pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
     let mut sessions = Vec::new();
     let mut groups = BTreeMap::<String, Vec<String>>::new();
     let mut locations = BTreeMap::new();
+    let mut session_sizes = BTreeMap::new();
     let mut roots = BTreeMap::new();
     let mut dates = BTreeMap::new();
     let mut titles = BTreeMap::new();
@@ -150,6 +151,9 @@ pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
                         json!({"git_root": git_root, "within_codex_home": false}),
                     );
                     dates.insert(name.clone(), data.timestamp);
+                    if let Ok(metadata) = file.metadata() {
+                        session_sizes.insert(name.clone(), metadata.len());
+                    }
                     if let Some(title) = data.text.as_deref().and_then(super::session_label) {
                         titles.insert(name.clone(), title);
                     }
@@ -174,6 +178,8 @@ pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
         "agent": "claude-code", "sessions": sessions, "session_projects": session_projects,
         "session_root": home.join("projects"),
         "session_locations": locations, "session_dates": dates,
+        "session_sizes": session_sizes,
+        "workspace_object_sizes": super::workspace::object_sizes(roots.values().flatten()),
         "session_titles": titles, "session_activity_ms": activity,
         "skills": super::available_skills(&home.join("skills"))?,
         "guidance": if home.join("CLAUDE.md").is_file() { vec!["CLAUDE.md"] } else { vec![] },

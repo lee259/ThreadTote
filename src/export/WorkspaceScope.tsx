@@ -1,0 +1,459 @@
+import { ActionIcon, Button, Checkbox, CloseButton, TextInput, VisuallyHidden } from "@mantine/core";
+import { type ReactNode, useCallback, useMemo, useRef } from "react";
+import { useLanguage } from "../i18n/i18n";
+import { agentLogos, agentName } from "../shared/agents";
+import { formatSize, pathName } from "../shared/format";
+import {
+  IconArrowRight, IconBrain, IconFileText, IconFolder, IconLock, IconMessage,
+  IconPaperclip, IconRefresh, IconSearch, IconSettings, IconSliders, IconSparkles,
+} from "../shared/icons";
+import type { Agent } from "../tauri/protocol";
+import type { ExportViewProps } from "./ExportView.types";
+import type { PreviewItem } from "./ItemPreviewModal";
+import { CATEGORIES, type CategoryKey } from "./selection";
+import { buildScopeGroups, type ScopeItem, type WorkspaceGroup } from "./scopeGroups";
+import { BundleTotals, type BundleTotalsProps } from "./BundleTotals";
+import { ScopeOptionsPanel } from "./ScopeOptionsPanel";
+import * as stage from "../shared/MigrationStage.css";
+import * as styles from "./WorkspaceScope.css";
+
+type SidebarGroup = {
+  key: string;
+  tab: "workspaces" | "global";
+  category?: CategoryKey;
+  label: string;
+  sublabel?: string;
+  items: ScopeItem[];
+  workspace?: WorkspaceGroup;
+  agents: Agent[];
+};
+
+const OPTIONS_KEY = "global:options";
+const CATEGORY_ICONS: Record<Exclude<CategoryKey, "sessions">, typeof IconFolder> = {
+  skills: IconSparkles,
+  artifacts: IconPaperclip,
+  guidance: IconFileText,
+  memories: IconBrain,
+  configuration: IconSliders,
+};
+
+export function WorkspaceScope(props: Pick<ExportViewProps,
+  "agentScopes" | "includedAgents" | "disabled" | "canExport" |
+  "onToggleAgent" | "onToggleFile" | "onBatchToggleFiles" | "onToggleWorkspace" | "missingBundleWorkspaces" | "exportHeading" |
+  "scopeEditor" | "scopeScroll" | "onScopeEditorChange" | "onClearAgents" | "onSelectAllAgents" |
+  "onWorkspacesChange" | "onDependenciesChange" | "onPickProject" | "onRemoveProject" |
+  "onPickKnowledge" | "onRemoveKnowledge" | "onExtrasChange" | "onScan" | "onPreview"
+> & BundleTotalsProps & {
+  encrypted: boolean;
+  needsKey: boolean;
+  encryption: ReactNode;
+  onPreviewItem: (item: PreviewItem, agent: Agent) => void;
+}) {
+  const { t, language } = useLanguage();
+  const {
+    agentScopes, includedAgents, disabled, canExport, sourceBytes, bundleCount, bundleWorkspaceCount,
+    incompleteSourceSize, missingBundleWorkspaces, scopeEditor, scopeScroll, onScopeEditorChange,
+    exportHeading, onToggleAgent, onToggleWorkspace, onToggleFile, onBatchToggleFiles,
+    onClearAgents, onSelectAllAgents, onWorkspacesChange, onDependenciesChange, onPickProject,
+    onRemoveProject, onPickKnowledge, onRemoveKnowledge, onExtrasChange, onScan, onPreview,
+    encrypted, needsKey, encryption, onPreviewItem,
+  } = props;
+  const { filter, query, section, activeGroup } = scopeEditor;
+  const searchInput = useRef<HTMLInputElement>(null);
+  const restoreScroll = useCallback((element: HTMLDivElement | null) => {
+    if (element) element.scrollTop = scopeScroll.current;
+  }, [scopeScroll]);
+
+  const { workspaces, unlinked, globalByCategory } = useMemo(() => buildScopeGroups(agentScopes), [agentScopes]);
+  const term = query.trim().toLowerCase();
+  const terms = term ? term.split(/\s+/) : [];
+  const active = (agent: Agent) => includedAgents.includes(agent);
+  const matchesTerms = (haystack: string) => terms.every(part => haystack.includes(part));
+  const visible = (items: ScopeItem[], groupContext = "") => items.filter(item => {
+    if (filter !== "all" && item.agent !== filter) return false;
+    if (!terms.length) return true;
+    const haystack = `${groupContext} ${item.title} ${item.path}`.toLowerCase();
+    return matchesTerms(haystack);
+  });
+
+  const workspaceGroups: SidebarGroup[] = [];
+  for (const group of workspaces) {
+    const items = visible(group.items, group.path);
+    const agents = [...group.agents].filter(agent => filter === "all" || agent === filter);
+    if (items.length || (agents.length && terms.length > 0 && matchesTerms(group.path.toLowerCase()))) {
+      workspaceGroups.push({
+        key: `ws:${group.path}`,
+        tab: "workspaces",
+        label: pathName(group.path),
+        sublabel: group.path,
+        items,
+        workspace: group,
+        agents,
+      });
+    }
+  }
+  const filteredUnlinked = visible(unlinked);
+  if (filteredUnlinked.length) {
+    workspaceGroups.push({
+      key: "unlinked",
+      tab: "workspaces",
+      label: t("Sessions outside Git workspaces"),
+      items: filteredUnlinked,
+      agents: [],
+    });
+  }
+
+  const globalGroups: SidebarGroup[] = [];
+  for (const [category, label] of CATEGORIES) {
+    if (category === "sessions") continue;
+    const files = visible(globalByCategory.get(category) ?? []);
+    if (files.length) {
+      globalGroups.push({
+        key: `global:${category}`,
+        tab: "global",
+        category,
+        label: t(label),
+        items: files,
+        agents: [],
+      });
+    }
+  }
+
+  const activeTab = section;
+  const visibleTabGroups = activeTab === "workspaces" ? workspaceGroups : globalGroups;
+  const showingOptions = activeTab === "global" && activeGroup === OPTIONS_KEY;
+  const currentGroup = showingOptions ? undefined : (visibleTabGroups.find(group => group.key === activeGroup) ?? visibleTabGroups[0]);
+
+  const filteredAgentScopes = agentScopes.filter(scope => scope.inventory && (filter === "all" || scope.agent === filter));
+  const filteredActiveAgents = filteredAgentScopes.map(scope => scope.agent).filter(active);
+  const filteredSelectedTotal = filteredAgentScopes.filter(scope => active(scope.agent)).reduce((sum, scope) => sum + scope.count, 0);
+  const excludedVisibleAgents = filteredAgentScopes.filter(scope => !active(scope.agent)).map(scope => scope.agent);
+
+  function selectTab(next: "workspaces" | "global") {
+    scopeScroll.current = 0;
+    const nextFirst = next === "workspaces" ? workspaceGroups[0]?.key : (globalGroups[0]?.key ?? OPTIONS_KEY);
+    onScopeEditorChange(previous => ({ ...previous, section: next, activeGroup: nextFirst }));
+  }
+
+  function selectGroup(key: string) {
+    scopeScroll.current = 0;
+    onScopeEditorChange(previous => ({ ...previous, activeGroup: key }));
+  }
+
+  function openOptions() {
+    scopeScroll.current = 0;
+    onScopeEditorChange(previous => ({ ...previous, section: "global", activeGroup: OPTIONS_KEY }));
+  }
+
+  function renderNavGroup(group: SidebarGroup) {
+    const selectedCount = group.items.filter(item => item.selected && active(item.agent)).length;
+    const isCurrent = currentGroup?.key === group.key;
+    const partial = selectedCount > 0 && selectedCount < group.items.length;
+    const NavIcon = group.workspace ? IconFolder
+      : group.category && group.category !== "sessions" ? CATEGORY_ICONS[group.category]
+        : IconMessage;
+    return (
+      <button
+        key={group.key}
+        type="button"
+        className={styles.navButton}
+        data-active={isCurrent || undefined}
+        aria-current={isCurrent ? "page" : undefined}
+        title={group.sublabel ?? group.label}
+        onClick={() => selectGroup(group.key)}
+      >
+        <NavIcon size={14} className={styles.navIcon} />
+        <span className={styles.navLabel}>{group.label}</span>
+        <span className={styles.navCount} data-partial={partial || undefined}>
+          {partial ? `${selectedCount}/${group.items.length}` : selectedCount}
+        </span>
+      </button>
+    );
+  }
+
+  const currentSelectable = currentGroup ? currentGroup.items.filter(item => active(item.agent)) : [];
+  const currentSelectedCount = currentSelectable.filter(item => item.selected).length;
+  const allCurrentSelected = currentSelectable.length > 0 && currentSelectedCount === currentSelectable.length;
+  const currentEnabledAgents = currentGroup ? currentGroup.agents.filter(active) : [];
+  const currentCheckedWorkspaces = currentEnabledAgents.filter(agent => currentGroup?.workspace?.included.has(agent)).length;
+
+  const searchControl = (
+    <TextInput id="bundle-scope-search" ref={searchInput} size="xs" className={styles.mainSearch}
+      aria-label={t("Search workspaces and content")} placeholder={t("Search workspaces and content")}
+      leftSection={<IconSearch size={13} />} value={query} rightSectionPointerEvents="auto"
+      rightSection={query ? (
+        <CloseButton size={20} iconSize={12} radius="var(--radius-sm)" aria-label={t("Clear filter")}
+          onClick={() => {
+            onScopeEditorChange(previous => ({ ...previous, query: "" }));
+            searchInput.current?.focus();
+          }} />
+      ) : null}
+      onKeyDown={event => {
+        if (event.key === "Escape" && query) {
+          event.stopPropagation();
+          onScopeEditorChange(previous => ({ ...previous, query: "" }));
+        }
+      }}
+      onChange={event => {
+        const value = event.currentTarget.value;
+        onScopeEditorChange(previous => ({ ...previous, query: value }));
+      }} />
+  );
+
+  return (
+    <section className="view-shell" aria-label={t("Bundle export")}>
+      <VisuallyHidden>
+        <h1 tabIndex={-1} ref={exportHeading}>{t("Move out")}</h1>
+      </VisuallyHidden>
+
+      <div className={styles.workbench}>
+        <aside className={styles.sidebar} aria-label={t("Scope groups")}>
+          <div className={styles.agentPanel} role="group" aria-label={t("Bundle scope")}>
+            <div className={styles.agentPanelHead}>
+              <span>{t("Bundle scope")}</span>
+              <div className={styles.agentPanelActions}>
+                {filteredActiveAgents.length > 0 && (
+                  <Button size="compact-xs" variant="subtle" color="gray" disabled={disabled}
+                    onClick={() => filteredSelectedTotal > 0 ? onClearAgents(filteredActiveAgents) : onSelectAllAgents(filteredActiveAgents)}>
+                    {filteredSelectedTotal > 0 ? t("Clear all") : t("Select all")}
+                  </Button>
+                )}
+                <ActionIcon size="xs" variant="subtle" color="gray" disabled={disabled}
+                  aria-label={t("Rescan")} title={t("Rescan")} onClick={onScan}>
+                  <IconRefresh size={13} />
+                </ActionIcon>
+              </div>
+            </div>
+            {agentScopes.map(scope => {
+              const name = agentName(scope.agent);
+              const included = includedAgents.includes(scope.agent);
+              const focused = filter === scope.agent;
+              return (
+                <div key={scope.agent} className={styles.agentRow} data-active={focused || undefined}>
+                  <Checkbox
+                    size="xs"
+                    checked={included}
+                    disabled={disabled}
+                    aria-label={t("Include {0} in the bundle", name)}
+                    onChange={() => onToggleAgent(scope.agent)}
+                  />
+                  <button
+                    type="button"
+                    className={styles.agentFilterBtn}
+                    aria-pressed={focused}
+                    title={focused ? t("All agents") : t("Filter by agent")}
+                    onClick={() => onScopeEditorChange(previous => ({
+                      ...previous,
+                      filter: previous.filter === scope.agent ? "all" : scope.agent,
+                    }))}
+                  >
+                    <img className={styles.agentLogo} width={16} height={16} src={agentLogos[scope.agent]} alt="" />
+                    <span>{name}</span>
+                    <span className={styles.agentCount}>
+                      {scope.inventory ? scope.count : "…"}
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className={styles.sidebarTabs} role="tablist" aria-label={t("Scope groups")}>
+            <span className={styles.sidebarTabIndicator} data-tab={activeTab} aria-hidden="true" />
+            <button type="button" role="tab" aria-selected={activeTab === "workspaces"}
+              className={styles.sidebarTab} data-active={activeTab === "workspaces" || undefined}
+              onClick={() => selectTab("workspaces")}>
+              {t("Workspaces")}
+            </button>
+            <button type="button" role="tab" aria-selected={activeTab === "global"}
+              className={styles.sidebarTab} data-active={activeTab === "global" || undefined}
+              onClick={() => selectTab("global")}>
+              {t("Global")}
+            </button>
+          </div>
+          <div className={styles.sidebarScroll}>
+            {activeTab === "workspaces" ? (
+              <div className={styles.sidebarSection}>
+                {workspaceGroups.map(renderNavGroup)}
+              </div>
+            ) : (
+              <div className={styles.sidebarSection}>
+                {globalGroups.map(renderNavGroup)}
+                <button
+                  type="button"
+                  className={styles.navButton}
+                  data-active={showingOptions || undefined}
+                  aria-current={showingOptions ? "page" : undefined}
+                  onClick={() => selectGroup(OPTIONS_KEY)}
+                >
+                  <IconSettings size={14} className={styles.navIcon} />
+                  <span className={styles.navLabel}>{t("Options & extra files")}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </aside>
+
+        <div className={styles.main}>
+          <div className={styles.mainHeader}>
+            <div className={styles.mainHeaderTop}>
+              <div className={styles.mainTitleGroup}>
+                <h2 className={styles.mainTitle}>
+                  {showingOptions ? t("Options & extra files") : currentGroup?.label ?? t("No matching content")}
+                </h2>
+                {!showingOptions && currentGroup?.sublabel && (
+                  <p className={`${styles.mainPath} mono`} title={currentGroup.sublabel}>{currentGroup.sublabel}</p>
+                )}
+              </div>
+              <div className={styles.mainHeaderActions}>
+                {!showingOptions && currentGroup && (
+                  <>
+                    <span className={`${stage.metadata} tabular`}>{t("{0} selected", currentSelectedCount)}</span>
+                    {currentSelectable.length > 0 && (
+                      <Button size="compact-xs" variant="default" disabled={disabled}
+                        onClick={() => onBatchToggleFiles(currentSelectable, !allCurrentSelected)}>
+                        {term
+                          ? (allCurrentSelected ? t("Clear group matches") : t("Select group matches"))
+                          : (allCurrentSelected ? t("Clear group") : t("Select group"))}
+                      </Button>
+                    )}
+                  </>
+                )}
+                {searchControl}
+              </div>
+            </div>
+            {!showingOptions && currentGroup?.workspace && (
+              <div className={styles.workspaceBar}>
+                <Checkbox
+                  size="xs"
+                  checked={currentEnabledAgents.length > 0 && currentCheckedWorkspaces === currentEnabledAgents.length}
+                  indeterminate={currentCheckedWorkspaces > 0 && currentCheckedWorkspaces < currentEnabledAgents.length}
+                  disabled={disabled || currentEnabledAgents.length === 0}
+                  label={t("Include Git workspace")}
+                  aria-label={t("Include Git workspace {0}", currentGroup.workspace.path)}
+                  onChange={event => onToggleWorkspace(currentGroup.workspace!.path, currentEnabledAgents, event.currentTarget.checked)}
+                />
+                <span className={stage.metadata}>{t("Includes the current commit and its reachable history.")}</span>
+              </div>
+            )}
+          </div>
+
+          {showingOptions ? (
+            <div className={styles.mainScroll}>
+              <ScopeOptionsPanel
+                scopes={filteredAgentScopes}
+                encryption={encryption}
+                disabled={disabled}
+                onWorkspacesChange={onWorkspacesChange}
+                onDependenciesChange={onDependenciesChange}
+                onPickProject={onPickProject}
+                onRemoveProject={onRemoveProject}
+                onPickKnowledge={onPickKnowledge}
+                onRemoveKnowledge={onRemoveKnowledge}
+                onExtrasChange={onExtrasChange}
+              />
+            </div>
+          ) : currentGroup ? (
+            <div className={styles.mainScroll} ref={restoreScroll}
+              onScroll={event => { scopeScroll.current = event.currentTarget.scrollTop; }}>
+              {excludedVisibleAgents.length > 0 && (
+                <div className={styles.notice} role="status">
+                  <span>{t("{0} is excluded from the bundle. Include it to select its items.", excludedVisibleAgents.map(agentName).join(" · "))}</span>
+                  <div>
+                    {excludedVisibleAgents.map(agent => (
+                      <Button key={agent} size="compact-xs" variant="subtle" disabled={disabled} onClick={() => onToggleAgent(agent)}>
+                        {t("Include {0}", agentName(agent))}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {missingBundleWorkspaces > 0 && currentGroup.items.some(item => item.needsWorkspace && item.selected && active(item.agent)) && (
+                <p className={styles.notice} role="status">
+                  {t("{0} selected sessions may need a workspace. Check the export preview for sessions that can only be archived.", missingBundleWorkspaces)}
+                </p>
+              )}
+
+              {currentGroup.items.length > 0 ? (
+                <div className={styles.listCard}>
+                  <ul className={styles.items}>
+                    {currentGroup.items.map(item => {
+                      const isChecked = item.selected && active(item.agent);
+                      const activityLabel = item.activityMs !== undefined
+                        ? new Date(item.activityMs).toLocaleString(language, { dateStyle: "short", timeStyle: "short" })
+                        : undefined;
+                      return (
+                        <li key={`${item.agent}:${item.category}:${item.path}`} className={styles.itemRow}>
+                          <Checkbox
+                            size="xs"
+                            classNames={styles.itemCheckbox}
+                            checked={isChecked}
+                            disabled={disabled || !active(item.agent)}
+                            aria-label={item.title}
+                            onChange={event => onToggleFile(item.category, item.path, event.currentTarget.checked, item.agent)}
+                            label={
+                              <>
+                                <span className={styles.itemTitle} title={item.path}>{item.title}</span>
+                                <span className={styles.itemMeta}>
+                                  {filter === "all" && <span>{agentName(item.agent)}</span>}
+                                  {activityLabel && <span className="tabular">{activityLabel}</span>}
+                                  {!activityLabel && item.path !== item.title && (
+                                    <span className={`${styles.itemSubpath} mono`}>{item.path}</span>
+                                  )}
+                                  {item.sizeBytes !== undefined && <span className="tabular">{formatSize(item.sizeBytes)}</span>}
+                                  {item.needsWorkspace && isChecked && (
+                                    <span className={styles.warning}>{t("Workspace needed to resume")}</span>
+                                  )}
+                                </span>
+                              </>
+                            }
+                          />
+                          <Button className={styles.previewBtn} size="compact-xs" variant="subtle" color="gray"
+                            disabled={disabled} aria-label={t("Preview {0}", item.path)}
+                            onClick={() => onPreviewItem({
+                              category: item.category,
+                              path: item.path,
+                              displayPath: item.displayPath,
+                              name: item.title,
+                              project: item.project,
+                            }, item.agent)}>
+                            {t("Preview")}
+                          </Button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ) : (
+                <div className={styles.emptyState}>
+                  <span>{t("No matching content")}</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className={styles.emptyState}>
+              <IconSearch size={22} />
+              <span>{t(disabled ? "Scanning local data…" : "No matching content")}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <footer className="stage-footer">
+        <div className={styles.footerContent}>
+          <BundleTotals bundleCount={bundleCount} bundleWorkspaceCount={bundleWorkspaceCount}
+            sourceBytes={sourceBytes} incompleteSourceSize={incompleteSourceSize} />
+          <div className={styles.footerActions}>
+            <Button size="xs" variant="subtle" color={needsKey ? "orange" : "gray"} disabled={disabled}
+              leftSection={encrypted ? <IconLock size={13} /> : undefined} onClick={openOptions}>
+              {t(needsKey ? "Recipient public key required" : encrypted ? "Encrypted · .age" : "ZIP, unencrypted")}
+            </Button>
+            <Button rightSection={<IconArrowRight size={15} />} disabled={disabled || !canExport} onClick={onPreview}>
+              {t("Preview export")}
+            </Button>
+          </div>
+        </div>
+      </footer>
+    </section>
+  );
+}

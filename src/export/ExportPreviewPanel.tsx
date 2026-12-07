@@ -1,6 +1,5 @@
 import { inlineNote, pill, surfaceIcon } from "../shared/appearance.css";
 import * as previewStyles from "./ExportPreviewPanel.css";
-import * as workbenchStyles from "./ExportWorkbench.css";
 import { Button } from "@mantine/core";
 import { type RefObject, useState } from "react";
 import { agentName } from "../shared/agents";
@@ -84,20 +83,14 @@ export function ExportPreviewPanel({
 }: ExportPreviewPanelProps) {
   const { t } = useLanguage();
   return (
-    <section className="view-shell" aria-label={t("Export workspace")}>
-      <header className="view-head">
-        <div className="view-head-copy">
-          <h1>{t("Export workspace")}</h1>
-        </div>
-      </header>
-
+    <section className="view-shell" aria-label={t("Export preview")}>
       <div className={previewStyles.exportReview}>
         <div className={previewStyles.reviewBanner}>
           <span className={surfaceIcon({ shape: "route", tone: "neutral" })}>
             {encrypt ? <IconLock size={17} /> : <IconPackage size={17} />}
           </span>
           <div className={previewStyles.reviewBannerText}>
-            <h2 tabIndex={-1} ref={heading}>{t("Export preview")}</h2>
+            <h1 tabIndex={-1} ref={heading}>{t("Export preview")}</h1>
             <span className="view-subtitle">
               {plan.providers?.map(item => agentName(item.agent)).join(" · ") ?? agentName(source)} · {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
             </span>
@@ -121,9 +114,11 @@ export function ExportPreviewPanel({
             <ProviderExportDetails plan={plan} disabled={disabled} onIncludeProject={path => onIncludeProject(path, source)} />
           )}
         </div>
+      </div>
 
-        <footer className={previewStyles.reviewFooter}>
-          <div className={previewStyles.reviewFooterActions}>
+      <footer className="stage-footer">
+        <div className="stage-footer-content">
+          <div className="stage-footer-actions">
             <Button variant="default" disabled={disabled} onClick={onBackToSelect}>{t("Back to selection")}</Button>
             <Button
               disabled={disabled || (encrypt && !isValidRecipient(recipient))}
@@ -132,8 +127,8 @@ export function ExportPreviewPanel({
               {encrypt ? t("Save encrypted bundle") : t("Save bundle")}
             </Button>
           </div>
-        </footer>
-      </div>
+        </div>
+      </footer>
     </section>
   );
 }
@@ -158,20 +153,24 @@ function ProviderExportDetails({ plan, disabled, onIncludeProject }: {
             <span>{t("Sessions without a matching work directory: {0}. Their originals will be archived.", archiveOnly.length)}</span>
           </div>
           <PreviewFileGroup label={t("Archive-only sessions")} paths={archiveOnly.map(item => item.path)} collapsible />
-          {suggestedProjects.map(path => (
-            <Button
-              key={path}
-              variant="default"
-              size="xs"
-              title={path}
-              disabled={disabled}
-              onClick={() => onIncludeProject(path)}
-            >
-              <span className={workbenchStyles.projectActionLabel}>
-                {plan.project ? t("Add Git project") : t("Include project")} {pathName(path)}
-              </span>
-            </Button>
-          ))}
+          {suggestedProjects.length > 0 && (
+            <div className={previewStyles.suggestedActions}>
+              {suggestedProjects.map(path => (
+                <Button
+                  key={path}
+                  variant="default"
+                  size="xs"
+                  title={path}
+                  disabled={disabled}
+                  onClick={() => onIncludeProject(path)}
+                >
+                  <span className={previewStyles.projectActionLabel}>
+                    {plan.project ? t("Add Git project") : t("Include project")} {pathName(path)}
+                  </span>
+                </Button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -191,14 +190,27 @@ function ProviderExportDetails({ plan, disabled, onIncludeProject }: {
         </section>
       )}
 
-      {plan.workspaces?.slice(1).map(workspace => (
-        <section key={workspace.source} className={previewStyles.reviewProjectCard}>
-          <strong>{pathName(workspace.source)} · {workspace.branch} · {workspace.head.slice(0, 12)}</strong>
-          <p className="view-subtitle item-preview-path">{workspace.source}</p>
-          <PreviewFileGroup label={t("Tracked project files")} paths={workspace.tracked_files} collapsible />
-          <PreviewFileGroup label={t("Uncommitted tracked changes")} paths={workspace.changes} tone="warning" />
+      {plan.workspaces && plan.workspaces.length > 1 && (
+        <section className={previewStyles.reviewGroup}>
+          <details className={previewStyles.workspaceDisclosure}>
+            <summary className={previewStyles.workspaceSummary}>
+              <IconChevronRight size={14} className={previewStyles.workspaceChevron} />
+              <span>{t("Additional Git workspaces")}</span>
+              <span className={pill()}>{plan.workspaces.length - 1}</span>
+            </summary>
+            <div className={previewStyles.workspaceList}>
+              {plan.workspaces.slice(1).map(workspace => (
+                <section key={workspace.source} className={previewStyles.reviewProjectCard}>
+                  <strong>{pathName(workspace.source)} · {workspace.branch} · {workspace.head.slice(0, 12)}</strong>
+                  <p className="view-subtitle item-preview-path">{workspace.source}</p>
+                  <PreviewFileGroup label={t("Tracked project files")} paths={workspace.tracked_files} collapsible />
+                  <PreviewFileGroup label={t("Uncommitted tracked changes")} paths={workspace.changes} tone="warning" />
+                </section>
+              ))}
+            </div>
+          </details>
         </section>
-      ))}
+      )}
 
       <PreviewFileGroup label={t("Explicitly selected files")} paths={plan.files}
         collapsible={plan.files.length > 4} />

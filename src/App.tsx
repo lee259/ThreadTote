@@ -2,10 +2,10 @@ import { LanguageProvider, useLanguage } from "./i18n/i18n";
 import "./mantine.css";
 import "./app.css";
 import "./shared/flow.css";
-import { Checkbox, MantineProvider, VisuallyHidden, createTheme } from "@mantine/core";
+import { MantineProvider, VisuallyHidden, createTheme } from "@mantine/core";
 import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { ExportView } from "./export/ExportView";
-import { exportAgents, useExportFlow } from "./export/useExportFlow";
+import { useExportFlow } from "./export/useExportFlow";
 import { KeyModal } from "./security/KeyModal";
 import { useRestoreFlow } from "./restore/useRestoreFlow";
 import { SettingsModal } from "./settings/SettingsModal";
@@ -20,9 +20,7 @@ import {
   IconExport,
   IconRestore,
   IconSettings,
-  IconSync,
 } from "./shared/icons";
-import { agentLogos, agentName } from "./shared/agents";
 import { desktop } from "./tauri/native";
 import type { BundleDrag } from "./tauri/protocol";
 
@@ -57,10 +55,11 @@ export function App() {
   const [generatedIdentity, setGeneratedIdentity] = useState("");
 
   const [source, setSource] = useState<MigrationSource>({ identity: "" });
-  const [incomingBundle, setIncomingBundle] = useState<string>();
+  const [incomingBundle, setIncomingBundle] = useState<{ path: string; target: "restore" | "sync" }>();
   const [codexBin, setCodexBin] = useState<string>();
   const [operation, setOperation] = useState<Operation>();
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+  const [toastPaused, setToastPaused] = useState(false);
 
   const busy = operation?.kind === "work" ? operation.label : undefined;
   const hasWork = operation !== undefined;
@@ -90,17 +89,17 @@ export function App() {
     notify: text => setNotice({ text }),
   });
 
-  const { viewProps: exportViewProps, includedAgents, toggleAgent } = useExportFlow({
+  const exportViewProps = useExportFlow({
     disabled,
     work,
     onEmpty: () => setView(previous => previous === "export" ? "restore" : previous),
   });
 
   useEffect(() => {
-    if (!notice || notice.error) return;
+    if (!notice || notice.error || toastPaused) return;
     const timer = window.setTimeout(() => setNotice(undefined), 4000);
     return () => window.clearTimeout(timer);
-  }, [notice]);
+  }, [notice, toastPaused]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -116,18 +115,15 @@ export function App() {
         event.preventDefault();
         setView("restore");
         setNotice(undefined);
-      } else if (event.key === "3") {
-        event.preventDefault();
-        setView("sync");
-        setNotice(undefined);
-      } else if (event.key.toLowerCase() === "f" && view === "export") {
-        const search = document.querySelector<HTMLInputElement>("#export-search");
+      } else if (event.key.toLowerCase() === "f" && view === "export" && !exportViewProps.exportPreview && !exportViewProps.savedPath) {
+        const search = document.querySelector<HTMLInputElement>("#bundle-scope-search");
         if (search) {
           event.preventDefault();
           search.focus();
           search.select();
         }
-      } else if (event.key.toLowerCase() === "r" && view === "export" && !editing && !exportViewProps.exportPreview) {
+      } else if (event.key.toLowerCase() === "r" && !editing &&
+        view === "export" && !exportViewProps.exportPreview) {
         event.preventDefault();
         exportViewProps.onScan();
       }
@@ -153,7 +149,7 @@ export function App() {
         const path = await desktop.takeOpenedBundle();
         if (path && active && request > received) {
           received = request;
-          setIncomingBundle(path);
+          setIncomingBundle({ path, target: "restore" });
         }
       } catch (error) {
         if (active && request > received) reportHandoffError(error);
@@ -174,19 +170,18 @@ export function App() {
     };
   }, []);
 
-  async function readBundle(path: string) {
+  async function changeBundle(path: string) {
     const encrypted = await desktop.bundleEncrypted(path);
-    setSource(previous => ({ ...previous, bundle: { path, encrypted } }));
+    restore.resetInputs();
+    setSource({ identity: "", bundle: { path, encrypted } });
   }
 
-  const openHandedOffBundle = useEffectEvent((path: string) => {
+  const openHandedOffBundle = useEffectEvent((incoming: { path: string; target: "restore" | "sync" }) => {
     void work(t("Checking the bundle…"), async () => {
       setIncomingBundle(undefined);
-      setView("restore");
+      await changeBundle(incoming.path);
+      setView(incoming.target);
       setDialog(undefined);
-      restore.resetForHandoff();
-      setSource({ identity: "" });
-      await readBundle(path);
     });
   });
 
@@ -195,22 +190,23 @@ export function App() {
   }, [incomingBundle, hasWork]);
 
   const [draggingBundle, setDraggingBundle] = useState(false);
+  const canDropBundle = (view === "restore" || view === "sync") && !dialog && !disabled;
   const handleBundleDrag = useEffectEvent((event: BundleDrag) => {
     if (event.type === "leave") {
       setDraggingBundle(false);
       return;
     }
-    if (view !== "restore" || dialog || disabled) return;
+    if (!canDropBundle) return;
     const valid = event.paths.length === 1 && /\.(zip|age)$/i.test(event.paths[0] ?? "");
     setDraggingBundle(event.type === "enter" && valid);
     if (event.type === "drop") {
-      if (valid) setIncomingBundle(event.paths[0]);
+      if (valid) setIncomingBundle({ path: event.paths[0]!, target: view === "sync" ? "sync" : "restore" });
       else setNotice({ text: t("Drop one .zip or .age migration bundle."), error: true });
     }
   });
 
   useEffect(() => {
-    if (view !== "restore" || dialog || disabled) return;
+    if (!canDropBundle) return;
     let active = true;
     let unlisten: (() => void) | undefined;
     void desktop.onBundleDrag(event => {
@@ -226,14 +222,12 @@ export function App() {
       unlisten?.();
       setDraggingBundle(false);
     };
-  }, [view, dialog, disabled]);
+  }, [canDropBundle]);
 
   function pickBundle() {
     return work(t("Waiting for a location…"), async () => {
       const path = await desktop.pick("bundle");
-      if (!path) return;
-      setSource(previous => ({ identity: previous.identity }));
-      await readBundle(path);
+      if (path) await changeBundle(path);
     }, { isPicker: true });
   }
 
@@ -265,74 +259,32 @@ export function App() {
   };
   return (
     <div className="app-shell">
-      <aside className="app-sidebar" aria-label={t("Main navigation")}>
-        <div className="sidebar-brand">
-          <img className="brand-mark" src={brandMark} alt="" width={24} height={24} />
-          <span className="brand-title">ThreadTote</span>
-        </div>
-
-        <nav className="sidebar-nav" aria-label={t("Source agent")}>
-          <div className="sidebar-label">{t("Providers")}</div>
-          {exportAgents.map(agent => (
-            <div className="sidebar-agent" key={agent}>
-              {view === "export" && <Checkbox size="xs" checked={includedAgents.includes(agent)}
-                aria-label={t("Include {0} in the bundle", agentName(agent))} disabled={disabled}
-                onChange={() => toggleAgent(agent)} />}
-              <button
-                type="button"
-                className="nav-item"
-                data-active={view === "export" && exportViewProps.agent === agent || undefined}
-                aria-pressed={view === "export" && exportViewProps.agent === agent}
-                disabled={disabled}
-                onClick={() => {
-                  if (agent !== exportViewProps.agent) exportViewProps.onAgentChange(agent);
-                  navigate("export");
-                }}
-              >
-                <img className="agent-logo" src={agentLogos[agent]} alt="" width={16} height={16} />
-                <span className="nav-item-label">{agentName(agent)}</span>
-              </button>
-            </div>
-          ))}
-        </nav>
-
-        <div className="sidebar-footer">
-          <button
-            type="button"
-            className="nav-item"
-            aria-haspopup="dialog"
-            disabled={disabled}
-            aria-describedby={updateNotice ? "sidebar-update-notice" : undefined}
-            onClick={() => setDialog("settings")}
-          >
-            <IconSettings size={15} />
-            <span className="nav-item-label">{t("Settings")}</span>
-            {updateNotice && <span className="update-indicator" aria-hidden="true" title={updateNotice} />}
-          </button>
-          {updateNotice && <VisuallyHidden id="sidebar-update-notice" role="status">{updateNotice}</VisuallyHidden>}
-        </div>
-      </aside>
-
       <main className="app-main" aria-busy={Boolean(busy)}>
-        <nav className="migration-nav" aria-label={t("Migration modes")}>
-          <button type="button" className="nav-item" aria-pressed={view === "export"}
-            data-active={view === "export" || undefined} disabled={disabled} onClick={() => navigate("export")}>
-            <IconExport size={15} />
-            {t("Export")}
-          </button>
-          <button type="button" className="nav-item" aria-pressed={view !== "export"}
-            data-active={view !== "export" || undefined} disabled={disabled} onClick={() => navigate("restore")}>
-            <IconRestore size={15} />
-            {t("Import")}
-          </button>
-          {view !== "export" && (
-            <button type="button" className="nav-item migration-sync" aria-pressed={view === "sync"}
-              data-active={view === "sync" || undefined} disabled={disabled} onClick={() => navigate("sync")}>
-              <IconSync size={15} />
-              {t("Sync sessions")}
+        <header className="migration-nav" data-tauri-drag-region>
+          <span className="migration-brand" data-tauri-drag-region>
+            <img src={brandMark} alt="" width={20} height={20} />
+            <span>ThreadTote</span>
+          </span>
+          <nav className="migration-tabs" data-mode={view === "export" ? "export" : "import"} aria-label={t("Migration modes")}>
+            <button type="button" className="nav-item" aria-pressed={view === "export"}
+              data-active={view === "export" || undefined} disabled={disabled} onClick={() => navigate("export")}>
+              <IconExport size={15} />
+              {t("Export")}
             </button>
-          )}
-        </nav>
+            <button type="button" className="nav-item" aria-pressed={view === "restore" || view === "sync"}
+              data-active={view === "restore" || view === "sync" || undefined} disabled={disabled} onClick={() => navigate("restore")}>
+              <IconRestore size={15} />
+              {t("Import")}
+            </button>
+          </nav>
+          <button type="button" className="nav-item migration-settings" aria-haspopup="dialog"
+            aria-describedby={updateNotice ? "update-notice" : undefined} disabled={disabled} onClick={() => setDialog("settings")}>
+            <IconSettings size={16} />
+            {t("Settings")}
+            {updateNotice && <span className="migration-update-dot" aria-hidden="true" />}
+          </button>
+          {updateNotice && <VisuallyHidden id="update-notice" role="status">{updateNotice}</VisuallyHidden>}
+        </header>
         {busy && (
           <div className="floating-status" role="status" aria-live="polite">
             <span className="spinner" aria-hidden="true" />
@@ -345,6 +297,12 @@ export function App() {
             className="floating-toast"
             data-tone={notice.error ? "error" : "success"}
             role={notice.error ? "alert" : "status"}
+            onMouseEnter={() => setToastPaused(true)}
+            onMouseLeave={() => setToastPaused(false)}
+            onFocus={() => setToastPaused(true)}
+            onBlur={event => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setToastPaused(false);
+            }}
           >
             <span className="toast-icon">
               {notice.error ? (
@@ -366,15 +324,31 @@ export function App() {
         )}
 
         <Suspense fallback={<p className="floating-status" role="status">{t("Loading workspace…")}</p>}>
-          {view === "export" && <ExportView key={exportViewProps.agent} {...exportViewProps} onRestore={() => setView("restore")} />}
-          {view === "restore" && <RestoreView {...restore.viewProps} {...migrationControls}
-            dragging={draggingBundle}
-            onRestoreAnother={() => {
-              restore.resetForHandoff();
-              setSource(previous => ({ identity: previous.identity }));
+          {view === "export" && <ExportView
+            {...exportViewProps}
+            onRestore={bundlePath => {
+              if (!bundlePath) {
+                navigate("restore");
+                return;
+              }
+              void work(t("Checking the bundle…"), async () => {
+                await changeBundle(bundlePath);
+                setView("restore");
+              });
             }}
           />}
-          {view === "sync" && <SyncView {...sync.viewProps} {...migrationControls} />}
+          {view === "restore" && <RestoreView {...restore.viewProps} {...migrationControls}
+            dragging={draggingBundle}
+            onOpenSync={() => navigate("sync")}
+            onRestoreAnother={() => {
+              restore.resetInputs();
+              setSource({ identity: "" });
+            }}
+          />}
+          {view === "sync" && <SyncView {...sync.viewProps} {...migrationControls}
+            dragging={draggingBundle}
+            onBackToRestore={() => navigate("restore")}
+          />}
         </Suspense>
 
         <SettingsModal

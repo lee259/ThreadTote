@@ -1,18 +1,30 @@
 import { globalStyle, style } from "@vanilla-extract/css";
 import { theme } from "../shared/theme.css";
 
-export const restoreOpenFolder = style({ flexShrink: 0 });
-
 export const dropArea = style({
-  display: "grid", justifyItems: "center", textAlign: "center", gap: 9,
-  padding: "26px 12px", border: `1px dashed ${theme.border.strong}`, borderRadius: theme.radius.medium,
-  background: theme.surface.subtle,
-  selectors: { '&[data-dragging="true"]': { borderColor: theme.accent.base, background: theme.accent.surface } },
+  display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left",
+  font: "inherit", color: "inherit", background: theme.surface.panel, cursor: "pointer",
+  padding: 16, border: `1px dashed ${theme.border.strong}`, borderRadius: theme.radius.medium,
+  transition: "border-color 120ms ease, background-color 120ms ease",
+  selectors: {
+    "&:hover:not(:disabled)": { borderColor: theme.accent.base, background: theme.surface.subtle },
+    "&:focus-visible": { outline: `2px solid ${theme.accent.base}`, outlineOffset: 2 },
+    "&:disabled": { opacity: 0.6, cursor: "not-allowed" },
+    '&[data-dragging="true"]': { borderColor: theme.accent.base, background: theme.accent.surface },
+  },
 });
 
 export const setupRows = style({
+  background: theme.surface.panel,
   border: `1px solid ${theme.border.subtle}`, borderRadius: theme.radius.medium,
+  boxShadow: "var(--shadow-card)",
+  overflow: "hidden",
   selectors: { '&[data-dragging="true"]': { borderColor: theme.accent.base } },
+});
+
+export const secondaryActions = style({
+  display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8,
+  padding: "0 clamp(16px, 3vw, 24px) 14px",
 });
 
 export const setupRow = style({

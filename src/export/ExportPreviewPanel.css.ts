@@ -66,6 +66,8 @@ export const reviewGroupTitle = style({
 });
 
 export const reviewProjectCard = style({
+  display: "grid",
+  gap: 10,
   padding: "12px 14px",
   border: `1px solid ${theme.border.subtle}`,
   borderRadius: theme.radius.medium,
@@ -85,6 +87,58 @@ export const reviewProjectPath = style({
   overflowWrap: "anywhere",
 });
 
+export const suggestedActions = style({
+  display: "flex",
+  flexWrap: "wrap",
+  gap: 6,
+});
+
+export const projectActionLabel = style({
+  minWidth: 0,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+});
+
+export const workspaceDisclosure = style({
+  display: "block",
+});
+
+export const workspaceSummary = style({
+  display: "flex",
+  alignItems: "center",
+  gap: 6,
+  padding: "8px 12px",
+  background: theme.surface.subtle,
+  fontSize: 12.5,
+  fontWeight: 600,
+  cursor: "pointer",
+  listStyle: "none",
+  selectors: {
+    "&::-webkit-details-marker": { display: "none" },
+    "&:focus-visible": {
+      outline: `2px solid ${theme.accent.base}`,
+      outlineOffset: -2,
+    },
+  },
+});
+
+export const workspaceChevron = style({
+  flexShrink: 0,
+  color: theme.text.muted,
+  selectors: {
+    [`${workspaceDisclosure}[open] > ${workspaceSummary} > &`]: {
+      transform: "rotate(90deg)",
+    },
+  },
+});
+
+export const workspaceList = style({
+  display: "grid",
+  gap: 8,
+  padding: 10,
+  borderTop: `1px solid ${theme.border.subtle}`,
+});
+
 export const reviewFooter = style({
   display: "flex",
   alignItems: "center",
@@ -102,14 +156,21 @@ export const reviewFooterActions = style({
   gap: 8,
 });
 
-globalStyle(`${reviewBannerText} h2`, {
+globalStyle(`${reviewBannerText} h1`, {
   margin: 0,
-  fontSize: 14.5,
+  fontSize: 15.5,
   fontWeight: 650,
+  letterSpacing: "-0.015em",
 });
 
-globalStyle(`${reviewBannerText} h2:focus`, {
+globalStyle(`${reviewBannerText} h1:focus`, {
   outline: "none",
+});
+
+globalStyle(`${reviewProjectCard} > h3`, {
+  margin: 0,
+  fontSize: 13.5,
+  fontWeight: 650,
 });
 
 globalStyle(`${reviewBody} > *`, {

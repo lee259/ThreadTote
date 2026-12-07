@@ -1,48 +1,71 @@
 import { style } from "@vanilla-extract/css";
 import { recipe } from "@vanilla-extract/recipes";
-import { theme, windowWidth } from "./theme.css";
+import { theme } from "./theme.css";
 
-export const routeGrid = style({
-  display: "grid",
-  gridTemplateColumns: "minmax(0, 1fr) auto minmax(0, 1fr)",
-  alignItems: "stretch",
-  gap: 8,
-  "@media": {
-    [windowWidth.compact]: { gridTemplateColumns: "minmax(0, 1fr)" },
+export const routeRows = style({
+  border: `1px solid ${theme.border.subtle}`,
+  borderRadius: theme.radius.medium,
+  backgroundColor: theme.surface.panel,
+  overflow: "hidden",
+  transition: "border-color 120ms ease, background-color 120ms ease",
+  selectors: {
+    '&[data-dragging="true"]': {
+      borderColor: theme.accent.base,
+      backgroundColor: theme.accent.surface,
+    },
   },
 });
 
-export const routeArrow = style({
-  display: "grid",
-  placeItems: "center",
-  width: 22,
-  color: theme.text.muted,
-  opacity: 0.65,
-  "@media": {
-    [windowWidth.compact]: { width: "auto", height: 16, transform: "rotate(90deg)" },
-  },
-});
-
-export const routeSlot = recipe({
+export const routeRow = recipe({
   base: {
     display: "flex",
-    flexDirection: "column",
-    justifyContent: "space-between",
+    alignItems: "center",
+    flexWrap: "wrap",
     gap: 10,
-    padding: "12px 14px",
-    border: `1px dashed ${theme.border.strong}`,
-    borderRadius: theme.radius.medium,
-    backgroundColor: theme.surface.panel,
-    minWidth: 0,
-    transition: "border-color 120ms ease, background-color 120ms ease",
+    padding: 12,
+    transition: "background-color 120ms ease",
+    selectors: {
+      "& + &": { borderTop: `1px solid ${theme.border.subtle}` },
+    },
   },
   variants: {
     state: {
-      filled: { borderStyle: "solid", borderColor: theme.border.subtle },
       selectable: {
         cursor: "pointer",
-        ":hover": { borderColor: theme.accent.base, backgroundColor: theme.surface.subtle },
+        ":hover": { backgroundColor: theme.surface.subtle },
+      },
+      warning: {
+        backgroundColor: theme.warning.surface,
       },
     },
   },
+});
+
+export const routeText = style({
+  display: "grid",
+  gap: 2,
+  flex: "1 1 180px",
+  minWidth: 0,
+  overflowWrap: "anywhere",
+  fontSize: 13,
+});
+
+export const routeTitleRow = style({
+  display: "flex",
+  alignItems: "center",
+  flexWrap: "wrap",
+  gap: 6,
+});
+
+export const routePath = style({
+  color: theme.text.secondary,
+  fontSize: 12,
+  overflowWrap: "anywhere",
+});
+
+export const routeActions = style({
+  display: "flex",
+  alignItems: "center",
+  flexWrap: "wrap",
+  gap: 6,
 });

@@ -48,7 +48,7 @@ interface RestoreFlowOptions {
 }
 
 type RestoreFlowProps = Omit<RestoreViewProps,
-  "disabled" | "dragging" | "onRestoreAnother" | "onPickBundle" | "onPickIdentity" | "onPickCodex" | "onOpenKeyModal"
+  "disabled" | "dragging" | "onRestoreAnother" | "onPickBundle" | "onPickIdentity" | "onPickCodex" | "onOpenKeyModal" | "onOpenSync"
 >;
 
 const editing: RestorePhase = { status: "editing" };
@@ -96,7 +96,7 @@ export function useRestoreFlow({
     setSavedPhase({ source, phase: next });
   }
 
-  function resetForHandoff() {
+  function resetInputs() {
     setDestination("");
     setProjectSelection(undefined);
     setReferenceSelection(undefined);
@@ -138,7 +138,10 @@ export function useRestoreFlow({
 
   function showRestored(report: RestoreReport, combinedReport?: RestoreReport) {
     setPhase({ status: "restored", report, combinedReport });
-    if (!report.providers) rememberSyncDestination(report.destination, report.workspaces);
+    const codex = report.providers
+      ? report.providers.find(provider => provider.agent === "codex")
+      : report.agent === "claude-code" ? undefined : report;
+    if (codex) rememberSyncDestination(codex.destination, codex.workspaces);
   }
 
   const viewProps: RestoreFlowProps = {
@@ -228,5 +231,5 @@ export function useRestoreFlow({
     onReset: () => setPhase(editing),
   };
 
-  return { viewProps, resetForHandoff };
+  return { viewProps, resetInputs };
 }

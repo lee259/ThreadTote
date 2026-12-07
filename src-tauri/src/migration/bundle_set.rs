@@ -137,7 +137,11 @@ pub fn export_set(
         &output,
         bundle::export_recipient(recipient)?.as_ref(),
     )?;
-    Ok(json!({"bundle": output, "providers": results}))
+    Ok(json!({
+        "bundle": output,
+        "providers": results,
+        "bundle_bytes": fs::metadata(&output).ok().map(|metadata| metadata.len()),
+    }))
 }
 
 pub(super) fn providers(reader: &mut bundle::BundleReader) -> Result<Option<Vec<Agent>>> {

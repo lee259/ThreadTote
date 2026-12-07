@@ -454,7 +454,7 @@ fn cli_exports_a_bundle_the_desktop_backend_can_restore() -> migration::Result<(
     assert_eq!(preview["files"], json!(["shared/skills/take/SKILL.md"]));
     let bundle = fixture.home.join("by-cli.age");
     assert!(!bundle.exists());
-    fixture.ok(&[
+    let exported = fixture.ok(&[
         "export",
         "--skill",
         "take",
@@ -465,6 +465,7 @@ fn cli_exports_a_bundle_the_desktop_backend_can_restore() -> migration::Result<(
         "--output",
         "by-cli.age",
     ]);
+    assert_eq!(exported["bundle_bytes"], fs::metadata(&bundle)?.len());
 
     let dest = fixture.home.join("by-desktop");
     let report = migration::restore(bundle.clone(), Some(key.clone()), dest.clone(), None)?;
@@ -790,6 +791,19 @@ fn restores_two_workspaces_and_relinks_selected_files() -> migration::Result<()>
             format!("{}\n{}\n", records[0], records[1]),
         )?;
         sessions.push(relative);
+    }
+    let scanned = fixture.ok(&["inventory"]);
+    for session in &sessions {
+        assert_eq!(
+            scanned["session_sizes"][session],
+            fs::metadata(fixture.codex.join(session))?.len()
+        );
+        let root = scanned["session_locations"][session]["git_root"]
+            .as_str()
+            .expect("fixture workspace");
+        assert!(scanned["workspace_object_sizes"][root]
+            .as_u64()
+            .is_some_and(|bytes| bytes > 0));
     }
     let selection = [
         "--project",

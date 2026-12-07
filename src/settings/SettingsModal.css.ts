@@ -35,4 +35,3 @@ export const updateRow = style({
   borderTop: `1px solid ${theme.border.subtle}`,
   padding: "12px 14px",
 });
-export const sectionHeading = style([label, { margin: "0 0 6px" }]);

@@ -3,7 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, Pick, RestoreReport, SessionVerification, SyncReport, UpdateDownloadProgress, UpdateStatus } from "./protocol";
+import type { ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, Pick, RestoreReport, SavedBundle, SessionVerification, SyncReport, UpdateDownloadProgress, UpdateStatus } from "./protocol";
 
 const t = (message: string) => translate(currentLanguage(), message);
 const pickers: Record<Pick, () => Promise<string | null>> = {
@@ -47,11 +47,11 @@ export const desktop: Desktop = {
   previewExportSet: (selections, recipient) => invoke<ExportPreview>("preview_export_set", { selections, recipient }),
   async saveExport(selection, approvedPlan, recipient) {
     const output = await pickExportPath(recipient);
-    return output ? invoke<{ bundle: string }>("save_export", { selection, approvedPlan, recipient, output }) : null;
+    return output ? invoke<SavedBundle>("save_export", { selection, approvedPlan, recipient, output }) : null;
   },
   async saveExportSet(selections, approvedPlan, recipient) {
     const output = await pickExportPath(recipient);
-    return output ? invoke<{ bundle: string }>("save_export_set", { selections, approvedPlan, recipient, output }) : null;
+    return output ? invoke<SavedBundle>("save_export_set", { selections, approvedPlan, recipient, output }) : null;
   },
   bundleEncrypted: (bundle) => invoke<boolean>("bundle_encrypted", { bundle }),
   async generateKey() {

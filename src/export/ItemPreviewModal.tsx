@@ -1,6 +1,7 @@
 import * as styles from "./ItemPreviewModal.css";
 import { useLanguage } from "../i18n/i18n";
 import { Modal, Stack, Text } from "@mantine/core";
+import { useReducedMotion } from "@mantine/hooks";
 import { useState } from "react";
 import type { CategoryKey } from "./selection";
 import type { ItemPreview } from "../tauri/protocol";
@@ -79,6 +80,7 @@ export function ItemPreviewModal({ preview, onClose }: {
   onClose: () => void;
 }) {
   const { t, errorText } = useLanguage();
+  const transitionDuration = useReducedMotion() ? 0 : 120;
   return (
     <Modal
       opened={Boolean(preview)}
@@ -88,7 +90,7 @@ export function ItemPreviewModal({ preview, onClose }: {
       centered
       size="lg"
       radius={12}
-      transitionProps={{ duration: 120 }}
+      transitionProps={{ duration: transitionDuration }}
     >
       {preview && (
         <Stack gap="xs">

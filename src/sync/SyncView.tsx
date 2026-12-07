@@ -1,5 +1,6 @@
 import { pill } from "../shared/appearance.css";
 import * as styles from "./SyncView.css";
+import * as stage from "../shared/MigrationStage.css";
 import { useLanguage } from "../i18n/i18n";
 import { Alert, Button, Checkbox, NativeSelect } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
@@ -31,8 +32,10 @@ export interface SyncViewProps {
   rollback?: SyncRollback;
   onHistory: () => void;
   onRollback: (operation: string, plan?: string) => void;
+  onCancelRollback: () => void;
   codexBin?: string;
   disabled: boolean;
+  dragging: boolean;
   onPickBundle: () => void;
   onPickDestination: () => void;
   onPickIdentity: () => void;
@@ -40,6 +43,7 @@ export interface SyncViewProps {
   onOpenKeyModal: () => void;
   onPreview: () => void;
   onApply: () => void;
+  onBackToRestore: () => void;
 }
 
 export function SyncView({
@@ -50,9 +54,10 @@ export function SyncView({
   syncPreview,
   syncResult,
   syncError,
-  workspaces, options, onOptionsChange, history, historyError, rollback, onHistory, onRollback,
+  workspaces, options, onOptionsChange, history, historyError, rollback, onHistory, onRollback, onCancelRollback,
   codexBin,
   disabled,
+  dragging,
   onPickBundle,
   onPickDestination,
   onPickIdentity,
@@ -60,6 +65,7 @@ export function SyncView({
   onOpenKeyModal,
   onPreview,
   onApply,
+  onBackToRestore,
 }: SyncViewProps) {
   const { t, errorText } = useLanguage();
   const [backupOpen, setBackupOpen] = useState(false);
@@ -91,15 +97,12 @@ export function SyncView({
   const configuration = (syncPreview ?? syncResult)?.configuration;
   return (
     <section className="view-shell" aria-label={t("Sync sessions")}>
-      <header className="view-head">
-        <div className="view-head-copy">
-          <h1>{t("Sync sessions")}</h1>
-          <p className="view-subtitle">{t("Currently supports Codex bundles and restore folders.")}</p>
-        </div>
-      </header>
-
-      <div className="flow-scroll">
-        <div className="flow-container">
+      <div className={stage.body}>
+        <div className={`${stage.stage} ${stage.taskPanel} ${stage.taskContent}`}>
+          <header className={stage.intro}>
+            <h1 tabIndex={-1} className={stage.heading} ref={syncPreview || syncResult || syncError ? undefined : syncHeading}>{t("Sync sessions")}</h1>
+            <p className={stage.metadata}>{t("Currently supports Codex bundles and restore folders.")}</p>
+          </header>
           <RouteCard
             bundlePath={bundlePath}
             bundleEncrypted={bundleEncrypted}
@@ -109,6 +112,7 @@ export function SyncView({
             destinationKind="sync"
             identityPath={identityPath}
             disabled={disabled}
+            dragging={dragging}
             onPickBundle={onPickBundle}
             onPickDestination={onPickDestination}
             onPickIdentity={onPickIdentity}
@@ -215,7 +219,7 @@ export function SyncView({
                             conflict_skipped: "Conflict. Existing file kept.",
                           }[item.status])}</p>
                           {error && <p className={styles.syncChangeError} role="alert">{errorText(error.reason)}</p>}
-                          <details><summary>{t("View configuration")}</summary><pre className="item-preview-text">{item.preview}</pre></details>
+                          <details className={stage.detail}><summary className={stage.disclosure}>{t("View configuration")}</summary><pre className="item-preview-text">{item.preview}</pre></details>
                         </li>
                       );
                     })}
@@ -225,16 +229,22 @@ export function SyncView({
             </div>
           </div>}
           {syncDestination && <HistoryPanel history={history} error={historyError} rollback={rollback} onHistory={onHistory}
-            onRollback={onRollback} disabled={disabled} />}
+            onRollback={onRollback} onCancelRollback={onCancelRollback} disabled={disabled} />}
         </div>
       </div>
       <footer className="stage-footer">
-        <div className="stage-footer-content">
-          {syncPreview && canWriteSync && (
-            <span className="stage-footer-note">
+        <div className={stage.taskFooter}>
+          <div>
+            <Button variant="subtle" size="compact-sm" disabled={disabled} onClick={onBackToRestore}>{t("Back to move in")}</Button>
+            {syncPreview && canWriteSync ? <p className={stage.metadata}>
               {t("Close any Codex instance using this folder before confirming.")}
-            </span>
-          )}
+            </p> : !syncPreview && !syncResult && !canPreview && <p className={stage.metadata}>
+              {!bundlePath && !syncDestination ? t("Choose a bundle and an existing restore folder to preview changes.")
+                : !bundlePath ? t("Select a .zip or .age migration bundle")
+                  : bundleEncrypted && !identityPath ? t("Select the matching private key to preview.")
+                    : t("Choose a previously restored folder")}
+            </p>}
+          </div>
           <div className="stage-footer-actions">
             {showConfirmAction ? (
               <>

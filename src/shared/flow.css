@@ -1,135 +1,4 @@
 /* Restore & Sync Flow Views */
-.flow-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 18px 20px 24px;
-  scroll-padding-top: 16px;
-  scrollbar-width: thin;
-}
-
-.flow-container {
-  max-width: 800px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-/* RouteCard */
-.route-section {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.route-slot-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.route-slot-title {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-
-.route-slot-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-}
-
-.route-slot-body {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.route-slot-file {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.route-slot-name {
-  font-size: 13.5px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.route-slot-path {
-  font-size: 11.5px;
-  color: var(--ink-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.route-slot-empty {
-  font-size: 12px;
-  color: var(--ink-muted);
-}
-
-/* Key Bar */
-.key-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  padding: 10px 14px;
-  border: 1px solid var(--warning);
-  border-radius: var(--radius-md);
-  background: var(--warning-soft);
-}
-
-.key-bar[data-ready] {
-  border-color: var(--border-subtle);
-  background: var(--bg-surface);
-}
-
-.key-bar-info {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  flex: 1;
-}
-
-.key-bar-text {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.key-bar-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-}
-
-.key-bar-path,
-.key-bar-hint {
-  font-size: 12px;
-  color: var(--ink-secondary);
-  overflow-wrap: anywhere;
-}
-
-.key-bar-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
 
 /* CLI Strip */
 .cli-strip {
@@ -196,15 +65,6 @@
   letter-spacing: -0.01em;
 }
 
-.stage-dest-banner {
-  padding: 8px 12px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-  font-size: 12px;
-  color: var(--ink-secondary);
-  overflow-wrap: anywhere;
-}
-
 .metric-pills {
   display: flex;
   flex-wrap: wrap;
@@ -219,8 +79,8 @@
 .stage-footer {
   flex-shrink: 0;
   border-top: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
-  padding: 10px 20px;
+  background: var(--bg-surface);
+  padding: 12px 20px;
 }
 
 .stage-footer-content {
@@ -248,7 +108,6 @@
 }
 
 @media (max-width: 740px) {
-  .flow-scroll,
   .stage-footer {
     padding-inline: 16px;
   }
@@ -261,12 +120,18 @@
   gap: 6px;
   padding: 0;
   border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink-primary);
   font: inherit;
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.disclosure-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .mono-file-list {

@@ -1,50 +1,64 @@
 import { style } from "@vanilla-extract/css";
-import { recipe } from "@vanilla-extract/recipes";
 import { theme } from "../shared/theme.css";
 
-export const panel = recipe({
-  base: {
-    display: "grid",
-    gap: 6,
-    padding: "6px 8px",
-    color: theme.text.secondary,
-    fontSize: 12,
-  },
-  variants: {
-    available: {
-      true: {
-        backgroundColor: theme.accent.surface,
-        borderRadius: theme.radius.small,
-      },
-    },
-  },
+export const row = style({
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: "10px 16px",
 });
 
-export const message = style({ margin: 0, overflowWrap: "anywhere" });
-export const availableMessage = style([message, { color: theme.accent.text, fontWeight: 600 }]);
+export const info = style({
+  minWidth: 0,
+  flex: 1,
+  display: "grid",
+  gap: 2,
+});
+
+export const title = style({
+  margin: 0,
+  color: theme.text.primary,
+  fontSize: 13,
+  fontWeight: 600,
+});
+
+export const message = style({
+  margin: 0,
+  color: theme.text.muted,
+  fontSize: 12,
+  lineHeight: 1.4,
+  overflowWrap: "anywhere",
+});
+
+export const availableMessage = style([message, { color: theme.accent.text, fontWeight: 550 }]);
 export const error = style([message, { color: theme.danger.text }]);
 
 export const actions = style({
   display: "flex",
   alignItems: "center",
+  gap: 6,
+  flexShrink: 0,
+});
+
+export const progressPanel = style({
+  display: "grid",
+  gap: 8,
+});
+
+export const progressLabel = style({
+  display: "flex",
+  alignItems: "center",
   justifyContent: "space-between",
-  gap: 4,
-  minWidth: 0,
+  gap: 12,
 });
 
-export const progressLabel = style([actions, { fontVariantNumeric: "tabular-nums" }]);
-
-export const check = style({
-  paddingInline: 2,
+export const progressMeta = style({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 6,
   color: theme.text.secondary,
-  ":hover": { backgroundColor: theme.surface.hover },
-});
-
-export const install = style({
-  minWidth: 0,
-  flex: 1,
-  paddingInline: 4,
   fontSize: 12,
+  fontVariantNumeric: "tabular-nums",
 });
 
 export const track = style({ backgroundColor: theme.border.subtle });
