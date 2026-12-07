@@ -46,7 +46,7 @@ if ((Get-Item $app).VersionInfo.ProductVersion -ne $source.Version.ToString()) {
 $old = Start-Process -FilePath $app -PassThru
 Write-Host "Running ThreadTote v$($source.Version), PID $($old.Id)"
 
-function Find-UpdateButton($process) {
+function Find-WindowButton($process, [string[]]$names) {
     $process.Refresh()
     if ($process.MainWindowHandle -eq [IntPtr]::Zero) { return }
     $window = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
@@ -56,7 +56,7 @@ function Find-UpdateButton($process) {
     )
     $buttons = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
     foreach ($button in $buttons) {
-        if ($button.Current.IsEnabled -and $button.Current.Name -in @('Install update', 'Update')) {
+        if ($button.Current.IsEnabled -and $button.Current.Name -in $names) {
             return $button
         }
     }
@@ -71,9 +71,18 @@ function Get-WindowNames($process) {
 }
 
 $deadline = (Get-Date).AddSeconds(70)
+$settingsOpened = $false
 do {
-    $button = Find-UpdateButton $old
+    $button = Find-WindowButton $old @('Install update', 'Update')
     if ($button) { break }
+    # Newer source builds expose the update offer from the Settings dialog.
+    if (!$settingsOpened -and (Get-WindowNames $old) -contains "New version $targetVersion") {
+        $settings = Find-WindowButton $old @('Settings')
+        if ($settings) {
+            $settings.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $settingsOpened = $true
+        }
+    }
     Start-Sleep -Seconds 1
 } until ((Get-Date) -ge $deadline)
 if (!$button) {
