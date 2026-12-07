@@ -150,7 +150,7 @@ fn preview_session(path: &Path) -> Result<Value> {
     let mut line = Vec::new();
     reader.read_until(b'\n', &mut line)?;
     let meta: Value = serde_json::from_slice(&line)?;
-    let (_, cwd) = session_meta_record(path, &meta)?;
+    let (_, cwd) = session_meta_record(&meta)?;
 
     let mut message = None;
     loop {

@@ -268,6 +268,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Plain bundle · .zip": "普通搬家包 · .zip",
   "Explicit files: {0}": "{0} 个显式文件",
   "Sessions without a matching work directory: {0}. Their originals will be archived.": "{0} 个会话的工作目录无法映射，恢复后只保留原档。",
+  "Sessions with mismatched IDs: {0}. Their originals will be archived.": "{0} 个会话的文件名与记录 ID 不一致，恢复后只保留原档。",
   "Archive-only sessions": "仅保留原档的会话",
   "Change project": "改选项目",
   "Include project": "一并迁移项目",

@@ -55,9 +55,11 @@ pub(super) fn verify_sessions(
         let mut files = BTreeMap::<_, Vec<_>>::new();
         for path in discover(&codex, &SESSION_ROOTS, true)? {
             let file = disk_file(dest, &format!("codex/{path}"))?;
-            if let Ok((id, cwd)) = session_meta(&file) {
-                files.entry(id).or_default().push((path, file, cwd));
-            }
+            let (id, cwd) = match session_meta(&file) {
+                Ok((id, cwd)) if super::session_id_matches(&file, &id) => (id, cwd),
+                _ => continue,
+            };
+            files.entry(id).or_default().push((path, file, cwd));
         }
 
         // Keep the app server's indexes and logs out of both the live and restored Codex homes.

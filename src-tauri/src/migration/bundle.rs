@@ -2,7 +2,7 @@
 use super::{
     claude, configuration, hash_copy, is_rollout, memory, parent, parts, references,
     split_absolute, validate_names, workspace::Project, Agent, Result, ARTIFACT_ROOTS,
-    SESSION_ROOTS,
+    CODEX_ARCHIVE_ONLY_FORMAT, SESSION_ROOTS,
 };
 use age::{secrecy::ExposeSecret, x25519};
 use serde::{Deserialize, Serialize};
@@ -242,7 +242,7 @@ impl BundleReader {
         let manifest: Manifest = serde_json::from_reader(header)?;
         if !matches!(
             (manifest.agent, manifest.format),
-            (Agent::Codex, 1..=3) | (Agent::ClaudeCode, 4..=6)
+            (Agent::Codex, 1..=3 | CODEX_ARCHIVE_ONLY_FORMAT) | (Agent::ClaudeCode, 4..=6)
         ) {
             return Err("Unsupported bundle version".into());
         }
@@ -290,9 +290,9 @@ impl BundleReader {
                 ["knowledge", _, _] => {
                     manifest.format >= 3 && manifest.knowledge.contains_key(name)
                 }
-                ["reconnect", "dependencies.json"] => manifest.format == 3,
+                ["reconnect", "dependencies.json"] => codex && manifest.format >= 3,
                 ["configuration", rest @ ..] if codex => {
-                    manifest.format == 3 && configuration::supported(rest)
+                    manifest.format >= 3 && configuration::supported(rest)
                 }
                 ["configuration", super::claude_profile::USER_CONFIG] => {
                     manifest.format == 6 && entry.bytes <= configuration::LIMIT

@@ -95,6 +95,7 @@ export interface ExportPreview {
     cwd: string;
     status: "pending_native_verification" | "archive_only";
     suggested_project: string | null;
+    reason?: string | null;
   }[];
 }
 

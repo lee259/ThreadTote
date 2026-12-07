@@ -46,6 +46,7 @@ use workspace::{
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SESSION_ROOTS: [&str; 2] = ["sessions", "archived_sessions"];
 const ARTIFACT_ROOTS: [&str; 2] = ["attachments", "generated_images"];
+const CODEX_ARCHIVE_ONLY_FORMAT: u32 = 7;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
@@ -414,10 +415,13 @@ fn session_meta(file: &Path) -> Result<(String, String)> {
     let mut line = String::new();
     BufReader::new(fs::File::open(file)?).read_line(&mut line)?;
     let record: Value = serde_json::from_str(&line)?;
-    session_meta_record(file, &record)
+    session_meta_record(&record)
 }
 
-fn session_meta_record(file: &Path, record: &Value) -> Result<(String, String)> {
+fn session_meta_record(record: &Value) -> Result<(String, String)> {
+    if record["type"] != "session_meta" {
+        return Err("The session does not start with session metadata".into());
+    }
     let entry = &record["payload"];
     let id = entry["id"].as_str().ok_or("Session ID is missing")?;
     uuid::Uuid::parse_str(id)?;
@@ -425,15 +429,13 @@ fn session_meta_record(file: &Path, record: &Value) -> Result<(String, String)> 
         .as_str()
         .filter(|cwd| split_absolute(cwd).is_some())
         .ok_or("The session has no absolute working directory")?;
-    if record["type"] != "session_meta"
-        || !file
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|name| name.ends_with(&format!("-{id}.jsonl")))
-    {
-        return Err("Session file name, type, or ID does not match".into());
-    }
     Ok((id.into(), cwd.into()))
+}
+
+fn session_id_matches(file: &Path, id: &str) -> bool {
+    file.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(&format!("-{id}.jsonl")))
 }
 
 fn skill_directory(root: &Path, name: &str) -> Result<PathBuf> {
@@ -473,6 +475,7 @@ struct Selected {
     projects: Vec<PathBuf>,
     knowledge: BTreeMap<String, String>,
     codex: PathBuf,
+    codex_has_mismatched_sessions: bool,
 }
 
 fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> {
@@ -500,6 +503,7 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
     let mut knowledge = BTreeMap::new();
     let mut files = BTreeMap::new();
     let mut claude_ids = BTreeSet::new();
+    let mut codex_has_mismatched_sessions = false;
     for name in chosen.sessions {
         if is_claude {
             let file = disk_file(&codex, &name)?;
@@ -514,7 +518,8 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
             return Err(format!("Unsupported session path: {name}").into());
         }
         let file = disk_file(&codex, &name)?;
-        session_meta(&file)?;
+        let (id, _) = session_meta(&file)?;
+        codex_has_mismatched_sessions |= !session_id_matches(&file, &id);
         files.insert(format!("original/{name}"), file);
     }
     for name in chosen.artifacts {
@@ -568,7 +573,12 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
                 "shared/skills",
             )
         };
-        for entry in WalkDir::new(&skill).follow_links(false) {
+        // Installed Node dependencies can be recreated from the portable package files.
+        for entry in WalkDir::new(&skill)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|entry| entry.depth() == 0 || entry.file_name() != "node_modules")
+        {
             let entry = entry?;
             if entry.path_is_symlink() {
                 return Err(
@@ -602,6 +612,7 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
         projects,
         knowledge,
         codex,
+        codex_has_mismatched_sessions,
     })
 }
 
@@ -634,7 +645,7 @@ pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) 
             relative.map(|_| &mut metadata),
         )?;
         if let Some(relative) = relative {
-            let (id, cwd) = session_meta_record(file, &serde_json::from_slice(&metadata)?)?;
+            let (id, cwd) = session_meta_record(&serde_json::from_slice(&metadata)?)?;
             sessions.push((relative, id, cwd));
         }
         if let Some(relative) = name.strip_prefix(claude::ORIGINAL) {
@@ -752,6 +763,7 @@ pub fn export(
         Agent::ClaudeCode if selected.files.contains_key(claude_profile::STAGED_MCP) => 6,
         Agent::ClaudeCode if selected.files.keys().any(contains_claude_library) => 5,
         Agent::ClaudeCode => 4,
+        Agent::Codex if selected.codex_has_mismatched_sessions => CODEX_ARCHIVE_ONLY_FORMAT,
         Agent::Codex
             if !workspaces.is_empty()
                 || selected.files.keys().any(|name| {
@@ -936,7 +948,7 @@ fn rewrite_session(
     references: Option<&references::Targets>,
 ) -> Result<(String, bool)> {
     let (id, cwd) = session_meta(source)?;
-    if map(&cwd).is_none() {
+    if !session_id_matches(source, &id) || map(&cwd).is_none() {
         return Ok((id, false));
     }
     fs::create_dir_all(parent(target))?;

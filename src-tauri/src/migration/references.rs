@@ -202,8 +202,9 @@ impl Targets {
             let Some(line) = lines.next().transpose()? else {
                 continue;
             };
-            let (id, _) =
-                session_meta_record(Path::new(session_path), &serde_json::from_str(&line)?)?;
+            let (id, _) = session_meta_record(&serde_json::from_str(&line)?)?;
+            let mapped =
+                super::session_id_matches(Path::new(session_path), &id) && native.contains(&id);
             let mut paths = BTreeSet::new();
             for line in lines {
                 let Ok(mut record) = serde_json::from_str::<Value>(&line?) else {
@@ -215,7 +216,6 @@ impl Targets {
                 });
             }
             references.extend(paths.into_iter().map(|source| {
-                let mapped = native.contains(&id);
                 let target = mapped.then(|| self.destination(&source)).flatten();
                 json!({"session_id": id, "source": source, "target": target,
                     "status": if !mapped { "archive_only" } else if target.is_some() { "linked" } else { "missing" }})

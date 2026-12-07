@@ -675,7 +675,10 @@ describe("桌面迁移", () => {
     api.previewExport
       .mockResolvedValueOnce({
         ...plan,
-        session_plan: [{ id: "a", path: session, cwd: path, status: "archive_only", suggested_project: path }],
+        session_plan: [
+          { id: "a", path: session, cwd: path, status: "archive_only", suggested_project: path },
+          { id: "b", path: "sessions/b.jsonl", cwd: path, status: "archive_only", suggested_project: null, reason: "session_id_mismatch" },
+        ],
       })
       .mockResolvedValueOnce({ ...plan, project: path });
     render(<DesktopApp />);
@@ -685,7 +688,8 @@ describe("桌面迁移", () => {
     await user.click(screen.getByRole("tab", { name: "工作区" }));
     expect(screen.getByText("续接需要工作区")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "预览搬家包" }));
-    await screen.findByText(/恢复后只保留原档/);
+    await screen.findByText(/1 个会话的工作目录无法映射/);
+    expect(screen.getByText(/1 个会话的文件名与记录 ID 不一致/)).toBeTruthy();
     expect(api.saveExport).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "一并迁移项目 example-project" }));
     await screen.findByText("Git 项目范围");

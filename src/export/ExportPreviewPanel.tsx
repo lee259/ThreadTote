@@ -140,6 +140,8 @@ function ProviderExportDetails({ plan, disabled, onIncludeProject }: {
 }) {
   const { t } = useLanguage();
   const archiveOnly = plan.session_plan?.filter(item => item.status === "archive_only") ?? [];
+  const mismatchedSessions = archiveOnly.filter(item => item.reason === "session_id_mismatch");
+  const unmatchedDirectories = archiveOnly.length - mismatchedSessions.length;
   const suggestedProjects = Array.from(new Set(archiveOnly.flatMap(
     item => item.suggested_project ? [item.suggested_project] : [],
   )));
@@ -150,7 +152,10 @@ function ProviderExportDetails({ plan, disabled, onIncludeProject }: {
         <div className={previewStyles.reviewAttention}>
           <div className={inlineNote({ tone: "warning" })}>
             <IconAlertTriangle size={15} />
-            <span>{t("Sessions without a matching work directory: {0}. Their originals will be archived.", archiveOnly.length)}</span>
+            <span>
+              {unmatchedDirectories > 0 && <>{t("Sessions without a matching work directory: {0}. Their originals will be archived.", unmatchedDirectories)}{" "}</>}
+              {mismatchedSessions.length > 0 && t("Sessions with mismatched IDs: {0}. Their originals will be archived.", mismatchedSessions.length)}
+            </span>
           </div>
           <PreviewFileGroup label={t("Archive-only sessions")} paths={archiveOnly.map(item => item.path)} collapsible />
           {suggestedProjects.length > 0 && (
