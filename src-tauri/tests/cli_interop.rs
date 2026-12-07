@@ -1735,6 +1735,9 @@ fn migrates_claude_code_with_original_session_identity_and_selected_profile_file
     let session = format!("projects/source/{id}.jsonl");
     let archive_id = "abc5d32f-3aed-4b5e-affe-b9791385c835";
     let archive = format!("projects/elsewhere/{archive_id}.jsonl");
+    let missing_cwd_id = "153e3240-2f89-4bf3-8ba7-603f89d1f356";
+    let missing_cwd_session = format!("projects/source/{missing_cwd_id}.jsonl");
+    let missing_cwd = project.join("local-only");
     fs::create_dir_all(&nested)?;
     fs::write(nested.join("CLAUDE.md"), "project instructions\n")?;
     git_fixture(
@@ -1776,6 +1779,9 @@ fn migrates_claude_code_with_original_session_identity_and_selected_profile_file
         profile.join(&archive),
         format!("{}\n", record(archive_id, &fixture.home.join("unmapped"))),
     )?;
+    fs::create_dir(&missing_cwd)?;
+    let missing_cwd_original = format!("{}\n", record(missing_cwd_id, &missing_cwd));
+    fs::write(profile.join(&missing_cwd_session), &missing_cwd_original)?;
     let profile = profile.to_str().unwrap();
     let inventory = fixture.ok(&[
         "inventory",
@@ -1815,6 +1821,8 @@ fn migrates_claude_code_with_original_session_identity_and_selected_profile_file
             &session,
             "--session",
             &archive,
+            "--session",
+            &missing_cwd_session,
             "--project",
             project.to_str().unwrap(),
             "--guidance",
@@ -1826,7 +1834,8 @@ fn migrates_claude_code_with_original_session_identity_and_selected_profile_file
     fs::rename(project, fixture.home.join("offline-project"))?;
     let preview = fixture.ok(&["restore", "claude.zip", "--dest", "claude restored"]);
     assert_eq!(preview["native_candidates"], json!([id]));
-    assert_eq!(preview["archive_only"], json!([archive_id]));
+    assert_eq!(preview["archive_only"], json!([archive_id, missing_cwd_id]));
+    assert!(!fixture.home.join("claude restored").exists());
     assert!(preview["claude_sessions"]
         .as_array()
         .unwrap()
@@ -1835,6 +1844,17 @@ fn migrates_claude_code_with_original_session_identity_and_selected_profile_file
     let restored = fixture.restore("claude.zip", "claude restored");
     let destination = fixture.home.join("claude restored");
     assert_eq!(restored["agent"], "claude-code");
+    assert_eq!(restored["native_candidates"], preview["native_candidates"]);
+    assert_eq!(restored["archive_only"], preview["archive_only"]);
+    assert_eq!(
+        fs::read_to_string(
+            destination
+                .join("original/claude")
+                .join(&missing_cwd_session)
+        )?,
+        missing_cwd_original
+    );
+    assert!(!destination.join("project/local-only").exists());
     assert_eq!(
         fs::read_to_string(destination.join("original/claude").join(&session))?,
         original

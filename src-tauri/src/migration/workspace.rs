@@ -292,7 +292,19 @@ fn snapshot(
     ))
 }
 
-pub(super) fn restore_project(stage: &Path, project: Option<&Project>) -> Result<()> {
+pub(super) fn restore_workspaces(
+    stage: &Path,
+    primary: Option<&Project>,
+    additional: &[Project],
+) -> Result<()> {
+    restore_project(stage, primary)?;
+    for (index, project) in additional.iter().enumerate() {
+        restore_project(&stage.join(workspace_prefix(index + 1)), Some(project))?;
+    }
+    Ok(())
+}
+
+fn restore_project(stage: &Path, project: Option<&Project>) -> Result<()> {
     let bundle = stage.join("git/project.bundle");
     let extra = stage.join("worktree");
     let Some(project) = project else {

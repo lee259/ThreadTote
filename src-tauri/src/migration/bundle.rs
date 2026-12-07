@@ -230,9 +230,9 @@ pub(super) fn open(mut bundle: fs::File, key: Option<PathBuf>) -> Result<BundleR
 }
 
 impl BundleReader {
-    pub(super) fn verify<'a>(
+    pub(super) fn verify(
         self,
-        stage_for: impl Fn(&Manifest, &[&str]) -> Option<&'a Path>,
+        mut stage_for: impl FnMut(&Manifest, &[&str]) -> Result<Option<PathBuf>>,
     ) -> Result<VerifiedBundle> {
         let mut archive = self.0;
         let header = archive.by_name("manifest.json")?;
@@ -309,7 +309,7 @@ impl BundleReader {
             if data.size() != entry.bytes {
                 return Err(format!("File size does not match: {name}").into());
             }
-            let (checksum, bytes) = if let Some(stage) = stage_for(&manifest, &path) {
+            let (checksum, bytes) = if let Some(stage) = stage_for(&manifest, &path)? {
                 let target = stage.join(name);
                 fs::create_dir_all(parent(&target))?;
                 let mut out = fs::File::options()

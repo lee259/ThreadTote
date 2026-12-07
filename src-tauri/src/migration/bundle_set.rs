@@ -207,6 +207,7 @@ pub(super) fn restore(
             &dest.join(slug(agent)),
             id.clone(),
             member_stage.as_ref(),
+            parent(&dest),
             BTreeMap::new(),
             None,
             Some(agent),

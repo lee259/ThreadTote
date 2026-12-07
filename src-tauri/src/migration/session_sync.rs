@@ -109,7 +109,7 @@ pub fn sync_with_options(
     let bundle::VerifiedBundle { manifest, .. } = reader.verify(|manifest, path| {
         let needed = matches!(path, ["original", group, ..] if SESSION_ROOTS.contains(group))
             || options.merge_configuration && matches!(path, ["configuration", ..]);
-        (codex_destination && manifest.agent == Agent::Codex && needed).then_some(input.as_path())
+        Ok((codex_destination && manifest.agent == Agent::Codex && needed).then(|| input.clone()))
     })?;
     if manifest.agent != Agent::Codex || !codex_destination {
         return Err("Session sync currently supports Codex restores and bundles".into());

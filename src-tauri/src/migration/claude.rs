@@ -256,6 +256,8 @@ pub(super) fn plan(
     archive: &mut ZipArchive<File>,
     manifest: &Manifest,
     projects: &continuation::ProjectPaths,
+    dest: &Path,
+    workspace_stage: Option<&Path>,
 ) -> Result<Vec<Session>> {
     let mut ids = BTreeSet::new();
     let mut sessions = Vec::new();
@@ -271,7 +273,8 @@ pub(super) fn plan(
         sessions.push(Session {
             id,
             source: name.into(),
-            cwd: mapped_cwd(&data.cwd, projects, &manifest.source_os),
+            cwd: mapped_cwd(&data.cwd, projects, &manifest.source_os)
+                .filter(|cwd| working_directory_exists(cwd, dest, workspace_stage)),
             resume_command: None,
         });
     }
@@ -323,6 +326,19 @@ fn native_path(cwd: &Path, id: &str) -> Result<PathBuf> {
         .join(format!("{id}.jsonl")))
 }
 
+fn working_directory_exists(cwd: &Path, dest: &Path, workspace_stage: Option<&Path>) -> bool {
+    let directory = match cwd.strip_prefix(dest) {
+        Ok(relative) => {
+            let Some(stage) = workspace_stage else {
+                return false;
+            };
+            stage.join(relative)
+        }
+        Err(_) => cwd.to_path_buf(),
+    };
+    directory.is_dir() && directory.canonicalize().is_ok_and(|path| path == directory)
+}
+
 pub(super) fn restore(
     stage: &Path,
     dest: &Path,
@@ -336,10 +352,7 @@ pub(super) fn restore(
         let Some(cwd) = item.cwd.as_deref() else {
             continue;
         };
-        let directory = cwd
-            .strip_prefix(dest)
-            .map_or_else(|_| cwd.to_path_buf(), |relative| stage.join(relative));
-        if !directory.canonicalize().is_ok_and(|path| path == directory) || !directory.is_dir() {
+        if !working_directory_exists(cwd, dest, Some(stage)) {
             item.cwd = None;
             continue;
         }

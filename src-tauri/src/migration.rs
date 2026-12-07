@@ -40,7 +40,7 @@ pub use reconnect::{check_reconnection, dependency_inventory};
 pub use session_sync::{sync_sessions, sync_with_options, SyncOptions};
 pub use session_verification::verify_restored_sessions;
 use workspace::{
-    git, restore_project, snapshot_projects, workspace_prefix, Project, WorkspaceSnapshots,
+    git, restore_workspaces, snapshot_projects, workspace_prefix, Project, WorkspaceSnapshots,
 };
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -1149,7 +1149,16 @@ pub fn restore_with_relinks(
         }.into());
     }
     let stage = approved_plan.is_some().then(|| tempdir_in(&base)).transpose()?;
-    let report = restore_member(reader, &dest, plan_id, stage.as_ref(), relinks, linked.as_ref(), None)?;
+    let report = restore_member(
+        reader,
+        &dest,
+        plan_id,
+        stage.as_ref(),
+        &base,
+        relinks,
+        linked.as_ref(),
+        None,
+    )?;
     if let Some(stage) = stage {
         publish_restore(&stage, &dest)?;
     }
@@ -1161,15 +1170,38 @@ fn restore_member(
     dest: &Path,
     plan_id: String,
     stage: Option<&TempDir>,
+    scratch_parent: &Path,
     relinks: BTreeMap<String, PathBuf>,
     linked: Option<&linked_project::Checkout>,
     expected: Option<Agent>,
 ) -> Result<Value> {
-
+    let mut preview_workspace = None;
     let VerifiedBundle {
         manifest,
         mut archive,
-    } = reader.verify(|_, _| stage.map(TempDir::path))?;
+    } = reader.verify(|manifest, path| {
+        if let Some(stage) = stage {
+            return Ok(Some(stage.path().to_path_buf()));
+        }
+        let workspace_entry = matches!(
+            path,
+            ["git" | "worktree", ..] | ["workspaces", _, "git", ..]
+        );
+        if manifest.agent != Agent::ClaudeCode || !workspace_entry || manifest.project.is_none() {
+            return Ok(None);
+        }
+        if preview_workspace.is_none()
+            && manifest
+                .files
+                .keys()
+                .any(|name| name.starts_with(claude::ORIGINAL))
+        {
+            preview_workspace = Some(tempdir_in(scratch_parent)?);
+        }
+        Ok(preview_workspace
+            .as_ref()
+            .map(|scratch| scratch.path().to_path_buf()))
+    })?;
     if expected.is_some_and(|agent| agent != manifest.agent) {
         return Err("A provider bundle does not match its listed provider.".into());
     }
@@ -1197,7 +1229,20 @@ fn restore_member(
     };
     let mut claude_sessions = Vec::new();
     let (native_candidates, archive_only) = if is_claude {
-        claude_sessions = claude::plan(&mut archive, &manifest, &projects)?;
+        let workspace_stage = stage
+            .or(preview_workspace.as_ref())
+            .map(|stage| stage.path().canonicalize())
+            .transpose()?;
+        if let Some(root) = &workspace_stage {
+            restore_workspaces(root, manifest.project.as_ref(), &manifest.workspaces)?;
+        }
+        claude_sessions = claude::plan(
+            &mut archive,
+            &manifest,
+            &projects,
+            dest,
+            workspace_stage.as_deref(),
+        )?;
         let (mapped, archived) = claude::session_status(&claude_sessions);
         (mapped.into_iter().map(str::to_owned).collect(), archived.into_iter().map(str::to_owned).collect())
     } else {
@@ -1283,11 +1328,11 @@ fn restore_member(
         report["codex_home"] = json!(codex_home);
     }
     if let Some(stage) = stage {
-        restore_project(stage.path(), manifest.project.as_ref())?;
-        for (index, project) in manifest.workspaces.iter().enumerate() {
-            restore_project(
-                &stage.path().join(workspace_prefix(index + 1)),
-                Some(project),
+        if !is_claude {
+            restore_workspaces(
+                stage.path(),
+                manifest.project.as_ref(),
+                &manifest.workspaces,
             )?;
         }
         let cwd = project_directory.as_deref().unwrap_or(dest);
