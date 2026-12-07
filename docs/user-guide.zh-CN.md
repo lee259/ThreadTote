@@ -1,0 +1,264 @@
+# ThreadTote 使用手册
+
+[English](user-guide.md) · 简体中文
+
+[返回快速上手](../README.zh-CN.md)
+
+> 本手册以当前源码构建为准。如果你安装的是 v0.3.2，请查看 [v0.3.2 使用说明](https://github.com/lee259/ThreadTote/blob/v0.3.2/README.zh-CN.md#桌面端快速上手)。
+
+## 桌面端快速上手
+
+两台设备都安装 ThreadTote。下面以迁移一条在 Git 项目里工作的 Codex 会话为例。新设备需要安装 Codex CLI，才能验证并续接会话。
+
+首次打开默认是英文界面，可在 **Settings → Language** 选择「简体中文」。
+
+1. **在旧设备导出。** 侧栏默认选中两个 Provider。本示例先取消 Claude Code 的勾选，再打开「Codex → 详情」并在「Codex 会话」中勾选要继续的会话。再切到「Git 项目」，点「选择项目」，选中该会话对应的 Git 仓库根目录。点「预览导出内容」，核对后点「保存迁移包」。
+2. **在新设备恢复。** 把保存的 `.zip` 传到新设备。点顶部「导入」，再点「选择文件」选中 ZIP，再点「设置位置」指定一个新的恢复目录。点「预览恢复内容」，然后点「确认恢复」。
+3. **在终端接着工作。** 恢复完成后点「用 Codex 验证」。在已验证的会话旁点「复制续用命令」，把命令粘贴到新设备的终端并运行。
+
+如果 App 找不到 Codex，点「选择 Codex CLI」手动指定可执行文件。若预览标记会话为「仅保留原档」，回到导出页补选它对应的 Git 项目。会话需要能映射到恢复后的工作目录，才能生成续用命令。
+
+新设备已有 Git 仓库时，可在恢复页点「关联已有 Git 仓库」，CLI 则在预览和确认命令中都加上 `--existing-project /path/to/checkout`。它关联迁移包的首个工作区，要求目标仓库的 HEAD 与包内基准提交一致。续用命令进入已有仓库，来源端的文件和未提交改动保存在新恢复目录的 `project/`，目标仓库的文件和暂存区保留原样。
+
+普通 ZIP 中的会话和 Git 历史可直接读取。迁移敏感内容时，在新设备打开「接收密钥」生成密钥，把公钥交给旧设备并导出加密的 `.age` 包。恢复时在新设备选对应的私钥。
+
+## 安装
+
+**Apple Silicon Mac（arm64）** 可通过 Homebrew 安装 CLI：
+
+```sh
+brew install lee259/threadtote/threadtote
+threadtote --version
+```
+
+桌面端和独立 CLI 可从 [v0.3.2 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.3.2) 下载，两者可以互读迁移包。
+
+- **macOS 桌面端**下载 `ThreadTote-0.3.2-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
+- **Windows 桌面端**运行 `ThreadTote-0.3.2-windows-x64-setup.exe`，安装到当前用户。
+- **macOS CLI** 下载 `threadtote-0.3.2-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`。也可以把 `threadtote` 移到 `PATH` 中使用。
+
+下载安装包无需 Node.js 或 Rust。迁移 Git 项目时需要本机 Git。续接会话时，请在新设备安装对应的 Agent。Release 同时提供 `SHA256SUMS`，可用 `shasum -a 256` 计算下载文件的摘要，与清单核对。
+
+### macOS 首次打开
+
+本预览版的桌面端和 CLI 使用临时签名，尚未使用 Developer ID 签名或经过 Apple 公证。
+
+1. 从本仓库的 Release 下载并核对 SHA-256，再尝试启动。
+2. 如果 macOS 仅提示无法验证开发者，且你确认信任来源，可按 [Apple 的单次允许说明](https://support.apple.com/zh-cn/102445) 在「系统设置 → 隐私与安全性」中选择「仍要打开」。如果系统报告文件已损坏或含有恶意软件，请停止安装。
+3. 如果下载的二进制无法运行，可以按下文从源码构建。
+
+## CLI 快速上手
+
+从当前源码构建 CLI 后，在交互式终端运行 `threadtote` 或 `threadtote tui`，用方向键和空格选择导出、导入或同步。Provider 默认全选，核对后一次保存成一个迁移包。组合包恢复后，每个 Provider 有各自的子目录。下面的子命令仍可用于 JSON 自动化。
+
+下面的命令适用于 v0.3.0 或从当前源码构建的 CLI。已安装 v0.2.0 的用户可参考 [v0.2.0 使用说明](https://github.com/lee259/ThreadTote/blob/v0.2.0/README.zh-CN.md#cli-快速上手)。
+
+在旧设备运行 `threadtote inventory`，从输出的 `sessions` 复制要搬的路径。把下面的示例路径换成你的会话路径和 Git 仓库根目录。
+
+```sh
+threadtote inventory
+threadtote export --session 'sessions/rollout-…jsonl' \
+  --project '/path/to/git-project'
+# 确认预览内容后，复制预览的 plan_id。
+threadtote export --session 'sessions/rollout-…jsonl' \
+  --project '/path/to/git-project' --apply EXPORT_PLAN_ID --output move.zip
+```
+
+把 `move.zip` 传到新设备。第一条命令只预览恢复范围，第二条才写入新的恢复目录。
+
+```sh
+threadtote restore move.zip --dest restored
+threadtote restore move.zip --dest restored --apply RESTORE_PLAN_ID
+threadtote verify restored
+```
+
+用恢复预览的 `plan_id` 替换 `RESTORE_PLAN_ID`。如果提示计划已失效，请重新预览并确认变化。验证会在隔离环境读取会话历史。要继续工作，从 `verified[].resume_command` 复制对应命令并在新设备运行，按 Codex 提示登录或配置模型服务。
+
+需要加密时，运行 `keygen` 并把输出的 `recipient` 值传给导出设备。
+
+```text
+threadtote keygen --identity migration.key
+threadtote export --skill my-skill --recipient AGE_PUBLIC_KEY
+threadtote export --skill my-skill --recipient AGE_PUBLIC_KEY --apply EXPORT_PLAN_ID --output move.age
+threadtote restore move.age --identity migration.key --dest restored
+threadtote restore move.age --identity migration.key --dest restored --apply RESTORE_PLAN_ID
+```
+
+可用 `--session`、`--artifact`、`--skill`、`--guidance` 和 `--project` 明确选取内容。选中项目后可通过 `--project-file` 加入指定未跟踪文件。会话和附件参数使用相对于 Codex 用户目录的路径。用 `threadtote export --help` 查看完整参数。成功结果为 JSON，错误写入标准错误并返回非零状态。
+
+- 导出预览的 `session_plan` 标出仅归档的会话，并在找到 Git 根目录时给出 `suggested_project`。可将该路径传给 `--project` 重新预览。
+- 恢复结果的 `project_directory`、`codex_home` 和 `continue_command` 指向恢复出的环境。运行 `verify` 后，从 `verified[].resume_command` 取得对应会话的续用命令。Windows 上在 PowerShell 中运行这些命令。
+- 验证失败、同步部分写入失败或同步后的验证无法完成时，CLI 保留 JSON 报告并返回退出码 `3`。仅归档或同步有冲突时，查看报告中的逐项结果。
+
+### 迁移 Codex 本地记忆
+
+桌面端在「导出工作环境 → 记忆」里选择文件并按需预览。CLI 的 `inventory` 列出路径和大小，`preview-memory PATH` 显示指定文件的内容。用 `--memory` 可以选单个文件或整个记忆库。包含私密记忆时，建议在导出预览和写包两步都加上 `--recipient` 加密。
+
+```sh
+threadtote inventory
+threadtote preview-memory memories_v2/memory_summary.md
+threadtote export --memory memories_v2
+threadtote export --memory memories_v2 --apply EXPORT_PLAN_ID --output memory.zip
+threadtote restore memory.zip --dest restored
+threadtote restore memory.zip --dest restored --apply RESTORE_PLAN_ID
+threadtote verify-memories restored
+```
+
+v1 和 v2 分别放在隔离的 `codex/` 目录中。未选择摘要或摘要格式不兼容时，选中的文件保留在 `original/memory/` 下。验证会用新建的隔离 Codex 会话读取摘要，无需向模型发送请求。要开新会话用上指定版本的记忆，可从桌面端或 CLI 报告中复制启动命令。该命令启用对应记忆库的读取，并关闭新会话的记忆生成。记忆里如果引用了旧设备的路径，使用对应资料前请核对路径。[Codex 记忆设置](https://learn.chatgpt.com/docs/customization/memories)
+
+记忆包采用格式 2，两台设备都要使用支持记忆包的构建。新构建也能打开已有的格式 1 迁移包。
+
+### 恢复 Codex 工作环境
+
+用 `--project` 选首个 Git 工作区，其余用可重复的 `--workspace`。用 `--knowledge PATH` 加入外部知识文件，用 `--configuration PATH` 选取相对于 Codex 用户目录的配置文件。桌面端可在「Git 项目」和「配置」中完成同样的选择。
+
+```sh
+threadtote export --project /work/one --workspace /work/two \
+  --knowledge /notes/guide.md --configuration config.toml \
+  --configuration agents/reviewer.toml
+threadtote export --project /work/one --workspace /work/two \
+  --knowledge /notes/guide.md --configuration config.toml \
+  --configuration agents/reviewer.toml --apply EXPORT_PLAN_ID --output work.zip
+threadtote restore work.zip --dest restored
+threadtote restore work.zip --dest restored --apply RESTORE_PLAN_ID
+threadtote configuration restored activate
+threadtote configuration restored activate --apply CONFIG_PLAN_ID
+threadtote configuration restored rollback
+threadtote configuration restored rollback --apply ROLLBACK_PLAN_ID
+```
+
+- 会话和附件分别用 `--session`、`--artifact` 选取。恢复报告列出会话里的本地图片和 Markdown 文件链接，也支持选中 Markdown 文档里的相对链接。已打包的引用会重绑，原会话记录和改写前的文档会保留。缺失文件可在恢复预览中点「重新关联文件」，CLI 则在预览和确认命令都加上 `--relink 'SOURCE=FILE'`。
+- 首个仓库恢复到 `project/`，其他仓库恢复到 `workspaces/N/project/`，分别保留分支和已跟踪文件的改动。`--project-file` 用于选择首个仓库的未跟踪文件。带多工作区、知识文件或配置的包使用格式 3，新构建也能读取已有的格式 1 和 2。
+- 之后也可以在桌面端的「导入并恢复」页打开已有恢复目录，再启用或回滚配置。配置会先放到 `configuration/`。导出前可用 `preview-configuration PATH` 查看可移植副本。常用偏好和 profile 按白名单筛选，自定义 Agent 保留名称、指令和基础模型选项，规则文件保留供检查。恢复后可预览并确认启用到隔离的 Codex 目录。同名冲突会跳过，回滚只移除 ThreadTote 启用且之后未修改的副本。[Codex 配置](https://learn.chatgpt.com/docs/config-file/config-basic) · [自定义 Agent](https://learn.chatgpt.com/docs/agent-configuration/subagents) · [规则](https://learn.chatgpt.com/docs/agent-configuration/rules)
+
+启用或回滚配置后，用恢复出的 Codex 目录启动新的 Codex 进程。引用重绑覆盖受支持的本地图片和 Markdown 链接，其他历史正文和链接格式按原样保留。
+
+### 在 Codex 中使用 CLI
+
+[ThreadTote Skill](../skills/threadtote/SKILL.md) 可以帮你找会话、预览导出或恢复，并找到对应的续用命令。先安装 CLI，再在要使用的项目目录里运行下面的命令，把路径替换为 ThreadTote 的本地仓库路径。
+
+```sh
+gh skill install /path/to/threadtote threadtote --from-local --agent codex --scope project
+```
+
+在 Codex 里试一句：`$threadtote 帮我导出这个 Git 项目的 Codex 会话，先给我看预览。`
+
+在 macOS 上，如果 CLI 和桌面端版本都支持交接，运行 `threadtote open move.zip` 会打开「导入并恢复」并选好本机的迁移包。你也可以让 Skill 执行这一步，接着在 App 里选恢复目录、预览并确认。
+
+## 续接 Claude Code 会话
+
+用户级 Markdown 规则、命令和子 Agent 可以在「配置」中选择，CLI 可重复使用 `--configuration PATH`，例如 `rules/team.md`、`commands/review.md`、`agents/reviewer.md`。文件按原相对路径恢复到隔离的 Claude Code 配置目录。包含这些文件的包需要两端都使用支持这些选项的 ThreadTote 版本。
+
+使用 Claude Code 时，请在两台设备上都安装 ThreadTote v0.3.0 或更新版本。在桌面端侧栏选择「Claude Code」，选中会话并加入建议的 Git 工作区。也可以选中用户级的 `CLAUDE.md` 和 Skill。项目级指令和 Skill 随 Git 内容一起恢复，未跟踪文件可另外选入。
+
+```sh
+threadtote inventory --agent claude-code
+threadtote export --agent claude-code --session SESSION_PATH --project /work/example --guidance --skill my-skill
+threadtote export --agent claude-code --session SESSION_PATH --project /work/example --guidance --skill my-skill --apply PLAN_ID --output claude.zip
+threadtote restore claude.zip --dest restored
+threadtote restore claude.zip --dest restored --apply RESTORE_PLAN_ID
+threadtote verify restored
+```
+
+`SESSION_PATH` 使用 `inventory` 返回的路径。若来源端用了自定义配置目录，可设置 `CLAUDE_CONFIG_DIR` 或在盘点和导出时传入 `--claude-home PATH`。恢复时自动识别包所属的 Agent。从桌面端复制对应会话的续接命令，或使用 CLI 报告中的 `claude_sessions[].resume_command`。命令会进入映射后的工作目录，用隔离的 `restored/claude` 配置目录启动 Claude Code。按需在接收端登录或配置模型服务。CLI 的 `verify` 检查本地文件，运行续接命令后才会在 Claude Code 中打开会话。
+
+原始记录保存在 `original/claude/`，无法映射到有效目录的会话会归档。现已覆盖本地顶层会话、Git 工作区、指令、选定的用户 Skill、自动记忆和可移植偏好。凭证和工具连接在接收端配置。子 Agent 会话、附件重绑和增量同步仍待支持。
+
+迁移自动记忆时，在「自动记忆」里选择 Markdown 文件（含 `MEMORY.md`），并加入对应的 Git 工作区。CLI 可用 `--memory projects/PROJECT_KEY/memory` 选择整份记忆，也可重复传入盘点结果里的文件路径。用 `--agent claude-code preview-memory PATH` 查看内容。恢复后，匹配的笔记会写到隔离配置目录中对应工作区的默认记忆位置，原始文件同时保留。无法匹配的记忆只归档。自定义记忆目录需要在接收端另行配置。
+
+迁移可移植偏好时，在「配置」里选择 `settings.json`，或使用 `--configuration settings.json`。CLI 可用 `--agent claude-code preview-configuration settings.json` 预览。可迁移的用户偏好包括支持的模型名、推理强度、延伸思考、自动记忆、转圈提示及耗时显示。该选项会过滤 Hooks、权限审批、环境变量、模型服务配置和设备专属路径。Git 已跟踪的项目设置随工作区快照恢复。[Claude Code 会话存储与续接](https://code.claude.com/docs/en/how-claude-code-works) · [Claude Code Skills](https://code.claude.com/docs/en/skills)
+
+## 重连 Codex 工具
+
+在来源端导出时勾选「包含 Codex 重连清单」。CLI 可先运行 `threadtote dependencies --project /work/example` 检查，再在导出的预览和确认命令中加上 `--include-dependencies`。清单包含插件名、市场名及本机识别到的版本、MCP 服务及环境变量名称、Hook 事件。命令、URL、凭证和脚本都不会进入清单。
+
+在接收端，从恢复结果打开「Codex 重连清单」，或运行 `threadtote reconnect restored`。将 `CODEX_HOME` 指向恢复目录下的 `codex`，从可信市场重装插件，用 `codex mcp add` 配置 MCP 服务并按需登录，核对原 Hook 后在 Codex 用 `/hooks` 审查并授权。点击「检查目标配置」可刷新本地状态。网络连通性和工具授权请在 Codex 中验证。[插件](https://learn.chatgpt.com/docs/plugins) · [MCP](https://learn.chatgpt.com/docs/extend/mcp) · [Hooks](https://learn.chatgpt.com/docs/hooks)
+
+## 手动同步已有恢复目录
+
+同步会话目前适用于 Codex 迁移包和恢复目录。
+
+首次导入时正常恢复到新目录。来源电脑继续工作后，重新导出所选会话，把迁移包交给接收电脑。在接收端打开「同步会话」，选择或沿用上次的恢复目录，先预览，再确认。
+
+- 相同的会话跳过。目标历史是来源历史的前缀时，先备份目标会话，再更新同一个会话文件。
+- 只在来源存在且能映射工作目录的会话会新增。目标领先或两边各自续写时保留目标，预览会标出原因。
+- 确认时重新检查迁移包和目标历史。写入后用本机 Codex 读取历史，验证失败会在结果里显示。
+
+确认前请关闭使用该恢复目录的 Codex。早期版本生成的恢复目录缺少项目路径记录，后续同步该项目的会话时，请在来源端同时选中 Git 项目，让迁移包提供路径映射。
+
+```text
+threadtote sync next.zip --dest restored
+threadtote sync next.zip --dest restored --apply PLAN_ID
+```
+
+`PLAN_ID` 使用预览输出的 `plan_id`。加密包仍要提供 `--identity`。
+
+可以按恢复报告中的工作区筛选会话。CLI 的工作区编号从 0 开始。「同时将便携配置合并到隔离 Codex 目录」可把明确导出的设置、自定义 Agent 和规则补到隔离的 Codex 目录，保留同路径的目标文件。该选项作用于整个隔离环境，Git 文件和历史不在同步范围内。
+
+```sh
+threadtote sync next.zip --dest restored --workspace 0 --merge-configuration
+threadtote sync next.zip --dest restored --workspace 0 --merge-configuration --apply PLAN_ID
+threadtote history restored
+threadtote rollback-sync restored OPERATION_ID
+threadtote rollback-sync restored OPERATION_ID --apply ROLLBACK_PLAN_ID
+```
+
+部分写入失败时，重新预览再重试。桌面端可在「恢复记录」预览回滚。只有文件仍与当时写入的内容一致，回滚才会恢复备份或移除该次操作新增的文件。
+
+## Codex 恢复范围
+
+恢复结果按选择放在 `project`、`codex`、`original` 和 `shared/skills` 下。原始会话保留原样，能够映射项目目录的会话另生成一份 Codex 可读候选。使用恢复出的 Codex 环境时，把 `CODEX_HOME` 指向恢复目录下的 `codex`。报告在 `restore-report.json`，含待验证的候选会话、归档会话和需要补建的 Skill 链接。
+
+验证会在临时 Codex 目录中启动本机 Codex App Server，直接读取候选会话的历史，并报告读取成功、读取失败和仅保留原档的会话。此操作无需发送模型请求。CLI 可用 `verify --codex-bin /path/to/codex` 指定本机 Codex CLI。
+
+独立环境首次使用时，按 Codex 提示登录。需要继续推送项目时，在恢复出的 Git 仓库中配置远端。
+
+Codex 迁移包会恢复到新的隔离目录。受支持的本地图片和 Markdown 引用可按上文重新关联。Git 项目快照不包含子模块、其他本地分支和工作树。
+
+## 更新 ThreadTote
+
+- **桌面端**启动时会自动检查更新，也可以在侧栏左下角手动检查。发现新版后点「更新」，ThreadTote 会下载、验签、安装并重启。如果已安装的旧版仍通过 DMG 更新，先用 DMG 手动装一次支持应用内更新的版本。
+- **CLI** 通过 Homebrew 安装的版本运行 `brew upgrade lee259/threadtote/threadtote`。通过发行压缩包独立安装的版本运行 `threadtote update` 检查更新，或运行 `threadtote update --apply` 安装更新。
+
+桌面端的应用内更新适用于 Apple Silicon Mac 和 Windows x64，读取 GitHub 的最新稳定发行版。Windows 的当前用户 NSIS 安装器会关闭 ThreadTote、安装更新并重新启动应用。独立安装的 macOS CLI 更新包会按发行版中的 `SHA256SUMS` 核对。
+
+### 构建签名桌面发行包
+
+两个平台和后续发行版都使用 `src-tauri/updater.pub` 里的公钥。运行 `pnpm build:desktop:release` 时，将公钥内容放入 `TAURI_UPDATER_PUBLIC_KEY`，将配对的私钥内容或文件路径放入 `TAURI_SIGNING_PRIVATE_KEY`。私钥设有密码时再设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
+
+推送到 `main` 时，Verify 会使用正式公钥构建并测试 Windows 安装器，产物名为 `windows-x64-release-installer`。下载产物后，可在本机通过 `pnpm exec tauri signer sign --app-version <版本> <安装器>` 生成 Tauri 的 `.sig`，并用 `TAURI_SIGNING_PRIVATE_KEY_PATH` 指定本地私钥文件。
+
+把两个平台的 `release/bundle/release-assets` 产物放到同一个目录，从仓库根目录运行 `pnpm build:desktop:manifest <产物目录>`，生成同时包含两个平台的 `latest.json`。将清单、DMG、macOS 更新包、Windows 的 `ThreadTote-<version>-windows-x64-setup.exe` 以及两份更新签名 `.sig` 上传到对应的 `v<version>` 发行版。资产齐全后再发布，应用会从 GitHub 的最新稳定发行版读取清单。
+
+## 开发与构建
+
+需要 Node.js、pnpm、Rust 和 [Tauri 平台构建依赖](https://v2.tauri.app/start/prerequisites/)。在 Windows x64 上运行 `pnpm build:desktop --bundles nsis` 可从源码生成安装包。
+
+```text
+pnpm install --frozen-lockfile
+pnpm start
+pnpm run build:desktop
+```
+
+前端依赖锁定在 `pnpm-lock.yaml`，Rust 依赖锁定在 `src-tauri/Cargo.lock`。运行 `pnpm start` 可以本地调试，运行 `pnpm run build:desktop` 可以生成本地安装包。
+
+CLI 可单独构建，仅需要 Rust 工具链，无需构建桌面界面。
+
+```text
+cargo build --release --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli --bin threadtote
+```
+
+产物为 `src-tauri/target/release/threadtote`。
+
+## 验证
+
+```text
+pnpm run build
+pnpm test
+cargo test --manifest-path src-tauri/Cargo.toml --locked
+cargo test --manifest-path src-tauri/Cargo.toml --locked --no-default-features --features cli
+```
+
+回归测试覆盖默认空选、显式选取、错误私钥、损坏的迁移包、路径碰撞、跨系统路径映射、Git 暂存区、工作区、Codex 原会话保留，以及 CLI 和桌面迁移核心双向互读。
+
+[产品路线图](roadmap.zh-CN.md) · [MIT 许可证](../LICENSE)

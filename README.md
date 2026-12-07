@@ -4,230 +4,26 @@ English · [简体中文](README.zh-CN.md)
 
 **Switch computers. Pick up the coding task you left open.**
 
-Move a Codex or Claude Code session to another computer with its Git workspace, staged and unstaged changes, and selected skills and memory. Restore the bundle locally, then continue the session in the same agent.
+Move your Codex or Claude Code session with its Git workspace and uncommitted changes. ThreadTote bundles everything locally. You can also include skills and memory.
 
-**[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.3.2/ThreadTote-0.3.2-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.3.2/ThreadTote-0.3.2-windows-x64-setup.exe)** · [Install the CLI](#install)
-
-![Export a session with its workspace, restore the bundle, and copy the resume command](docs/brand/threadtote-session-handoff-en.gif)
-
-1. **Export on the old computer.** Select a session and its Git workspace, then save a local bundle.
-2. **Restore on the new computer.** Preview what will be written and restore to a separate folder.
-3. **Resume the session.** Run the resume command with the corresponding agent installed. Sign in on the receiving computer if prompted.
-
-> **Using a download?** [v0.3.2 desktop and CLI guide](https://github.com/lee259/ThreadTote/tree/v0.3.2#desktop-quick-start). The multi-provider export, redesigned desktop navigation, and Ratatui interface below are in the current source build.
+**[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.3.2/ThreadTote-0.3.2-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.3.2/ThreadTote-0.3.2-windows-x64-setup.exe)**
 
 ## Desktop quick start
 
-Install ThreadTote on both devices. For this walkthrough, use a Codex session that worked in a Git project. The destination needs Codex CLI to verify and resume it.
+Install ThreadTote on both computers and the agent you use on the new computer. Install Git on both if you’re moving a Git workspace.
 
-1. **Export on the old device.** Both providers start selected in the sidebar. For this walkthrough, clear the Claude Code checkbox, open **Codex → Details**, and select the session under **Codex sessions**. Then open the **Git project** tab, click **Choose project**, and select the root folder of that session's Git repository. Click **Preview export**, check the contents, then click **Save bundle**.
-2. **Restore on the new device.** Transfer the saved `.zip` to the new device. Choose **Import** in the top bar, use **Choose file** to select the ZIP, and use **Set location** to set a new restore folder. Click **Preview restore**, then **Confirm restore**.
-3. **Resume in a terminal.** Under **Restore complete**, click **Verify with Codex**. For the verified session, click **Copy resume command**, paste the command into a terminal on the new device, and run it.
+1. **Old computer · Export.** Select your session and its Git workspace in ThreadTote. Preview the contents and save the ZIP.
+2. **New computer · Import.** Open the ZIP in ThreadTote, choose a new folder, and preview and confirm the restore.
+3. **Pick up your session.** Copy the session’s resume command and run it in a terminal on the new computer. For Codex, click **Verify with Codex** first. Sign in to your agent if prompted.
 
-If ThreadTote can't find Codex, click **Choose Codex CLI** and select the executable. If your session is under **Archive-only sessions** in the export preview, go back and include its Git project. A session needs a mapped working directory to be resumable.
+![Export a session with its workspace, restore the bundle, and copy the resume command](docs/brand/threadtote-session-handoff-en.gif)
 
-If the receiving device already has the repository, choose **Link existing checkout** in the restore view, or pass `--existing-project /path/to/checkout` on both CLI restore commands. This links the primary workspace when the existing checkout's HEAD matches the bundled commit. Resume commands open the existing checkout. Incoming project files and uncommitted changes stay in `project/` under the new restore folder, and the existing worktree and index are preserved.
+[Step-by-step guide for v0.3.2](https://github.com/lee259/ThreadTote/tree/v0.3.2#desktop-quick-start) · [macOS first launch](docs/user-guide.md#install)
 
-Anyone with the ZIP can read its contents. For sensitive data, generate a key pair in **Receiving keys** on the new device, send the public key to the old device, and export an encrypted `.age` bundle. On the new device, select the matching private key when restoring.
+## CLI and more
 
-## Install
-
-On **Apple Silicon Macs (arm64)**, install the CLI with Homebrew:
-
-```sh
-brew install lee259/threadtote/threadtote
-threadtote --version
-```
-
-Download the desktop app or the standalone CLI from the [v0.3.2 release](https://github.com/lee259/ThreadTote/releases/tag/v0.3.2). The desktop app and CLI use the same bundle format.
-
-| Download | Install |
-| --- | --- |
-| `ThreadTote-0.3.2-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
-| `ThreadTote-0.3.2-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
-| `threadtote-0.3.2-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable somewhere on your `PATH`. |
-
-ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**.
-
-Download from this repository and compare each file's `shasum -a 256` output with `SHA256SUMS`. The preview binaries have ad hoc signatures and are not notarized. If macOS blocks a trusted, checksum-matched download because it cannot verify the developer, see [Apple's first-launch instructions](https://support.apple.com/en-us/102445) or build from source. Desktop binaries do not require Node.js or Rust. Git is needed to move a repository. Install the corresponding agent on the receiving device to resume a session.
-
-## CLI quick start
-
-With a current source build, run `threadtote` or `threadtote tui` in a terminal to export, import, or sync with keyboard menus. Review the preview and confirm before writing. The terminal provider menu starts with Codex and Claude Code checked and saves the chosen providers into one bundle. A combined restore uses one subfolder per provider. The explicit subcommands below also support JSON automation.
-
-These commands require ThreadTote v0.3.0 or a current source build. For the v0.2.0 binary, follow the [v0.2.0 guide](https://github.com/lee259/ThreadTote/tree/v0.2.0#cli-quick-start).
-
-On the old device, run `threadtote inventory` and copy a path from `sessions`. Replace the example session path and Git project folder below with your own values.
-
-```sh
-threadtote inventory
-threadtote export --session 'sessions/rollout-…jsonl' \
-  --project '/path/to/git-project'
-# Review the preview and copy its plan_id.
-threadtote export --session 'sessions/rollout-…jsonl' \
-  --project '/path/to/git-project' --apply EXPORT_PLAN_ID --output move.zip
-```
-
-Transfer `move.zip` to the new device. Run the first command to preview the restore and the second to write it to a new folder.
-
-```sh
-threadtote restore move.zip --dest restored
-threadtote restore move.zip --dest restored --apply RESTORE_PLAN_ID
-threadtote verify restored
-```
-
-Use the restore preview's `plan_id` for `RESTORE_PLAN_ID`. If ThreadTote asks you to refresh a preview, review the new plan before applying. Copy the matching `verified[].resume_command` and run it in your terminal to continue. Verification reads stored history in isolation. Sign in or configure the session's model provider if Codex prompts you when you resume.
-
-Use repeatable `--session`, `--artifact`, or `--skill` flags to select items. `--project` takes a Git workspace root. `--project-file` takes a relative path to an untracked file in that workspace. Use `--guidance` to include the user-level `AGENTS.md`. For encryption, use `keygen --identity migration.key`, pass its public key with `export --recipient` for both preview and apply, and use `restore --identity` for both steps on the receiving device.
-
-Commands produce JSON. Export previews include `session_plan` with archive-only items and suggested project paths where available. Restore returns the project location and `continue_command`. Exit code 3 means a verification or sync step reported a failure while still returning a JSON report.
-
-### Transfer local Codex memories
-
-In the desktop app, open **Memories** in Export workspace to select and preview files. From the CLI, `inventory` lists paths and sizes, and `preview-memory PATH` shows an individual file. Use `--memory` for a file or a whole store. For a private bundle, supply an encryption recipient with `--recipient` during both export steps.
-
-```sh
-threadtote inventory
-threadtote preview-memory memories_v2/memory_summary.md
-threadtote export --memory memories_v2
-threadtote export --memory memories_v2 --apply EXPORT_PLAN_ID --output memory.zip
-threadtote restore memory.zip --dest restored
-threadtote restore memory.zip --dest restored --apply RESTORE_PLAN_ID
-threadtote verify-memories restored
-```
-
-Restore keeps v1 and v2 separate under the isolated `codex/` directory. Selected files from a store with a missing or unsupported summary go under `original/memory/`. Verification checks the summary with a fresh Codex thread without sending a model request. Copy a store's launch command from the desktop app or CLI report to start a new conversation with that store. The command enables reading and disables generation for the new conversation. Check any paths mentioned in the memory before relying on linked files. [Codex memory settings](https://learn.chatgpt.com/docs/customization/memories)
-
-Use a build that supports memory bundles on both devices. Memory bundles use format 2. Existing format 1 bundles still open in the new build.
-
-### Restore a Codex working environment
-
-Use `--project` for the first Git workspace and repeat `--workspace` for others. Include external documents with `--knowledge PATH` and portable Codex files with `--configuration PATH`. Configuration paths are relative to Codex home. The desktop app offers the same selections under **Git project** and **Configuration**.
-
-```sh
-threadtote export --project /work/one --workspace /work/two \
-  --knowledge /notes/guide.md --configuration config.toml \
-  --configuration agents/reviewer.toml
-threadtote export --project /work/one --workspace /work/two \
-  --knowledge /notes/guide.md --configuration config.toml \
-  --configuration agents/reviewer.toml --apply EXPORT_PLAN_ID --output work.zip
-threadtote restore work.zip --dest restored
-threadtote restore work.zip --dest restored --apply RESTORE_PLAN_ID
-threadtote configuration restored activate
-threadtote configuration restored activate --apply CONFIG_PLAN_ID
-threadtote configuration restored rollback
-threadtote configuration restored rollback --apply ROLLBACK_PLAN_ID
-```
-
-- Export a session with `--session` and its attachments with `--artifact`. Restore reports local image and Markdown file references, including relative links in selected Markdown documents. It rebinds links to included files and keeps original session logs and changed documents. To connect a missing link to a file on the receiving device, add `--relink 'SOURCE=FILE'` to both restore commands or select **Relink file** in the desktop preview.
-- The first repository restores under `project/` and additional repositories under `workspaces/N/project/`. Each keeps its own branch and tracked working changes. `--project-file` selects an untracked file in the first repository. A bundle with multiple workspaces, knowledge, or configuration uses format 3. The new build also reads existing format 1 and 2 bundles.
-- Reopen a restore folder from the desktop **Restore bundle** page to activate or roll back configuration later. Configuration is staged under `configuration/`. Use `preview-configuration PATH` to inspect the portable copy before exporting. Preferences and profiles use an allowlist, and agent definitions keep their identity, instructions, and basic model options. Rules are preserved for review. After restore, preview and confirm activation in the isolated Codex home. Conflicts are skipped, and rollback removes only unchanged files installed by ThreadTote. [Codex configuration](https://learn.chatgpt.com/docs/config-file/config-basic) · [Custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) · [Rules](https://learn.chatgpt.com/docs/agent-configuration/rules)
-
-Start a new Codex process using the restored home after activating or rolling back configuration. Rebinding covers the supported local image and Markdown link fields. Other history text and link formats are preserved as written.
-
-### Use the CLI with Codex
-
-The [ThreadTote skill](skills/threadtote/SKILL.md) guides Codex through selecting sessions, previewing an export or restore, and finding the resume command. Install the CLI first, then install the skill from a local checkout into the project where you want to use it:
-
-```sh
-gh skill install /path/to/threadtote threadtote --from-local --agent codex --scope project
-```
-
-In Codex, try `$threadtote Export the Codex session for this Git project. Show me the preview first.`
-
-On macOS, with a CLI and desktop build that both support bundle handoff, use `threadtote open move.zip` to open **Restore bundle** with the local file selected. The skill can run this when you ask to continue in the desktop app. Choose a new restore folder, preview, and confirm in the app.
-
-## What moves
-
-- **Codex sessions.** Preview the first message before selecting a session. If the destination can map the working directory, you can verify the restored history with Codex and copy a resume command. Sessions without a mapping are preserved as originals.
-- **Git workspace.** Bring the current commit and its reachable history, branch name, staged and unstaged changes, and explicitly selected untracked files.
-- **Skills and files.** Select shared skills, user-level `AGENTS.md`, attachments, and generated files. Use a ZIP bundle or encrypt it with the receiving device's age public key.
-
-Restores use a separate `CODEX_HOME`. Follow any Codex sign-in prompts in that environment, and configure a Git remote if you need to push. Restoring a Codex bundle creates an isolated home. Supported local image and Markdown references can be relinked as described above. The Git snapshot excludes extra branches, worktrees, and submodules.
-
-## Resume a Claude Code session
-
-Include user Markdown rules, commands, and subagents under **Configuration** or repeat `--configuration PATH` with paths such as `rules/team.md`, `commands/review.md`, or `agents/reviewer.md`. Files retain their relative paths in the isolated Claude Code profile. Use a ThreadTote version that supports these items on both devices.
-
-Use ThreadTote v0.3.0 or newer on both devices for Claude Code support. In the desktop app, choose **Claude Code** in the sidebar. Select the session and include its suggested Git workspace. You can also select your user-level `CLAUDE.md` and skills. Project instructions and skills travel with Git. Add any untracked project files you want to include.
-
-```sh
-threadtote inventory --agent claude-code
-threadtote export --agent claude-code --session SESSION_PATH --project /work/example --guidance --skill my-skill
-threadtote export --agent claude-code --session SESSION_PATH --project /work/example --guidance --skill my-skill --apply PLAN_ID --output claude.zip
-threadtote restore claude.zip --dest restored
-threadtote restore claude.zip --dest restored --apply RESTORE_PLAN_ID
-threadtote verify restored
-```
-
-Use a path from `inventory` for `SESSION_PATH`. For a custom source profile, set `CLAUDE_CONFIG_DIR` or pass `--claude-home PATH` to inventory and export. Restore detects the bundle's agent. To continue, copy the per-session resume command from the app or use `claude_sessions[].resume_command` in the CLI report. It starts Claude Code in the mapped project with the isolated `restored/claude` profile. Sign in or configure your model provider on the receiving device. The `verify` command checks local files for Claude Code. Running the resume command opens the conversation.
-
-Original transcripts are kept under `original/claude/`. A transcript without a mapped, available working directory is archived. The Claude Code flow covers local top-level sessions, Git workspaces, instructions, selected user skills, auto memory, and portable preferences. Credentials and tool connections are set up on the receiving device. Subagent transcripts, attachment relinking, and incremental sync remain future work.
-
-For auto memory, select the Markdown files under **Auto memory**, including `MEMORY.md`, and include the matching Git workspace. With the CLI, use `--memory projects/PROJECT_KEY/memory` for the whole store or repeat `--memory` with file paths from inventory. Use `--agent claude-code preview-memory PATH` to review a file. Restore places mapped notes in the receiving workspace's default memory directory inside the isolated profile and keeps originals in the restore folder. A store without a workspace match stays in the originals. Custom memory directory overrides should be configured separately on the receiving device.
-
-For portable preferences, select `settings.json` under **Configuration**, or use `--configuration settings.json` and preview it with `--agent claude-code preview-configuration settings.json`. The restored user file keeps supported model names, effort, extended thinking, auto-memory, spinner tips, and turn duration preferences. Hooks, permission approvals, environment variables, provider configuration, and device-specific paths are omitted from this selection. Project settings that are tracked by Git travel with the workspace snapshot. [Claude Code session storage and resume](https://code.claude.com/docs/en/how-claude-code-works) · [Claude Code skills](https://code.claude.com/docs/en/skills)
-
-## Reconnect Codex tools
-
-On the source device, select **Include Codex reconnect checklist** when exporting. With the CLI, use `threadtote dependencies --project /work/example` to check the inventory and add `--include-dependencies` to the export preview and confirmation. The checklist carries plugin names and marketplaces, locally observed versions, MCP server names and environment variable names, and hook events. It excludes commands, URLs, credentials, and scripts.
-
-On the receiving device, open **Codex reconnect checklist** in the restore results or run `threadtote reconnect restored`. With `CODEX_HOME` set to the restored `codex` directory, reinstall plugins from their trusted marketplaces, configure MCP servers with `codex mcp add` and sign in where needed, then review the original hook and approve it in Codex with `/hooks`. Use **Check destination configuration** to refresh local status. Check network access and tool authorization in Codex. [Plugins](https://learn.chatgpt.com/docs/plugins) · [MCP](https://learn.chatgpt.com/docs/extend/mcp) · [Hooks](https://learn.chatgpt.com/docs/hooks)
-
-## Sync an existing restore
-
-To bring later Codex history to an existing Codex restore, export the relevant sessions again. In the app, open **Sync sessions** and preview the change, or run:
-
-```sh
-threadtote sync next.zip --dest restored
-threadtote sync next.zip --dest restored --apply PLAN_ID
-```
-
-Use the `plan_id` from the preview and close any Codex instance using the destination before applying. For an encrypted bundle, pass `--identity`.
-
-Use the workspace selector to update only its sessions. The CLI takes the zero-based workspace index from `restore-report.json`. **Also merge portable configuration into the isolated Codex home** also copies explicitly exported settings, agents, and rules into the isolated Codex home and keeps existing files with the same path. That option applies to the isolated home as a whole. Git files and history are outside sync's scope.
-
-```sh
-threadtote sync next.zip --dest restored --workspace 0 --merge-configuration
-threadtote sync next.zip --dest restored --workspace 0 --merge-configuration --apply PLAN_ID
-threadtote history restored
-threadtote rollback-sync restored OPERATION_ID
-threadtote rollback-sync restored OPERATION_ID --apply ROLLBACK_PLAN_ID
-```
-
-If a sync partially succeeds, preview again before retrying. In the app, open **Restore history** to preview rollback. Rollback restores the operation's backups or removes files it added when those files still match what it wrote.
-
-## Update ThreadTote
-
-- **Desktop:** ThreadTote checks for updates at launch. Use **Check for updates** in the lower-left sidebar to check again. When a new version appears, choose **Update**. ThreadTote downloads it, verifies the signature, installs it, and restarts. If your installed version still downloads a DMG, install the first release with in-app updates from its DMG once.
-- **CLI:** For Homebrew installations, run `brew upgrade lee259/threadtote/threadtote`. For a standalone CLI installed from the release archive, run `threadtote update` to check or `threadtote update --apply` to install.
-
-In-app desktop updates support Apple Silicon Macs and Windows x64 and follow the latest stable GitHub release. On Windows, the current-user NSIS installer closes ThreadTote, installs the update, and launches it again. Standalone macOS CLI updates verify downloads against the release's `SHA256SUMS`.
-
-### Build a signed desktop release
-
-Use the public updater key in `src-tauri/updater.pub` for both platforms and future releases. Run `pnpm build:desktop:release` with its contents in `TAURI_UPDATER_PUBLIC_KEY` and the matching private key or key file in `TAURI_SIGNING_PRIVATE_KEY`. Use `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` when the key is password-protected.
-
-On pushes to `main`, Verify also builds and smoke-tests a Windows installer with the production public key and uploads it as `windows-x64-release-installer`. The maintainer can download that artifact and create its Tauri `.sig` locally with `pnpm exec tauri signer sign --app-version <version> <installer>`, using `TAURI_SIGNING_PRIVATE_KEY_PATH` for the local private key file.
-
-Collect both hosts' `release/bundle/release-assets` outputs in one folder. From the repository root, run `pnpm build:desktop:manifest <asset-directory>`. The resulting `latest.json` lists both platforms. Upload it with the DMG, the macOS updater archive, the Windows `ThreadTote-<version>-windows-x64-setup.exe`, and both updater `.sig` files to the matching `v<version>` release. Publish the release once all assets are present because the updater reads them from GitHub's latest stable release.
-
-## Build from source
-
-Desktop builds require Node.js, pnpm, Rust, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). To build a Windows x64 installer from source, run `pnpm build:desktop --bundles nsis` on Windows.
-
-```sh
-pnpm install --frozen-lockfile
-pnpm start
-pnpm run build:desktop
-```
-
-The standalone CLI only needs Rust:
-
-```sh
-cargo build --release --locked --manifest-path src-tauri/Cargo.toml \
-  --no-default-features --features cli --bin threadtote
-./src-tauri/target/release/threadtote --version
-```
+- **CLI on Apple Silicon Macs:** `brew install lee259/threadtote/threadtote`. [CLI commands](docs/user-guide.md#cli-quick-start)
+- **Current source build:** Export Codex and Claude Code together in one bundle. Run `threadtote tui` for the interactive terminal interface. [Build from source](docs/user-guide.md#build-from-source)
+- **More ways to migrate:** Encryption, linking an existing checkout, syncing sessions and using the ThreadTote skill. [User guide](docs/user-guide.md)
 
 [Product roadmap](docs/roadmap.md) · [MIT License](LICENSE)
