@@ -2,13 +2,19 @@
 
 English · [简体中文](README.zh-CN.md)
 
-**Resume Codex and Claude Code sessions on another device.** ThreadTote bundles selected sessions with their Git workspaces, skills, memory, and supported settings. Export and restore locally from the desktop app or CLI.
+**Switch computers. Pick up the coding task you left open.**
 
-[Install](#install) · [Desktop quick start](#desktop-quick-start) · [CLI quick start](#cli-quick-start) · [Claude Code](#resume-a-claude-code-session) · [Report an issue](https://github.com/lee259/ThreadTote/issues)
+Move a Codex or Claude Code session to another computer with its Git workspace, staged and unstaged changes, and selected skills and memory. Restore the bundle locally, then continue the session in the same agent.
 
-![Animated overview of choosing a session and copying its resume command on the new device](docs/brand/threadtote-session-handoff-en.gif)
+**[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.3.2/ThreadTote-0.3.2-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.3.2/ThreadTote-0.3.2-windows-x64-setup.exe)** · [Install the CLI](#install)
 
-Claude Code session migration, auto memory, and portable preferences are available in [v0.3.0](https://github.com/lee259/ThreadTote/releases/tag/v0.3.0).
+![Export a session with its workspace, restore the bundle, and copy the resume command](docs/brand/threadtote-session-handoff-en.gif)
+
+1. **Export on the old computer.** Select a session and its Git workspace, then save a local bundle.
+2. **Restore on the new computer.** Preview what will be written and restore to a separate folder.
+3. **Resume the session.** Run the resume command with the corresponding agent installed. Sign in on the receiving computer if prompted.
+
+> **Using a download?** [v0.3.2 desktop and CLI guide](https://github.com/lee259/ThreadTote/tree/v0.3.2#desktop-quick-start). The multi-provider export, redesigned desktop navigation, and Ratatui interface below are in the current source build.
 
 ## Desktop quick start
 
@@ -47,7 +53,7 @@ Download from this repository and compare each file's `shasum -a 256` output wit
 
 ## CLI quick start
 
-Run `threadtote` or `threadtote tui` in a terminal to export, import, or sync with keyboard menus. Review the preview and confirm before writing. The terminal provider menu starts with Codex and Claude Code checked and saves the chosen providers into one bundle. A combined restore uses one subfolder per provider. The explicit subcommands below also support JSON automation.
+With a current source build, run `threadtote` or `threadtote tui` in a terminal to export, import, or sync with keyboard menus. Review the preview and confirm before writing. The terminal provider menu starts with Codex and Claude Code checked and saves the chosen providers into one bundle. A combined restore uses one subfolder per provider. The explicit subcommands below also support JSON automation.
 
 These commands require ThreadTote v0.3.0 or a current source build. For the v0.2.0 binary, follow the [v0.2.0 guide](https://github.com/lee259/ThreadTote/tree/v0.2.0#cli-quick-start).
 

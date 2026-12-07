@@ -2,13 +2,19 @@
 
 [English](README.md) · 简体中文
 
-**跨设备续接 Codex 和 Claude Code 会话。** ThreadTote 可将选定的会话、Git 工作区、Skill、记忆和受支持的设置打包。使用桌面端或 CLI，即可在本地导出和恢复。
+**换台电脑，接着做 Agent 没做完的任务。**
 
-[安装](#安装) · [桌面端快速上手](#桌面端快速上手) · [CLI 快速上手](#cli-快速上手) · [Claude Code](#续接-claude-code-会话)
+把 Codex 或 Claude Code 的原会话、Git 工作区、已暂存和未暂存的改动，以及选中的 Skill 和记忆一起打包。到另一台电脑本地恢复后，用原 Agent 接着做。
 
-![动画示意如何选择会话，并在新设备上复制续接命令](docs/brand/threadtote-session-handoff-zh.gif)
+**[下载 macOS 版（Apple Silicon）](https://github.com/lee259/ThreadTote/releases/download/v0.3.2/ThreadTote-0.3.2-macos-arm64.dmg)** · **[下载 Windows 版（x64）](https://github.com/lee259/ThreadTote/releases/download/v0.3.2/ThreadTote-0.3.2-windows-x64-setup.exe)** · [安装 CLI](#安装)
 
-[v0.3.0](https://github.com/lee259/ThreadTote/releases/tag/v0.3.0) 已支持迁移 Claude Code 会话、自动记忆和可移植偏好。
+![导出会话及其工作区，在新电脑恢复并复制续接命令](docs/brand/threadtote-session-handoff-zh.gif)
+
+1. **旧电脑导出。** 选中会话和对应的 Git 工作区，保存本地迁移包。
+2. **新电脑恢复。** 先核对写入范围，再恢复到独立目录。
+3. **继续原会话。** 用新电脑上的对应 Agent 执行续接命令，按需登录。
+
+> **使用下载安装包？** 请看 [v0.3.2 使用说明](https://github.com/lee259/ThreadTote/blob/v0.3.2/README.zh-CN.md#桌面端快速上手)。下文的多 Provider 一包导出、桌面新导航和 Ratatui 界面需要从当前源码构建。
 
 ## 桌面端快速上手
 
@@ -53,7 +59,7 @@ threadtote --version
 
 ## CLI 快速上手
 
-在交互式终端运行 `threadtote` 或 `threadtote tui`，用方向键和空格选择导出、导入或同步。Provider 默认全选，核对后一次保存成一个迁移包。组合包恢复后，每个 Provider 有各自的子目录。下面的子命令仍可用于 JSON 自动化。
+从当前源码构建 CLI 后，在交互式终端运行 `threadtote` 或 `threadtote tui`，用方向键和空格选择导出、导入或同步。Provider 默认全选，核对后一次保存成一个迁移包。组合包恢复后，每个 Provider 有各自的子目录。下面的子命令仍可用于 JSON 自动化。
 
 下面的命令适用于 v0.3.0 或从当前源码构建的 CLI。已安装 v0.2.0 的用户可参考 [v0.2.0 使用说明](https://github.com/lee259/ThreadTote/blob/v0.2.0/README.zh-CN.md#cli-快速上手)。
 
