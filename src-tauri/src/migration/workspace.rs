@@ -46,6 +46,39 @@ pub(super) fn object_sizes<'a>(roots: impl Iterator<Item = &'a PathBuf>) -> BTre
         .collect()
 }
 
+#[cfg(any(windows, test))]
+fn strip_windows_verbatim(raw: &str) -> String {
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        raw.to_owned()
+    }
+}
+
+fn git_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(raw) = path.to_str() {
+            return PathBuf::from(strip_windows_verbatim(raw));
+        }
+    }
+    path.to_path_buf()
+}
+
+fn git_path_name(path: &Path) -> Result<String> {
+    let raw = path_name(path)?;
+    #[cfg(windows)]
+    {
+        return Ok(strip_windows_verbatim(&raw));
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(raw)
+    }
+}
+
 pub(super) fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let mut git = Command::new("git");
     #[cfg(target_os = "windows")]
@@ -77,7 +110,7 @@ pub(super) fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
         ])
         .arg("--no-replace-objects")
         .arg("-C")
-        .arg(repo)
+        .arg(git_path(repo))
         .args(args)
         .output()
         .map_err(|error| format!("Could not run Git: {error}"))?;
@@ -190,8 +223,11 @@ fn snapshot(
     let status = changes(project)?;
     if include_bundle {
         let bundle = temp.join("project.bundle");
-        git(project, &["bundle", "create", &path_name(&bundle)?, "HEAD"])?;
-        let heads = git(project, &["bundle", "list-heads", &path_name(&bundle)?])?;
+        git(
+            project,
+            &["bundle", "create", &git_path_name(&bundle)?, "HEAD"],
+        )?;
+        let heads = git(project, &["bundle", "list-heads", &git_path_name(&bundle)?])?;
         if heads != format!("{head} HEAD\n").as_bytes() {
             return Err("The project changed during export. Try again.".into());
         }
@@ -272,8 +308,8 @@ pub(super) fn restore_project(stage: &Path, project: Option<&Project>) -> Result
             "--no-checkout",
             "--no-local",
             "--template=",
-            &path_name(&bundle)?,
-            &path_name(&repo)?,
+            &git_path_name(&bundle)?,
+            &git_path_name(&repo)?,
         ],
     )?;
     git(&repo, &["remote", "remove", "origin"])?;
@@ -299,7 +335,7 @@ pub(super) fn restore_project(stage: &Path, project: Option<&Project>) -> Result
     for (file, staged) in [("staged.diff", true), ("unstaged.diff", false)] {
         let patch = stage.join("git").join(file);
         if patch.metadata()?.len() != 0 {
-            let name = path_name(&patch)?;
+            let name = git_path_name(&patch)?;
             let mut args = vec!["apply"];
             if staged {
                 args.push("--index");
@@ -339,4 +375,22 @@ pub(super) fn restore_project(stage: &Path, project: Option<&Project>) -> Result
     }
     fs::remove_dir_all(stage.join("git"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_windows_verbatim;
+
+    #[test]
+    fn strips_windows_verbatim_prefixes_for_git() {
+        assert_eq!(
+            strip_windows_verbatim(r"\\?\C:\Users\runneradmin\AppData\Local\Temp\project"),
+            r"C:\Users\runneradmin\AppData\Local\Temp\project"
+        );
+        assert_eq!(
+            strip_windows_verbatim(r"\\?\UNC\server\share\repo"),
+            r"\\server\share\repo"
+        );
+        assert_eq!(strip_windows_verbatim("/tmp/project"), "/tmp/project");
+    }
 }
