@@ -1589,3 +1589,236 @@ fn restores_claude_memory_by_workspace_and_filters_preferences() -> migration::R
     assert!(!fixture.home.join("archive/claude/projects").exists());
     Ok(())
 }
+
+#[test]
+fn migrates_selected_claude_library_markdown_into_the_isolated_profile() -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    let profile = fixture.home.join("claude-profile");
+    let selected = [
+        (
+            "agents/reviewer.md",
+            "---\nname: reviewer\ndescription: Review a draft\n---\nReview the requested draft.\n",
+        ),
+        ("commands/review.md", "Review the requested document.\n"),
+        ("rules/team/style.md", "Use active voice.\n"),
+    ];
+    for (name, content) in selected.into_iter().chain([
+        ("rules/leave.md", "Unselected rule."),
+        ("agents/token.json", r#"{"token":"fixture"}"#),
+    ]) {
+        let path = profile.join(name);
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(path, content)?;
+    }
+    let profile_arg = profile.to_str().unwrap();
+    let source = ["--agent", "claude-code", "--claude-home", profile_arg];
+    let mut inventory_args = vec!["inventory"];
+    inventory_args.extend(source);
+    let inventory = fixture.ok(&inventory_args);
+    assert_eq!(
+        inventory["configuration"],
+        json!([
+            "agents/reviewer.md",
+            "commands/review.md",
+            "rules/leave.md",
+            "rules/team/style.md"
+        ])
+    );
+
+    let mut preview_args = vec!["preview-configuration", selected[0].0];
+    preview_args.extend(source);
+    assert_eq!(fixture.ok(&preview_args)["text"], selected[0].1);
+
+    let mut export_args = source.to_vec();
+    for (name, _) in selected {
+        export_args.extend(["--configuration", name]);
+    }
+    fixture.export(&export_args, "library.zip");
+    let preview = fixture.ok(&["restore", "library.zip", "--dest", "library"]);
+    assert_eq!(preview["agent"], "claude-code");
+    assert_eq!(
+        preview["selected_files"],
+        json!([
+            "claude/agents/reviewer.md",
+            "claude/commands/review.md",
+            "claude/rules/team/style.md"
+        ])
+    );
+    let destination = fixture.home.join("library/claude");
+    assert!(!destination.exists());
+    fixture.restore("library.zip", "library");
+    for (name, content) in selected {
+        assert_eq!(fs::read_to_string(destination.join(name))?, content);
+    }
+    assert!(!destination.join("agents/token.json").exists());
+    assert!(!destination.join("rules/leave.md").exists());
+    Ok(())
+}
+
+#[test]
+fn interactive_cli_requires_a_terminal_without_affecting_scriptable_commands(
+) -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    for entry in [&[][..], &["tui"][..]] {
+        let result = fixture.cli(entry);
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("Interactive mode needs a terminal")
+        );
+    }
+    assert!(fixture.ok(&["inventory"])["skills"].is_array());
+    Ok(())
+}
+
+#[test]
+fn exports_both_providers_in_one_bundle_and_restores_isolated_profiles() -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    let claude = fixture.home.join("claude-source");
+    fs::create_dir(&claude)?;
+    fs::write(fixture.codex.join("AGENTS.md"), "Codex instructions")?;
+    fs::write(claude.join("CLAUDE.md"), "Claude Code instructions")?;
+    let id = "e3417d2f-71cd-4ce5-945f-16d85085e129";
+    let session = format!("sessions/rollout-2026-12-03T00-00-00-{id}.jsonl");
+    let source = fixture.codex.join(&session);
+    fs::create_dir_all(source.parent().unwrap())?;
+    let meta = json!({ "type": "session_meta", "payload": { "id": id, "cwd": fixture.codex } });
+    fs::write(&source, format!("{meta}\n"))?;
+
+    let pick = |agent: &str| {
+        json!({
+            "agent": agent,
+            "sessions": if agent == "codex" { vec![&session] } else { vec![] },
+            "artifacts": [], "skills": [], "memories": [],
+            "guidance": true, "projectFiles": []
+        })
+    };
+    fs::write(
+        fixture.home.join("selection.json"),
+        serde_json::to_vec(&[pick("codex"), pick("claude-code")])?,
+    )?;
+    let selection = [
+        "--claude-home",
+        claude.to_str().unwrap(),
+        "export-set",
+        "--selection",
+        "selection.json",
+    ];
+    let preview = fixture.ok(&selection);
+    let providers = preview["providers"].as_array().unwrap();
+    assert_eq!(providers.len(), 2);
+    assert_eq!(providers[0]["files"], json!(["claude/CLAUDE.md"]));
+    assert_eq!(
+        providers[1]["files"],
+        json!(["codex/AGENTS.md", format!("original/{session}")])
+    );
+    fs::write(claude.join("CLAUDE.md"), "Updated Claude Code instructions")?;
+    let apply = |plan| {
+        [
+            selection.as_slice(),
+            &["--apply", plan, "--output", "both.zip"],
+        ]
+        .concat()
+    };
+    let stale = fixture.cli(&apply(plan_id(&preview)));
+    assert!(!stale.status.success());
+    assert!(!fixture.home.join("both.zip").exists());
+
+    fixture.ok(&apply(plan_id(&fixture.ok(&selection))));
+    let preview = fixture.ok(&["restore", "both.zip", "--dest", "restored"]);
+    assert!(!fixture.home.join("restored").exists());
+    assert_eq!(preview["providers"].as_array().unwrap().len(), 2);
+    let report = fixture.restore("both.zip", "restored");
+    let dest = fixture.home.join("restored");
+    assert_eq!(
+        fs::read_to_string(dest.join("codex/codex/AGENTS.md"))?,
+        "Codex instructions"
+    );
+    assert_eq!(
+        fs::read_to_string(dest.join("claude-code/claude/CLAUDE.md"))?,
+        "Updated Claude Code instructions"
+    );
+    assert_eq!(migration::load_restore_report(&dest)?, report);
+    for provider in report["providers"].as_array().unwrap() {
+        let folder = Path::new(provider["destination"].as_str().unwrap());
+        let current = migration::load_restore_report(folder)?;
+        assert_eq!(current["destination"], provider["destination"]);
+        assert_eq!(current["agent"], provider["agent"]);
+        assert!(provider["continue_command"]
+            .as_str()
+            .unwrap()
+            .contains(folder.to_str().unwrap()));
+    }
+
+    use std::io::Write;
+    let next_turn = json!({
+        "type": "event_msg",
+        "payload": { "type": "user_message", "message": "New combined bundle content" }
+    });
+    writeln!(
+        fs::OpenOptions::new().append(true).open(source)?,
+        "{next_turn}"
+    )?;
+    let updated = fixture.ok(&selection);
+    fixture.ok(&[
+        selection.as_slice(),
+        &["--apply", plan_id(&updated), "--output", "updated.zip"],
+    ]
+    .concat());
+    let sync = ["sync", "updated.zip", "--dest", "restored/codex"];
+    let target = dest.join("codex/codex").join(&session);
+    let before = fs::read(&target)?;
+    let preview = fixture.ok(&sync);
+    assert_eq!(preview["sessions"][0]["action"], "fast_forward");
+    assert_eq!(fs::read(&target)?, before);
+    let applied = fixture.cli(
+        &[
+            sync.as_slice(),
+            &[
+                "--apply",
+                plan_id(&preview),
+                "--codex-bin",
+                "missing-test-codex",
+            ],
+        ]
+        .concat(),
+    );
+    let result: Value = serde_json::from_slice(&applied.stdout)?;
+    assert_eq!(result["applied"], json!([id]));
+    assert_eq!(result["errors"], json!([]));
+    assert!(fs::read_to_string(&target)?.contains("New combined bundle content"));
+    assert_eq!(
+        fs::read_to_string(dest.join("claude-code/claude/CLAUDE.md"))?,
+        "Updated Claude Code instructions"
+    );
+
+    let key = fixture.ok(&["keygen", "--identity", "receiver.key"]);
+    let recipient = key["recipient"].as_str().unwrap();
+    let encrypted = [selection.as_slice(), &["--recipient", recipient]].concat();
+    let plan = fixture.ok(&encrypted);
+    fixture.ok(&[
+        encrypted.as_slice(),
+        &["--apply", plan_id(&plan), "--output", "both.age"],
+    ]
+    .concat());
+    let restore = [
+        "restore",
+        "both.age",
+        "--identity",
+        "receiver.key",
+        "--dest",
+        "encrypted",
+    ];
+    let preview = fixture.ok(&restore);
+    assert!(!fixture.home.join("encrypted").exists());
+    fixture.ok(&[restore.as_slice(), &["--apply", plan_id(&preview)]].concat());
+    assert!(fixture
+        .home
+        .join("encrypted/claude-code/claude/CLAUDE.md")
+        .is_file());
+    assert!(fixture
+        .home
+        .join("encrypted/codex/codex/AGENTS.md")
+        .is_file());
+    Ok(())
+}

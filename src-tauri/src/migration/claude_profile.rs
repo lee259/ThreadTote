@@ -16,6 +16,19 @@ use zip::ZipArchive;
 pub(super) const SETTINGS: &str = "claude/settings.json";
 pub(super) const MEMORY: &str = "original/claude-memory/";
 const INDEX: &str = "MEMORY.md";
+const LIBRARY_FOLDERS: [&str; 3] = ["agents", "commands", "rules"];
+pub(super) const LIBRARY_LIMIT: u64 = 1024 * 1024;
+
+pub(super) fn library_file(path: &[&str]) -> bool {
+    matches!(path, [folder, files @ ..]
+        if LIBRARY_FOLDERS.contains(folder)
+            && files.last().is_some_and(|name| name.ends_with(".md"))
+            && files.iter().all(|name| !name.starts_with('.')))
+}
+
+pub(super) fn bundle_library_file(path: &[&str]) -> bool {
+    matches!(path, ["claude", relative @ ..] if library_file(relative))
+}
 
 pub(super) fn workspace_key(workspace: &Path) -> Result<String> {
     let listing = super::git(workspace, &["worktree", "list", "--porcelain", "-z"])?;
@@ -82,10 +95,19 @@ fn settings_text(home: &Path) -> Result<String> {
 }
 
 pub(super) fn preview_settings(home: &Path, name: &str) -> Result<Value> {
-    if name != "settings.json" {
-        return Err("Only Claude Code user settings.json is supported".into());
+    let home = home.canonicalize()?;
+    let mut text = if name == "settings.json" {
+        settings_text(&home)?
+    } else if library_file(&parts(name)?) {
+        configuration::read_text(&disk_file(&home, name)?)?
+    } else {
+        return Err("Unsupported Claude Code configuration path".into());
+    };
+    let truncated = text.len() > 64 * 1024;
+    if truncated {
+        text.truncate(text.floor_char_boundary(64 * 1024));
     }
-    Ok(json!({"kind": "text", "text": settings_text(&home.canonicalize()?)?, "truncated": false}))
+    Ok(json!({"kind": "text", "text": text, "truncated": truncated}))
 }
 
 fn memory_files(home: &Path, root: &Path) -> Result<BTreeMap<String, u64>> {
@@ -108,7 +130,7 @@ fn memory_files(home: &Path, root: &Path) -> Result<BTreeMap<String, u64>> {
     Ok(files)
 }
 
-pub(super) fn inventory(home: &Path) -> Result<(BTreeMap<String, u64>, Vec<&'static str>)> {
+pub(super) fn inventory(home: &Path) -> Result<(BTreeMap<String, u64>, Vec<String>)> {
     if !home.is_dir() {
         return Ok((BTreeMap::new(), Vec::new()));
     }
@@ -123,11 +145,11 @@ pub(super) fn inventory(home: &Path) -> Result<(BTreeMap<String, u64>, Vec<&'sta
             }
         }
     }
-    let config = if disk_file(&home, "settings.json").is_ok() {
-        vec!["settings.json"]
-    } else {
-        vec![]
-    };
+    let mut config = super::discover(&home, &LIBRARY_FOLDERS, false)?;
+    config.retain(|name| parts(name).is_ok_and(|path| library_file(&path)));
+    if disk_file(&home, "settings.json").is_ok() {
+        config.push("settings.json".into());
+    }
     Ok((files, config))
 }
 
@@ -154,13 +176,19 @@ pub(super) fn collect(
             return Err("Unsupported Claude Code memory path".into());
         }
     }
-    if !config.is_empty() {
-        if config.iter().any(|name| name != "settings.json") {
-            return Err("Only Claude Code user settings.json is supported".into());
-        }
-        let target = cache.join("claude-settings.json");
-        fs::write(&target, settings_text(home)?)?;
-        files.insert(SETTINGS.to_owned(), target);
+    for name in config {
+        let content = if name == "settings.json" {
+            settings_text(home)?
+        } else if library_file(&parts(&name)?) {
+            configuration::read_text(&disk_file(home, &name)?)?
+        } else {
+            return Err(format!("Unsupported Claude Code configuration path: {name}").into());
+        };
+        let member = format!("claude/{name}");
+        let target = cache.join(&member);
+        fs::create_dir_all(parent(&target))?;
+        fs::write(&target, content)?;
+        files.insert(member, target);
     }
     Ok(())
 }

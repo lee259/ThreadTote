@@ -98,7 +98,13 @@ pub fn sync_with_options(
     }
     let scratch = tempdir()?;
     let input = scratch.path().canonicalize()?.join("input");
-    let reader = bundle::open(fs::File::open(bundle)?, key)?;
+    if report["providers"].is_array() {
+        return Err("Choose the Codex provider folder inside the combined restore.".into());
+    }
+    let mut reader = bundle::open(fs::File::open(bundle)?, key)?;
+    if super::bundle_set::providers(&mut reader)?.is_some() {
+        reader = super::bundle_set::open_member(&mut reader, Agent::Codex)?;
+    }
     let codex_destination = report["agent"] != "claude-code";
     let bundle::VerifiedBundle { manifest, .. } = reader.verify(|manifest, path| {
         let needed = matches!(path, ["original", group, ..] if SESSION_ROOTS.contains(group))

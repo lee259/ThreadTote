@@ -1,16 +1,20 @@
 import * as styles from "./SettingsModal.css";
-import { Modal, SegmentedControl, useMantineColorScheme } from "@mantine/core";
+import { Button, Modal, SegmentedControl, useMantineColorScheme } from "@mantine/core";
 import { useReducedMotion } from "@mantine/hooks";
-import { IconMonitor, IconMoon, IconSettings, IconSun } from "../shared/icons";
+import { IconChevronRight, IconMonitor, IconMoon, IconSettings, IconSun } from "../shared/icons";
+import type { ReactNode } from "react";
 import { useLanguage, type Language } from "../i18n/i18n";
 
 interface SettingsModalProps {
   opened: boolean;
   onClose: () => void;
   onLanguageChange: () => void;
+  onOpenKeys: () => void;
+  disabled: boolean;
+  updates: ReactNode;
 }
 
-export function SettingsModal({ opened, onClose, onLanguageChange }: SettingsModalProps) {
+export function SettingsModal({ opened, onClose, onLanguageChange, onOpenKeys, disabled, updates }: SettingsModalProps) {
   const { language, setLanguage, t } = useLanguage();
   const { colorScheme, setColorScheme } = useMantineColorScheme({ keepTransitions: true });
   const transitionDuration = useReducedMotion() ? 0 : undefined;
@@ -23,8 +27,10 @@ export function SettingsModal({ opened, onClose, onLanguageChange }: SettingsMod
     <Modal
       opened={opened}
       onClose={onClose}
+      closeOnEscape={!disabled}
+      closeOnClickOutside={!disabled}
       title={<span className="modal-title"><IconSettings size={17} />{t("Settings")}</span>}
-      closeButtonProps={{ "aria-label": t("Close settings") }}
+      closeButtonProps={{ "aria-label": t("Close settings"), disabled }}
       centered
       size="md"
       radius={12}
@@ -61,6 +67,16 @@ export function SettingsModal({ opened, onClose, onLanguageChange }: SettingsMod
             }))}
           />
         </div>
+        <div className={styles.row}>
+          <span className={styles.label}>{t("Encryption")}</span>
+          <Button size="compact-sm" variant="subtle" disabled={disabled} rightSection={<IconChevronRight size={14} />} onClick={onOpenKeys}>
+            {t("Receiving keys")}
+          </Button>
+        </div>
+        <section className={styles.updateRow} aria-labelledby="settings-updates">
+          <h2 id="settings-updates" className={styles.sectionHeading}>{t("Updates")}</h2>
+          {updates}
+        </section>
       </div>
     </Modal>
   );

@@ -1,15 +1,23 @@
-use threadtote_desktop::migration::{self, Roots, Selection};
-use threadtote_desktop::update;
-use threadtote_desktop::handoff;
 use clap::{Args, Parser, Subcommand};
 use serde_json::Value;
-use std::{io, path::PathBuf, process::ExitCode};
+use threadtote_desktop::handoff;
+use threadtote_desktop::migration::{self, Roots, Selection};
+use threadtote_desktop::update;
+#[path = "threadtote/tui.rs"]
+mod tui;
+
+use std::{
+    io::{self, IsTerminal},
+    path::PathBuf,
+    process::ExitCode,
+};
 
 #[derive(Parser)]
 #[command(
     name = "threadtote",
     version,
-    about = "Move selected Codex or Claude Code data and Git workspaces. Results are returned as JSON."
+    about = "Move selected Codex or Claude Code data and Git workspaces. Launch without a command for interactive menus.",
+    arg_required_else_help = false
 )]
 struct Cli {
     /// Source agent for inventory and export. Restore detects the agent from the bundle.
@@ -25,11 +33,13 @@ struct Cli {
     #[arg(long, global = true)]
     skills_root: Option<PathBuf>,
     #[command(subcommand)]
-    command: Action,
+    command: Option<Action>,
 }
 
 #[derive(Subcommand)]
 enum Action {
+    /// Open the interactive terminal workflow.
+    Tui,
     /// List items available for export without writing files.
     Inventory,
     /// List local Codex plugin, MCP, and hook dependencies without secrets.
@@ -71,6 +81,17 @@ enum Action {
         #[arg(long, requires = "output", value_name = "PLAN_ID")]
         apply: Option<String>,
         /// Encrypt the bundle with the recipient's public key.
+        #[arg(long)]
+        recipient: Option<String>,
+        #[arg(long, requires = "apply")]
+        output: Option<PathBuf>,
+    },
+    /// Export multiple providers from a JSON array of provider selections.
+    ExportSet {
+        #[arg(long, value_name = "JSON_PATH")]
+        selection: PathBuf,
+        #[arg(long, requires = "output", value_name = "PLAN_ID")]
+        apply: Option<String>,
         #[arg(long)]
         recipient: Option<String>,
         #[arg(long, requires = "apply")]
@@ -190,13 +211,31 @@ impl From<Pick> for Selection {
     }
 }
 
-fn run(cli: Cli) -> migration::Result<Value> {
+fn run(cli: Cli) -> migration::Result<Option<Value>> {
     let roots = || -> migration::Result<Roots> {
         let home = dirs::home_dir().ok_or("Could not locate the home directory")?;
-        Ok(Roots::new(&home).with_overrides(cli.codex_home, cli.skills_root).with_claude_home(cli.claude_home))
+        Ok(Roots::new(&home)
+            .with_overrides(cli.codex_home.clone(), cli.skills_root.clone())
+            .with_claude_home(cli.claude_home.clone()))
     };
-    let choose = |selection: Pick| Selection { agent: cli.agent, ..selection.into() };
-    match cli.command {
+    let choose = |selection: Pick| Selection {
+        agent: cli.agent,
+        ..selection.into()
+    };
+    let action = match cli.command {
+        Some(Action::Tui) | None if io::stdin().is_terminal() && io::stderr().is_terminal() => {
+            return tui::run(roots, cli.agent);
+        }
+        Some(Action::Tui) | None => {
+            return Err(
+                "Interactive mode needs a terminal. Use threadtote --help for scriptable commands."
+                    .into(),
+            );
+        }
+        Some(action) => action,
+    };
+    match action {
+        Action::Tui => unreachable!("The terminal action is handled before JSON commands"),
         Action::Inventory => migration::inventory_for(roots()?, cli.agent),
         Action::Dependencies { projects } => migration::dependency_inventory(roots()?, projects),
         Action::Reconnect { dest } => migration::check_reconnection(dest),
@@ -240,6 +279,25 @@ fn run(cli: Cli) -> migration::Result<Value> {
             output.ok_or("Export path is required")?,
             &plan,
         ),
+        Action::ExportSet {
+            selection,
+            apply,
+            recipient,
+            output,
+        } => {
+            let selections = serde_json::from_reader(std::fs::File::open(selection)?)?;
+            if let Some(plan) = apply {
+                migration::export_set(
+                    roots()?,
+                    selections,
+                    recipient.as_deref(),
+                    output.ok_or("Export path is required")?,
+                    &plan,
+                )
+            } else {
+                migration::preview_export_set(roots()?, selections, recipient.as_deref())
+            }
+        }
         Action::Restore {
             bundle,
             identity,
@@ -248,28 +306,61 @@ fn run(cli: Cli) -> migration::Result<Value> {
             relink,
             existing_project,
         } => {
-            let relinks = relink.into_iter().map(|mapping| {
-                let (source, target) = mapping.split_once('=').ok_or("Use SOURCE=FILE for each reference")?;
-                Ok((source.to_owned(), PathBuf::from(target)))
-            }).collect::<migration::Result<_>>()?;
-            migration::restore_with_relinks(bundle, identity, dest, apply.as_deref(), relinks, existing_project)
+            let relinks = relink
+                .into_iter()
+                .map(|mapping| {
+                    let (source, target) = mapping
+                        .split_once('=')
+                        .ok_or("Use SOURCE=FILE for each reference")?;
+                    Ok((source.to_owned(), PathBuf::from(target)))
+                })
+                .collect::<migration::Result<_>>()?;
+            migration::restore_with_relinks(
+                bundle,
+                identity,
+                dest,
+                apply.as_deref(),
+                relinks,
+                existing_project,
+            )
         }
-        Action::Configuration { dest, action, apply } => migration::manage_configuration(dest, action, apply.as_deref()),
+        Action::Configuration {
+            dest,
+            action,
+            apply,
+        } => migration::manage_configuration(dest, action, apply.as_deref()),
         Action::Sync {
             bundle,
             identity,
             dest,
             apply,
-            codex_bin, workspace, merge_configuration,
-        } => migration::sync_with_options(bundle, identity, dest, apply.as_deref(), codex_bin,
-            migration::SyncOptions { workspace, merge_configuration }),
+            codex_bin,
+            workspace,
+            merge_configuration,
+        } => migration::sync_with_options(
+            bundle,
+            identity,
+            dest,
+            apply.as_deref(),
+            codex_bin,
+            migration::SyncOptions {
+                workspace,
+                merge_configuration,
+            },
+        ),
         Action::Verify { dest, codex_bin } => migration::verify_restored(dest, codex_bin),
-        Action::VerifyMemories { dest, codex_bin } => migration::verify_restored_memories(dest, codex_bin),
+        Action::VerifyMemories { dest, codex_bin } => {
+            migration::verify_restored_memories(dest, codex_bin)
+        }
     }
+    .map(Some)
 }
 
 fn main() -> ExitCode {
     let result = run(Cli::parse()).and_then(|report| {
+        let Some(report) = report else {
+            return Ok(ExitCode::SUCCESS);
+        };
         let has_errors = |items: &Value| items.as_array().is_some_and(|items| !items.is_empty());
         let partial = has_errors(&report["failed"])
             || has_errors(&report["errors"])

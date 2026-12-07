@@ -1,6 +1,7 @@
 import { currentLanguage, translate } from "../i18n/i18n";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, Pick, RestoreReport, SessionVerification, SyncReport, UpdateDownloadProgress, UpdateStatus } from "./protocol";
 
@@ -16,9 +17,23 @@ const pickers: Record<Pick, () => Promise<string | null>> = {
   codex: () => open({ title: t("Select Codex CLI executable"), multiple: false }),
 };
 
+function pickExportPath(recipient?: string) {
+  const filter = recipient
+    ? { name: t("Encrypted migration bundle"), extensions: ["age"] }
+    : { name: t("Migration bundle"), extensions: ["zip"] };
+  return save({
+    title: recipient ? t("Save encrypted bundle") : t("Save bundle"),
+    defaultPath: `ThreadTote.${filter.extensions[0]}`,
+    filters: [filter],
+  });
+}
+
 export const desktop: Desktop = {
   inventory: agent => invoke<Inventory>("inventory", { agent }),
   onBundleOpened: notify => listen("bundle-opened", notify),
+  onBundleDrag: notify => getCurrentWebview().onDragDropEvent(({ payload }) => {
+    if (payload.type !== "over") notify(payload);
+  }),
   takeOpenedBundle: () => invoke<string | null>("take_opened_bundle"),
   checkUpdate: () => invoke<UpdateStatus>("check_update"),
   installUpdate(version, onProgress) {
@@ -29,12 +44,14 @@ export const desktop: Desktop = {
   pick: (kind) => pickers[kind](),
   previewItem: (category, name, agent) => invoke<ItemPreview>("preview_item", { category, name, agent }),
   previewExport: (selection, recipient) => invoke<ExportPreview>("preview_export", { selection, recipient }),
+  previewExportSet: (selections, recipient) => invoke<ExportPreview>("preview_export_set", { selections, recipient }),
   async saveExport(selection, approvedPlan, recipient) {
-    const filter = recipient
-      ? { name: t("Encrypted migration bundle"), extensions: ["age"] }
-      : { name: t("Migration bundle"), extensions: ["zip"] };
-    const output = await save({ title: recipient ? t("Save encrypted bundle") : t("Save bundle"), defaultPath: `ThreadTote.${filter.extensions[0]}`, filters: [filter] });
+    const output = await pickExportPath(recipient);
     return output ? invoke<{ bundle: string }>("save_export", { selection, approvedPlan, recipient, output }) : null;
+  },
+  async saveExportSet(selections, approvedPlan, recipient) {
+    const output = await pickExportPath(recipient);
+    return output ? invoke<{ bundle: string }>("save_export_set", { selections, approvedPlan, recipient, output }) : null;
   },
   bundleEncrypted: (bundle) => invoke<boolean>("bundle_encrypted", { bundle }),
   async generateKey() {

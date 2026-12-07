@@ -4,7 +4,7 @@ import { Button, Textarea } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
 import { pathName } from "../shared/format";
 import { IconGitBranch } from "../shared/icons";
-import type { ExportViewProps } from "./ExportView";
+import type { ExportViewProps } from "./ExportView.types";
 
 type ExportProjectPanelProps = Pick<ExportViewProps,
   "project" | "projects" | "knowledge" | "extras" | "disabled" | "onPickProject" |

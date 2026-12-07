@@ -1,220 +1,248 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
+import type { Work } from "../shared/migrationFlow";
 import { desktop } from "../tauri/native";
 import type { Agent, ExportPreview, Inventory, Selection } from "../tauri/protocol";
-import type { ExportViewProps } from "./ExportView";
-import { type CategoryKey, type ExportSelectionState, parseExtraProjectFiles } from "./selection";
+import type { ExportViewProps } from "./ExportView.types";
+import {
+  allItems, associatedWorkspaces, CATEGORIES, isValidRecipient,
+  type CategoryKey, type ExportSelectionState, parseExtraProjectFiles,
+} from "./selection";
+
+export const exportAgents: Agent[] = ["codex", "claude-code"];
 
 const emptySelection: ExportSelectionState = {
-  sessions: [],
-  artifacts: [],
-  skills: [],
-  guidance: [],
-  memories: [],
-  configuration: [],
+  sessions: [], artifacts: [], skills: [], guidance: [], memories: [], configuration: [],
 };
 const emptyInventory: Inventory = { ...emptySelection, session_projects: [] };
 
+const emptyDraft = {
+  excluded: emptySelection,
+  includeWorkspaces: true,
+  excludedWorkspaces: [] as string[],
+  manualWorkspaces: [] as string[],
+  knowledge: [] as string[],
+  query: "",
+  extras: undefined as { project: string; text: string } | undefined,
+  includeDependencies: false,
+};
+type Draft = typeof emptyDraft;
+
+type ExportPlan = { selections: Selection[]; plan: ExportPreview; recipient?: string };
+type Phase = { kind: "select" } | { kind: "preview"; preview: ExportPlan } | { kind: "saved"; path: string };
+
+function scopeFor(inventory: Inventory, draft: Draft) {
+  const selected = allItems(inventory);
+  for (const [key] of CATEGORIES) {
+    const excluded = new Set(draft.excluded[key]);
+    selected[key] = selected[key].filter(item => !excluded.has(item));
+  }
+  const automatic = draft.includeWorkspaces
+    ? associatedWorkspaces(inventory, selected.sessions).filter(path => !draft.excludedWorkspaces.includes(path))
+    : [];
+  const projects = Array.from(new Set([...draft.manualWorkspaces, ...automatic]));
+  const count = CATEGORIES.reduce((sum, [key]) => sum + selected[key].length, projects.length + draft.knowledge.length);
+  return { selected, projects, count };
+}
+
 export function useExportFlow({
-  disabled,
-  work,
-  notify,
+  disabled, work, onEmpty,
 }: {
   disabled: boolean;
-  work: (label: string, task: () => Promise<void>, options?: { isPicker?: boolean }) => Promise<void>;
-  notify: (message: string) => void;
+  work: Work;
+  onEmpty: () => void;
 }) {
   const { t } = useLanguage();
   const [agent, setAgent] = useState<Agent>("codex");
-  const [inventory, setInventory] = useState<Inventory>(emptyInventory);
-  const [selected, setSelected] = useState<ExportSelectionState>(emptySelection);
-  const [query, setQuery] = useState("");
-  const [projects, setProjects] = useState<string[]>([]);
-  const [knowledge, setKnowledge] = useState<string[]>([]);
-  const [project, ...workspaces] = projects;
-  const [extras, setExtras] = useState("");
-  const [includeDependencies, setIncludeDependencies] = useState(false);
+  const [includedAgents, setIncludedAgents] = useState<Agent[]>(exportAgents);
+  const [inventories, setInventories] = useState<Partial<Record<Agent, Inventory>>>({});
+  const [drafts, setDrafts] = useState<Partial<Record<Agent, Draft>>>({});
   const [encrypt, setEncrypt] = useState(false);
   const [recipient, setRecipient] = useState("");
-  const [exportPreview, setExportPreview] = useState<{
-    selection: Selection;
-    plan: ExportPreview;
-    recipient?: string;
-  }>();
+  const [phase, setPhase] = useState<Phase>({ kind: "select" });
   const exportHeading = useRef<HTMLHeadingElement>(null);
+  const draft = drafts[agent] ?? emptyDraft;
+  const inventory = inventories[agent] ?? emptyInventory;
+  const { selected, projects, count } = scopeFor(inventory, draft);
+  const includedScopes = exportAgents.filter(source => includedAgents.includes(source)).map(source => {
+    const draft = drafts[source] ?? emptyDraft;
+    const inventory = inventories[source];
+    return { source, inventory, draft, ...scopeFor(inventory ?? emptyInventory, draft) };
+  });
+  const bundleScopes = includedScopes.filter(scope => scope.count > 0);
+  const bundleCount = bundleScopes.reduce((sum, scope) => sum + scope.count, 0);
+  const canExport = bundleCount > 0 && includedScopes.every(scope => scope.inventory)
+    && (!encrypt || isValidRecipient(recipient));
+  const [project] = projects;
+  const extras = draft.extras && draft.extras.project === project ? draft.extras.text : "";
 
-  function scan(source = agent) {
+  function scan(initial = false) {
     return work(t("Scanning local data…"), async () => {
-      const items = await (source === "codex" ? desktop.inventory() : desktop.inventory(source));
-      setInventory(items);
-      if (source !== agent) {
-        setAgent(source);
-        setSelected(emptySelection);
-        setProjects([]);
-        setExtras("");
-        setKnowledge([]);
-        setIncludeDependencies(false);
-        setQuery("");
-      } else setSelected(old => ({
-        skills: old.skills.filter(item => items.skills.includes(item)),
-        sessions: old.sessions.filter(item => items.sessions.includes(item)),
-        artifacts: old.artifacts.filter(item => items.artifacts.includes(item)),
-        guidance: old.guidance.filter(item => items.guidance.includes(item)),
-        memories: old.memories.filter(item => items.memories.includes(item)),
-        configuration: old.configuration.filter(item => (items.configuration ?? []).includes(item)),
-      }));
-      setExportPreview(undefined);
+      const results = await Promise.allSettled(exportAgents.map(source =>
+        source === "codex" ? desktop.inventory() : desktop.inventory(source),
+      ));
+      const next: Partial<Record<Agent, Inventory>> = {};
+      results.forEach((result, index) => {
+        if (result.status === "fulfilled") next[exportAgents[index]!] = result.value;
+      });
+      setInventories(next);
+      setPhase({ kind: "select" });
+      if (initial) {
+        const available = exportAgents.find(source => scopeFor(next[source] ?? emptyInventory, emptyDraft).count > 0);
+        if (available) setAgent(available);
+        else if (exportAgents.every(source => next[source])) onEmpty();
+      }
+      const failure = results.find(result => result.status === "rejected");
+      if (failure) throw failure.reason;
     });
   }
 
+  const scanAtStartup = useEffectEvent(() => void scan(true));
+  useEffect(() => { scanAtStartup(); }, []);
   useEffect(() => {
-    void scan();
-  }, []);
+    if (phase.kind !== "select") exportHeading.current?.focus({ preventScroll: true });
+  }, [phase]);
 
-  useEffect(() => {
-    exportHeading.current?.focus({ preventScroll: true });
-  }, [exportPreview]);
+  function changeDraft(update: (old: Draft) => Draft) {
+    setDrafts(old => ({ ...old, [agent]: update(old[agent] ?? emptyDraft) }));
+    setPhase({ kind: "select" });
+  }
 
   function includeProject(path: string) {
-    setProjects(old => old.includes(path) ? old : [...old, path]);
-    setExportPreview(undefined);
+    changeDraft(old => ({
+      ...old,
+      manualWorkspaces: Array.from(new Set([...old.manualWorkspaces, path])),
+      excludedWorkspaces: old.excludedWorkspaces.filter(item => item !== path),
+    }));
   }
 
   function removeProject(path: string) {
-    setProjects(old => old.filter(item => item !== path));
-    if (path === project) setExtras("");
-    setExportPreview(undefined);
-  }
-
-  function toggleFile(key: CategoryKey, file: string, checked: boolean) {
-    setSelected(old => ({
+    changeDraft(old => ({
       ...old,
-      [key]: checked
-        ? old[key].includes(file)
-          ? old[key]
-          : [...old[key], file]
-        : old[key].filter(value => value !== file),
+      manualWorkspaces: old.manualWorkspaces.filter(item => item !== path),
+      excludedWorkspaces: [...old.excludedWorkspaces, path],
+      extras: path === old.extras?.project ? undefined : old.extras,
     }));
-    setExportPreview(undefined);
   }
 
-  function preview() {
-    return work(t("Preparing the export preview…"), async () => {
-      const selection: Selection = {
+  function setCategory(key: CategoryKey, files: string[]) {
+    const included = new Set(files);
+    changeDraft(old => {
+      const excluded = { ...old.excluded, [key]: allItems(inventory)[key].filter(item => !included.has(item)) };
+      return { ...old, excluded };
+    });
+  }
+
+  async function prepare(): Promise<ExportPlan> {
+    const selections: Selection[] = bundleScopes.map(({ source, selected, projects, draft }) => {
+      const [project, ...workspaces] = projects;
+      return {
         ...selected,
         guidance: selected.guidance.length > 0,
         project,
-        ...(agent === "claude-code" && { agent }),
-        ...(includeDependencies && { includeDependencies }),
+        ...(source === "claude-code" && { agent: source }),
+        ...(draft.includeDependencies && { includeDependencies: true }),
         ...(workspaces.length && { workspaces }),
-        ...(knowledge.length && { knowledge }),
-        projectFiles: project ? parseExtraProjectFiles(extras) : [],
+        ...(draft.knowledge.length && { knowledge: draft.knowledge }),
+        projectFiles: project && draft.extras?.project === project ? parseExtraProjectFiles(draft.extras.text) : [],
       };
-      const approvedRecipient = encrypt ? recipient.trim() : undefined;
-      setExportPreview(undefined);
-      setExportPreview({
-        selection,
-        recipient: approvedRecipient,
-        plan: await desktop.previewExport(selection, approvedRecipient),
-      });
     });
+    const approvedRecipient = encrypt ? recipient.trim() : undefined;
+    const plan = selections.length === 1
+      ? await desktop.previewExport(selections[0]!, approvedRecipient)
+      : await desktop.previewExportSet(selections, approvedRecipient);
+    return { selections, recipient: approvedRecipient, plan };
   }
 
-  function save() {
-    return work(t("Exporting the bundle…"), async () => {
-      if (!exportPreview) return;
-      try {
-        const result = await desktop.saveExport(
-          exportPreview.selection,
-          exportPreview.plan.plan_id,
-          exportPreview.recipient,
-        );
-        if (result) {
-          setExportPreview(undefined);
-          notify(t("Bundle saved\n{0}", result.bundle));
-        }
-      } catch (error) {
-        setExportPreview(undefined);
-        throw error;
-      }
-    });
+  async function save(plan: ExportPlan) {
+    try {
+      const result = plan.selections.length === 1
+        ? await desktop.saveExport(plan.selections[0]!, plan.plan.plan_id, plan.recipient)
+        : await desktop.saveExportSet(plan.selections, plan.plan.plan_id, plan.recipient);
+      if (result) setPhase({ kind: "saved", path: result.bundle });
+    } catch (error) {
+      setPhase({ kind: "select" });
+      throw error;
+    }
   }
 
-  const selectedCount =
-    selected.skills.length +
-    selected.sessions.length +
-    selected.artifacts.length +
-    selected.guidance.length +
-    selected.memories.length +
-    selected.configuration.length +
-    projects.length + knowledge.length + Number(includeDependencies);
-
-  const viewProps: ExportViewProps = {
+  const viewProps: ExportViewProps & { onAgentChange: (agent: Agent) => void } = {
     agent,
-    onAgentChange: source => void scan(source),
+    canExport,
+    bundleCount,
+    bundleAgents: bundleScopes.map(scope => scope.source),
+    onAgentChange: source => {
+      setAgent(source);
+      setPhase({ kind: "select" });
+    },
     inventory,
+    summary: inventories[agent] && {
+      current: { selected, projects, count },
+      total: scopeFor(inventory, emptyDraft),
+    },
     selected,
-    query,
+    query: draft.query,
     project,
     projects,
-    knowledge,
+    knowledge: draft.knowledge,
     extras,
     encrypt,
-    includeDependencies,
+    includeDependencies: draft.includeDependencies,
+    includeWorkspaces: draft.includeWorkspaces,
     recipient,
-    exportPreview,
+    exportPreview: phase.kind === "preview" ? phase.preview : undefined,
+    savedPath: phase.kind === "saved" ? phase.path : undefined,
     exportHeading,
     disabled,
-    onQueryChange: setQuery,
-    onToggleFile: toggleFile,
-    onBatchSetFiles: (key, files) => {
-      setSelected(old => ({ ...old, [key]: files }));
-      setExportPreview(undefined);
-    },
-    onClearAll: () => {
-      setSelected(emptySelection);
-      setProjects([]);
-      setKnowledge([]);
-      setIncludeDependencies(false);
-      setExtras("");
-      setExportPreview(undefined);
-    },
-    onPickProject: () =>
-      void work(
-        t("Waiting for a project…"),
-        async () => {
-          const path = await desktop.pick("project");
-          if (path) includeProject(path);
-        },
-        { isPicker: true },
-      ),
+    onQueryChange: query => changeDraft(old => ({ ...old, query })),
+    onToggleFile: (key, file, checked) => setCategory(key, checked
+      ? [...selected[key], file]
+      : selected[key].filter(item => item !== file)),
+    onBatchSetFiles: setCategory,
+    onClearAll: () => changeDraft(old => ({
+      ...emptyDraft, excluded: allItems(inventory), query: old.query,
+      includeWorkspaces: old.includeWorkspaces,
+    })),
+    onPickProject: () => void work(t("Waiting for a project…"), async () => {
+      const path = await desktop.pick("project");
+      if (path) includeProject(path);
+    }, { isPicker: true }),
     onIncludeProject: includeProject,
     onRemoveProject: removeProject,
     onPickKnowledge: () => void work(t("Waiting for a location…"), async () => {
       const path = await desktop.pick("knowledge");
-      if (!path) return;
-      setKnowledge(old => old.includes(path) ? old : [...old, path]);
-      setExportPreview(undefined);
+      if (path) changeDraft(old => ({ ...old, knowledge: Array.from(new Set([...old.knowledge, path])) }));
     }, { isPicker: true }),
-    onRemoveKnowledge: path => {
-      setKnowledge(old => old.filter(item => item !== path));
-      setExportPreview(undefined);
-    },
-    onExtrasChange: value => {
-      setExtras(value);
-      setExportPreview(undefined);
-    },
-    onEncryptChange: setEncrypt,
-    onDependenciesChange: checked => { setIncludeDependencies(checked); setExportPreview(undefined); },
-    onRecipientChange: setRecipient,
+    onRemoveKnowledge: path => changeDraft(old => ({ ...old, knowledge: old.knowledge.filter(item => item !== path) })),
+    onExtrasChange: text => { if (project) changeDraft(old => ({ ...old, extras: { project, text } })); },
+    onEncryptChange: value => { setEncrypt(value); setPhase({ kind: "select" }); },
+    onDependenciesChange: includeDependencies => changeDraft(old => ({ ...old, includeDependencies })),
+    onWorkspacesChange: includeWorkspaces => changeDraft(old => ({ ...old, includeWorkspaces })),
+    onRecipientChange: value => { setRecipient(value); setPhase({ kind: "select" }); },
     onScan: () => void scan(),
     onPreviewItem: (category, name) => agent === "codex"
       ? desktop.previewItem(category, name)
       : desktop.previewItem(category, name, agent),
-    onPreview: () => void preview(),
-    onBackToSelect: () => setExportPreview(undefined),
-    onSave: () => void save(),
+    onPreview: () => {
+      if (canExport) void work(t("Preparing the export preview…"), async () => {
+        setPhase({ kind: "preview", preview: await prepare() });
+      });
+    },
+    onBackToSelect: () => setPhase({ kind: "select" }),
+    onCreate: () => {
+      if (canExport) void work(t("Exporting the bundle…"), async () => save(await prepare()));
+    },
+    onSave: () => {
+      if (phase.kind === "preview") void work(t("Exporting the bundle…"), () => save(phase.preview));
+    },
   };
 
-  return { selectedCount, viewProps };
+  function toggleAgent(source: Agent) {
+    setIncludedAgents(current => current.includes(source)
+      ? current.filter(agent => agent !== source)
+      : [...current, source]);
+    setPhase({ kind: "select" });
+  }
+
+  return { viewProps, includedAgents, toggleAgent };
 }

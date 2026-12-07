@@ -76,6 +76,30 @@ async fn save_export(
 }
 
 #[tauri::command]
+async fn preview_export_set(
+    app: AppHandle,
+    selections: Vec<Selection>,
+    recipient: Option<String>,
+) -> Result<Value, String> {
+    let roots = roots(&app)?;
+    work(move || migration::preview_export_set(roots, selections, recipient.as_deref())).await
+}
+
+#[tauri::command]
+async fn save_export_set(
+    app: AppHandle,
+    selections: Vec<Selection>,
+    recipient: Option<String>,
+    output: PathBuf,
+    approved_plan: String,
+) -> Result<Value, String> {
+    let roots = roots(&app)?;
+    work(move || migration::export_set(
+        roots, selections, recipient.as_deref(), output, &approved_plan,
+    )).await
+}
+
+#[tauri::command]
 async fn generate_key(identity: PathBuf) -> Result<Value, String> {
     work(move || migration::generate_key(identity)).await
 }
@@ -218,6 +242,8 @@ fn main() {
             preview_item,
             preview_export,
             save_export,
+            preview_export_set,
+            save_export_set,
             generate_key,
             bundle_encrypted,
             verify_restored_sessions,

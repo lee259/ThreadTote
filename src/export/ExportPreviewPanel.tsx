@@ -3,6 +3,7 @@ import * as previewStyles from "./ExportPreviewPanel.css";
 import * as workbenchStyles from "./ExportWorkbench.css";
 import { Button } from "@mantine/core";
 import { type RefObject, useState } from "react";
+import { agentName } from "../shared/agents";
 import { useLanguage } from "../i18n/i18n";
 import { DependencyPanel } from "../restore/DependencyPanel";
 import { pathName } from "../shared/format";
@@ -83,10 +84,6 @@ export function ExportPreviewPanel({
   disabled, onIncludeProject, onBackToSelect, onSave,
 }: ExportPreviewPanelProps) {
   const { t } = useLanguage();
-  const archiveOnly = plan.session_plan?.filter(item => item.status === "archive_only") ?? [];
-  const suggestedProjects = Array.from(new Set(archiveOnly.flatMap(
-    item => item.suggested_project ? [item.suggested_project] : [],
-  )));
   return (
     <section className="view-shell" aria-label={t("Export workspace")}>
       <header className="view-head">
@@ -103,82 +100,27 @@ export function ExportPreviewPanel({
           <div className={previewStyles.reviewBannerText}>
             <h2 tabIndex={-1} ref={heading}>{t("Export preview")}</h2>
             <span className="view-subtitle">
-              {isClaude ? "Claude Code" : "Codex"} · {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
+              {plan.providers?.map(item => agentName(item.agent)).join(" · ") ?? (isClaude ? "Claude Code" : "Codex")} · {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
             </span>
           </div>
           <span className={pill()}>{t("{0} selected", count)}</span>
         </div>
 
         <div className={previewStyles.reviewBody}>
-          {plan.dependencies && <DependencyPanel checklist={plan.dependencies} disabled={disabled} />}
           {includesMemories && !encrypt && (
             <div className={inlineNote({ tone: "warning" })}>
               <IconAlertTriangle size={15} />
               <span>{t("Memory files can contain private information. An encrypted bundle is recommended.")}</span>
             </div>
           )}
-          {archiveOnly.length > 0 && (
-            <div className={previewStyles.reviewAttention}>
-              <div className={inlineNote({ tone: "warning" })}>
-                <IconAlertTriangle size={15} />
-                <span>{t("Sessions without a matching work directory: {0}. Their originals will be archived.", archiveOnly.length)}</span>
-              </div>
-              <PreviewFileGroup label={t("Archive-only sessions")} paths={archiveOnly.map(item => item.path)} collapsible />
-              {suggestedProjects.map(path => (
-                <Button
-                  key={path}
-                  variant="default"
-                  size="xs"
-                  title={path}
-                  disabled={disabled}
-                  onClick={() => onIncludeProject(path)}
-                >
-                  <span className={workbenchStyles.projectActionLabel}>
-                    {project ? t("Add Git project") : t("Include project")} {pathName(path)}
-                  </span>
-                </Button>
-              ))}
-            </div>
-          )}
-
-          {plan.project && (
-            <section className={previewStyles.reviewProjectCard}>
-              <div className={previewStyles.reviewProjectHead}>
-                <IconGitBranch size={15} />
-                <strong>{t("Git project scope")}</strong>
-              </div>
-              <div className={["mono", previewStyles.reviewProjectPath].join(" ")}>{plan.project}</div>
-              {plan.project_head && (
-                <div className={["mono", previewStyles.reviewProjectPath].join(" ")}>
-                  {plan.project_branch} · {plan.project_head.slice(0, 12)}
-                </div>
-              )}
-              <p className="view-subtitle">{t("Includes the current commit and its reachable history.")}</p>
+          {plan.providers ? plan.providers.map(provider => (
+            <section className={previewStyles.reviewProjectCard} key={provider.agent} aria-label={agentName(provider.agent)}>
+              <h3>{agentName(provider.agent)}</h3>
+              <ProviderExportDetails plan={provider} disabled={disabled} />
             </section>
+          )) : (
+            <ProviderExportDetails plan={plan} project={project} disabled={disabled} onIncludeProject={onIncludeProject} />
           )}
-
-          {plan.workspaces?.slice(1).map(workspace => (
-            <section key={workspace.source} className={previewStyles.reviewProjectCard}>
-              <strong>{pathName(workspace.source)} · {workspace.branch} · {workspace.head.slice(0, 12)}</strong>
-              <p className="view-subtitle item-preview-path">{workspace.source}</p>
-              <PreviewFileGroup label={t("Tracked project files")} paths={workspace.tracked_files} collapsible />
-              <PreviewFileGroup label={t("Uncommitted tracked changes")} paths={workspace.changes} tone="warning" />
-            </section>
-          ))}
-
-          <PreviewFileGroup label={t("Explicitly selected files")} paths={plan.files}
-            collapsible={plan.files.length > 4} />
-
-          <PreviewFileGroup
-            label={t("Tracked project files")}
-            paths={plan.project_tracked_files.filter(Boolean)}
-            collapsible
-          />
-          <PreviewFileGroup
-            label={t("Uncommitted tracked changes")}
-            paths={plan.project_tracked_changes}
-            tone="warning"
-          />
         </div>
 
         <footer className={previewStyles.reviewFooter}>
@@ -194,5 +136,85 @@ export function ExportPreviewPanel({
         </footer>
       </div>
     </section>
+  );
+}
+
+function ProviderExportDetails({ plan, project, disabled, onIncludeProject }: {
+  plan: ExportPreview;
+  project?: string;
+  disabled: boolean;
+  onIncludeProject?: (path: string) => void;
+}) {
+  const { t } = useLanguage();
+  const archiveOnly = plan.session_plan?.filter(item => item.status === "archive_only") ?? [];
+  const suggestedProjects = Array.from(new Set(archiveOnly.flatMap(
+    item => item.suggested_project ? [item.suggested_project] : [],
+  )));
+  return (
+    <>
+      {plan.dependencies && <DependencyPanel checklist={plan.dependencies} disabled={disabled} />}
+      {archiveOnly.length > 0 && (
+        <div className={previewStyles.reviewAttention}>
+          <div className={inlineNote({ tone: "warning" })}>
+            <IconAlertTriangle size={15} />
+            <span>{t("Sessions without a matching work directory: {0}. Their originals will be archived.", archiveOnly.length)}</span>
+          </div>
+          <PreviewFileGroup label={t("Archive-only sessions")} paths={archiveOnly.map(item => item.path)} collapsible />
+          {onIncludeProject && suggestedProjects.map(path => (
+            <Button
+              key={path}
+              variant="default"
+              size="xs"
+              title={path}
+              disabled={disabled}
+              onClick={() => onIncludeProject(path)}
+            >
+              <span className={workbenchStyles.projectActionLabel}>
+                {project ? t("Add Git project") : t("Include project")} {pathName(path)}
+              </span>
+            </Button>
+          ))}
+        </div>
+      )}
+
+      {plan.project && (
+        <section className={previewStyles.reviewProjectCard}>
+          <div className={previewStyles.reviewProjectHead}>
+            <IconGitBranch size={15} />
+            <strong>{t("Git project scope")}</strong>
+          </div>
+          <div className={["mono", previewStyles.reviewProjectPath].join(" ")}>{plan.project}</div>
+          {plan.project_head && (
+            <div className={["mono", previewStyles.reviewProjectPath].join(" ")}>
+              {plan.project_branch} · {plan.project_head.slice(0, 12)}
+            </div>
+          )}
+          <p className="view-subtitle">{t("Includes the current commit and its reachable history.")}</p>
+        </section>
+      )}
+
+      {plan.workspaces?.slice(1).map(workspace => (
+        <section key={workspace.source} className={previewStyles.reviewProjectCard}>
+          <strong>{pathName(workspace.source)} · {workspace.branch} · {workspace.head.slice(0, 12)}</strong>
+          <p className="view-subtitle item-preview-path">{workspace.source}</p>
+          <PreviewFileGroup label={t("Tracked project files")} paths={workspace.tracked_files} collapsible />
+          <PreviewFileGroup label={t("Uncommitted tracked changes")} paths={workspace.changes} tone="warning" />
+        </section>
+      ))}
+
+      <PreviewFileGroup label={t("Explicitly selected files")} paths={plan.files}
+        collapsible={plan.files.length > 4} />
+
+      <PreviewFileGroup
+        label={t("Tracked project files")}
+        paths={plan.project_tracked_files.filter(Boolean)}
+        collapsible
+      />
+      <PreviewFileGroup
+        label={t("Uncommitted tracked changes")}
+        paths={plan.project_tracked_changes}
+        tone="warning"
+      />
+    </>
   );
 }

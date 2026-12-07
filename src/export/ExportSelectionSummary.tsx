@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { pathName } from "../shared/format";
 import { IconAlertTriangle, IconChevronRight, IconClose, IconTrash } from "../shared/icons";
-import type { ExportViewProps } from "./ExportView";
+import type { ExportViewProps } from "./ExportView.types";
 import { type CATEGORIES, isValidRecipient, type CategoryKey } from "./selection";
 
 function SelectionRemoveButton({ label, onClick }: { label: string; onClick: () => void }) {

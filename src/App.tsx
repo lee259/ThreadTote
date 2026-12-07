@@ -2,27 +2,29 @@ import { LanguageProvider, useLanguage } from "./i18n/i18n";
 import "./mantine.css";
 import "./app.css";
 import "./shared/flow.css";
-import { MantineProvider, createTheme } from "@mantine/core";
+import { Checkbox, MantineProvider, VisuallyHidden, createTheme } from "@mantine/core";
 import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { ExportView } from "./export/ExportView";
-import { useExportFlow } from "./export/useExportFlow";
+import { exportAgents, useExportFlow } from "./export/useExportFlow";
 import { KeyModal } from "./security/KeyModal";
 import { useRestoreFlow } from "./restore/useRestoreFlow";
 import { SettingsModal } from "./settings/SettingsModal";
 import { useSyncFlow } from "./sync/useSyncFlow";
-import { SidebarUpdate } from "./updates/SidebarUpdate";
+import { UpdateControls } from "./updates/UpdateControls";
+import { useDesktopUpdate } from "./updates/useDesktopUpdate";
 import type { MigrationSource, Work } from "./shared/migrationFlow";
 import {
   IconAlertTriangle,
   IconCheck,
   IconClose,
   IconExport,
-  IconKey,
   IconRestore,
   IconSettings,
   IconSync,
 } from "./shared/icons";
+import { agentLogos, agentName } from "./shared/agents";
 import { desktop } from "./tauri/native";
+import type { BundleDrag } from "./tauri/protocol";
 
 const brandMark = new URL("../docs/brand/threadtote-mark.png", import.meta.url).href;
 const RestoreView = lazy(() => import("./restore/RestoreView").then(module => ({ default: module.RestoreView })));
@@ -45,8 +47,11 @@ export function App() {
   const { t, errorText } = useLanguage();
 
   const [view, setView] = useState<View>("export");
-  const [keyModalOpen, setKeyModalOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [dialog, setDialog] = useState<"settings" | "settings-keys" | "receiving-keys">();
+  const update = useDesktopUpdate();
+  const updateNotice = update.state.phase === "ready" && update.state.status?.status === "available"
+    ? t("New version {0}", update.state.status.version)
+    : update.state.phase === "restart_required" ? t("Update installed. Restart to finish.") : undefined;
 
   const [generatedRecipient, setGeneratedRecipient] = useState("");
   const [generatedIdentity, setGeneratedIdentity] = useState("");
@@ -85,10 +90,10 @@ export function App() {
     notify: text => setNotice({ text }),
   });
 
-  const { selectedCount, viewProps: exportViewProps } = useExportFlow({
+  const { viewProps: exportViewProps, includedAgents, toggleAgent } = useExportFlow({
     disabled,
     work,
-    notify: text => setNotice({ text }),
+    onEmpty: () => setView(previous => previous === "export" ? "restore" : previous),
   });
 
   useEffect(() => {
@@ -100,7 +105,7 @@ export function App() {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || disabled) return;
-      if (settingsOpen || keyModalOpen) return;
+      if (dialog) return;
       const target = event.target as HTMLElement | null;
       const editing = target?.matches("input, textarea, select, [contenteditable='true']");
       if (event.key === "1") {
@@ -129,7 +134,7 @@ export function App() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [disabled, settingsOpen, keyModalOpen, view, exportViewProps]);
+  }, [disabled, dialog, view, exportViewProps]);
 
   const reportHandoffError = useEffectEvent((error: unknown) => {
     setNotice({ text: errorText(String(error)), error: true });
@@ -178,8 +183,7 @@ export function App() {
     void work(t("Checking the bundle…"), async () => {
       setIncomingBundle(undefined);
       setView("restore");
-      setSettingsOpen(false);
-      setKeyModalOpen(false);
+      setDialog(undefined);
       restore.resetForHandoff();
       setSource({ identity: "" });
       await readBundle(path);
@@ -189,6 +193,40 @@ export function App() {
   useEffect(() => {
     if (incomingBundle && !hasWork) openHandedOffBundle(incomingBundle);
   }, [incomingBundle, hasWork]);
+
+  const [draggingBundle, setDraggingBundle] = useState(false);
+  const handleBundleDrag = useEffectEvent((event: BundleDrag) => {
+    if (event.type === "leave") {
+      setDraggingBundle(false);
+      return;
+    }
+    if (view !== "restore" || dialog || disabled) return;
+    const valid = event.paths.length === 1 && /\.(zip|age)$/i.test(event.paths[0] ?? "");
+    setDraggingBundle(event.type === "enter" && valid);
+    if (event.type === "drop") {
+      if (valid) setIncomingBundle(event.paths[0]);
+      else setNotice({ text: t("Drop one .zip or .age migration bundle."), error: true });
+    }
+  });
+
+  useEffect(() => {
+    if (view !== "restore" || dialog || disabled) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void desktop.onBundleDrag(event => {
+      if (active) handleBundleDrag(event);
+    }).then(stop => {
+      if (active) unlisten = stop;
+      else stop();
+    }).catch(error => {
+      if (active) reportHandoffError(error);
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+      setDraggingBundle(false);
+    };
+  }, [view, dialog, disabled]);
 
   function pickBundle() {
     return work(t("Waiting for a location…"), async () => {
@@ -213,12 +251,17 @@ export function App() {
     }, { isPicker: true });
   }
 
+  function navigate(next: View) {
+    setView(next);
+    setNotice(undefined);
+  }
+
   const migrationControls = {
     disabled,
     onPickBundle: () => void pickBundle(),
     onPickIdentity: () => void pickIdentity(),
     onPickCodex: () => void pickCodexCli(),
-    onOpenKeyModal: () => setKeyModalOpen(true),
+    onOpenKeyModal: () => setDialog("receiving-keys"),
   };
   return (
     <div className="app-shell">
@@ -228,54 +271,29 @@ export function App() {
           <span className="brand-title">ThreadTote</span>
         </div>
 
-        <nav className="sidebar-nav" aria-label={t("Migration modes")}>
-          <button
-            type="button"
-            className="nav-item"
-            data-active={view === "export" || undefined}
-            aria-pressed={view === "export"}
-            disabled={disabled}
-            onClick={() => {
-              setView("export");
-              setNotice(undefined);
-            }}
-          >
-            <IconExport size={15} />
-            <span className="nav-item-label">{t("Export workspace")}</span>
-            {selectedCount > 0 && (
-              <span className="nav-badge tabular">{selectedCount}</span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            className="nav-item"
-            data-active={view === "restore" || undefined}
-            aria-pressed={view === "restore"}
-            disabled={disabled}
-            onClick={() => {
-              setView("restore");
-              setNotice(undefined);
-            }}
-          >
-            <IconRestore size={15} />
-            <span className="nav-item-label">{t("Restore bundle")}</span>
-          </button>
-
-          <button
-            type="button"
-            className="nav-item"
-            data-active={view === "sync" || undefined}
-            aria-pressed={view === "sync"}
-            disabled={disabled}
-            onClick={() => {
-              setView("sync");
-              setNotice(undefined);
-            }}
-          >
-            <IconSync size={15} />
-            <span className="nav-item-label">{t("Sync sessions")}</span>
-          </button>
+        <nav className="sidebar-nav" aria-label={t("Source agent")}>
+          <div className="sidebar-label">{t("Providers")}</div>
+          {exportAgents.map(agent => (
+            <div className="sidebar-agent" key={agent}>
+              {view === "export" && <Checkbox size="xs" checked={includedAgents.includes(agent)}
+                aria-label={t("Include {0} in the bundle", agentName(agent))} disabled={disabled}
+                onChange={() => toggleAgent(agent)} />}
+              <button
+                type="button"
+                className="nav-item"
+                data-active={view === "export" && exportViewProps.agent === agent || undefined}
+                aria-pressed={view === "export" && exportViewProps.agent === agent}
+                disabled={disabled}
+                onClick={() => {
+                  if (agent !== exportViewProps.agent) exportViewProps.onAgentChange(agent);
+                  navigate("export");
+                }}
+              >
+                <img className="agent-logo" src={agentLogos[agent]} alt="" width={16} height={16} />
+                <span className="nav-item-label">{agentName(agent)}</span>
+              </button>
+            </div>
+          ))}
         </nav>
 
         <div className="sidebar-footer">
@@ -284,29 +302,37 @@ export function App() {
             className="nav-item"
             aria-haspopup="dialog"
             disabled={disabled}
-            onClick={() => setKeyModalOpen(true)}
-          >
-            <IconKey size={15} />
-            <span className="nav-item-label">{t("Receiving keys")}</span>
-            {generatedRecipient && (
-              <span className="dot-indicator" title={t("Receiving keys generated")} />
-            )}
-          </button>
-          <SidebarUpdate disabled={disabled} work={work} />
-          <button
-            type="button"
-            className="nav-item"
-            aria-haspopup="dialog"
-            disabled={disabled}
-            onClick={() => setSettingsOpen(true)}
+            aria-describedby={updateNotice ? "sidebar-update-notice" : undefined}
+            onClick={() => setDialog("settings")}
           >
             <IconSettings size={15} />
             <span className="nav-item-label">{t("Settings")}</span>
+            {updateNotice && <span className="update-indicator" aria-hidden="true" title={updateNotice} />}
           </button>
+          {updateNotice && <VisuallyHidden id="sidebar-update-notice" role="status">{updateNotice}</VisuallyHidden>}
         </div>
       </aside>
 
       <main className="app-main" aria-busy={Boolean(busy)}>
+        <nav className="migration-nav" aria-label={t("Migration modes")}>
+          <button type="button" className="nav-item" aria-pressed={view === "export"}
+            data-active={view === "export" || undefined} disabled={disabled} onClick={() => navigate("export")}>
+            <IconExport size={15} />
+            {t("Export")}
+          </button>
+          <button type="button" className="nav-item" aria-pressed={view !== "export"}
+            data-active={view !== "export" || undefined} disabled={disabled} onClick={() => navigate("restore")}>
+            <IconRestore size={15} />
+            {t("Import")}
+          </button>
+          {view !== "export" && (
+            <button type="button" className="nav-item migration-sync" aria-pressed={view === "sync"}
+              data-active={view === "sync" || undefined} disabled={disabled} onClick={() => navigate("sync")}>
+              <IconSync size={15} />
+              {t("Sync sessions")}
+            </button>
+          )}
+        </nav>
         {busy && (
           <div className="floating-status" role="status" aria-live="polite">
             <span className="spinner" aria-hidden="true" />
@@ -340,20 +366,29 @@ export function App() {
         )}
 
         <Suspense fallback={<p className="floating-status" role="status">{t("Loading workspace…")}</p>}>
-          {view === "export" && <ExportView {...exportViewProps} />}
-          {view === "restore" && <RestoreView {...restore.viewProps} {...migrationControls} />}
+          {view === "export" && <ExportView key={exportViewProps.agent} {...exportViewProps} onRestore={() => setView("restore")} />}
+          {view === "restore" && <RestoreView {...restore.viewProps} {...migrationControls}
+            dragging={draggingBundle}
+            onRestoreAnother={() => {
+              restore.resetForHandoff();
+              setSource(previous => ({ identity: previous.identity }));
+            }}
+          />}
           {view === "sync" && <SyncView {...sync.viewProps} {...migrationControls} />}
         </Suspense>
 
         <SettingsModal
-          opened={settingsOpen}
-          onClose={() => setSettingsOpen(false)}
+          opened={dialog === "settings"}
+          onClose={() => setDialog(undefined)}
           onLanguageChange={() => setNotice(undefined)}
+          onOpenKeys={() => setDialog("settings-keys")}
+          disabled={disabled}
+          updates={<UpdateControls disabled={disabled} work={work} update={update} />}
         />
 
         <KeyModal
-          opened={keyModalOpen}
-          onClose={() => setKeyModalOpen(false)}
+          opened={dialog === "receiving-keys" || dialog === "settings-keys"}
+          onClose={() => setDialog(dialog === "settings-keys" ? "settings" : undefined)}
           generatedRecipient={generatedRecipient}
           identityPath={generatedIdentity}
           disabled={disabled}

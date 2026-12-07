@@ -16,8 +16,8 @@
 
 首次打开默认是英文界面，可在 **Settings → Language** 选择「简体中文」。
 
-1. **在旧设备导出。** 打开「导出工作环境 → Codex 会话」，勾选要继续的会话。再切到「Git 项目」，点「选择项目」，选中该会话对应的 Git 仓库根目录。点「预览导出内容」，核对后点「保存迁移包」。
-2. **在新设备恢复。** 把保存的 `.zip` 传到新设备。打开「导入并恢复」，点「选择文件」选中 ZIP，再点「设置位置」指定一个新的恢复目录。点「预览恢复内容」，然后点「确认恢复」。
+1. **在旧设备导出。** 侧栏默认选中两个 Provider。本示例先取消 Claude Code 的勾选，再打开「Codex → 详情」并在「Codex 会话」中勾选要继续的会话。再切到「Git 项目」，点「选择项目」，选中该会话对应的 Git 仓库根目录。点「预览导出内容」，核对后点「保存迁移包」。
+2. **在新设备恢复。** 把保存的 `.zip` 传到新设备。点顶部「导入」，再点「选择文件」选中 ZIP，再点「设置位置」指定一个新的恢复目录。点「预览恢复内容」，然后点「确认恢复」。
 3. **在终端接着工作。** 恢复完成后点「用 Codex 验证」。在已验证的会话旁点「复制续用命令」，把命令粘贴到新设备的终端并运行。
 
 如果 App 找不到 Codex，点「选择 Codex CLI」手动指定可执行文件。若预览标记会话为「仅保留原档」，回到导出页补选它对应的 Git 项目。会话需要能映射到恢复后的工作目录，才能生成续用命令。
@@ -52,6 +52,8 @@ threadtote --version
 3. 如果下载的二进制无法运行，可以按下文从源码构建。
 
 ## CLI 快速上手
+
+在交互式终端运行 `threadtote` 或 `threadtote tui`，用方向键和空格选择导出、导入或同步。Provider 默认全选，核对后一次保存成一个迁移包。组合包恢复后，每个 Provider 有各自的子目录。下面的子命令仍可用于 JSON 自动化。
 
 下面的命令适用于 v0.3.0 或从当前源码构建的 CLI。已安装 v0.2.0 的用户可参考 [v0.2.0 使用说明](https://github.com/lee259/ThreadTote/blob/v0.2.0/README.zh-CN.md#cli-快速上手)。
 
@@ -149,7 +151,9 @@ gh skill install /path/to/threadtote threadtote --from-local --agent codex --sco
 
 ## 续接 Claude Code 会话
 
-使用 Claude Code 时，请在两台设备上都安装 ThreadTote v0.3.0 或更新版本。在桌面端的导出页选择「Claude Code」，选中会话并加入建议的 Git 工作区。也可以选中用户级的 `CLAUDE.md` 和 Skill。项目级指令和 Skill 随 Git 内容一起恢复，未跟踪文件可另外选入。
+用户级 Markdown 规则、命令和子 Agent 可以在「配置」中选择，CLI 可重复使用 `--configuration PATH`，例如 `rules/team.md`、`commands/review.md`、`agents/reviewer.md`。文件按原相对路径恢复到隔离的 Claude Code 配置目录。包含这些文件的包需要两端都使用支持这些选项的 ThreadTote 版本。
+
+使用 Claude Code 时，请在两台设备上都安装 ThreadTote v0.3.0 或更新版本。在桌面端侧栏选择「Claude Code」，选中会话并加入建议的 Git 工作区。也可以选中用户级的 `CLAUDE.md` 和 Skill。项目级指令和 Skill 随 Git 内容一起恢复，未跟踪文件可另外选入。
 
 ```sh
 threadtote inventory --agent claude-code

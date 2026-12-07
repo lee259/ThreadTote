@@ -1,24 +1,34 @@
 import { globalStyle, style } from "@vanilla-extract/css";
 import { theme } from "../shared/theme.css";
 
-export const restoreFileBox = style({
-  border: `1px solid ${theme.border.subtle}`,
-  borderRadius: theme.radius.small,
-  overflow: "hidden",
-});
+export const restoreOpenFolder = style({ flexShrink: 0 });
 
-export const restoreOpenFolder = style({
-  flexShrink: 0,
-});
-
-export const restoreFileHead = style({
-  padding: "7px 12px",
+export const dropArea = style({
+  display: "grid", justifyItems: "center", textAlign: "center", gap: 9,
+  padding: "26px 12px", border: `1px dashed ${theme.border.strong}`, borderRadius: theme.radius.medium,
   background: theme.surface.subtle,
-  borderBottom: `1px solid ${theme.border.subtle}`,
-  fontSize: 11.5,
-  fontWeight: 600,
-  color: theme.text.secondary,
+  selectors: { '&[data-dragging="true"]': { borderColor: theme.accent.base, background: theme.accent.surface } },
 });
+
+export const setupRows = style({
+  border: `1px solid ${theme.border.subtle}`, borderRadius: theme.radius.medium,
+  selectors: { '&[data-dragging="true"]': { borderColor: theme.accent.base } },
+});
+
+export const setupRow = style({
+  display: "flex", alignItems: "center", flexWrap: "wrap", gap: 10, padding: 12,
+  selectors: { "& + &": { borderTop: `1px solid ${theme.border.subtle}` } },
+});
+
+export const setupText = style({ display: "grid", gap: 2, flex: "1 1 120px", minWidth: 0, overflowWrap: "anywhere", fontSize: 13 });
+export const path = style({ color: theme.text.secondary, fontSize: 12, overflowWrap: "anywhere" });
+export const previewRoute = style({
+  margin: 0, display: "grid", gap: 8, padding: 12,
+  borderRadius: theme.radius.small, background: theme.surface.subtle,
+});
+export const routeItem = style({ display: "grid", gridTemplateColumns: "minmax(90px, 1fr) 3fr", gap: 8, fontSize: 12, color: theme.text.secondary });
+export const routeValue = style({ margin: 0, color: theme.text.primary, overflowWrap: "anywhere" });
+export const advancedContent = style({ display: "grid", gap: 10 });
 
 export const verifyPanelHead = style({
   display: "flex",
@@ -76,11 +86,6 @@ export const verifyGroupNote = style({
 export const restoreErrorCopy = style({
   minWidth: 0,
   overflowWrap: "anywhere",
-});
-
-export const restoreSecondary = style({
-  display: "flex",
-  justifyContent: "flex-end",
 });
 
 export const linkedCheckout = style({});

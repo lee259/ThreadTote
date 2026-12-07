@@ -73,6 +73,7 @@ export interface SyncRollback {
 }
 
 export interface ExportPreview {
+  providers?: (ExportPreview & { agent: Agent })[];
   agent?: Agent;
   dependencies?: DependencyChecklist | null;
   plan_id: string;
@@ -101,6 +102,7 @@ export type ItemPreview =
   | { kind: "metadata"; fileType: string | null; bytes: number; imageTooLarge?: boolean };
 
 export interface RestoreReport {
+  providers?: (RestoreReport & { agent: Agent })[];
   agent?: Agent;
   claude_profile?: {
     settings: string | null;
@@ -195,9 +197,14 @@ export type UpdateDownloadProgress =
   | { phase: "installing" }
   | { phase: "downloading"; percent: number | null };
 
+export type BundleDrag =
+  | { type: "enter" | "drop"; paths: string[] }
+  | { type: "leave" };
+
 export interface Desktop {
   inventory(agent?: Agent): Promise<Inventory>;
   onBundleOpened(notify: () => void): Promise<() => void>;
+  onBundleDrag(notify: (event: BundleDrag) => void): Promise<() => void>;
   takeOpenedBundle(): Promise<string | null>;
   checkUpdate(): Promise<UpdateStatus>;
   installUpdate(version: string, onProgress: (progress: UpdateDownloadProgress) => void): Promise<void>;
@@ -206,6 +213,8 @@ export interface Desktop {
   previewItem(category: "skills" | "sessions" | "artifacts" | "guidance" | "memories" | "configuration", name: string, agent?: Agent): Promise<ItemPreview>;
   previewExport(selection: Selection, recipient?: string): Promise<ExportPreview>;
   saveExport(selection: Selection, approvedPlan: string, recipient?: string): Promise<{ bundle: string } | null>;
+  previewExportSet(selections: Selection[], recipient?: string): Promise<ExportPreview>;
+  saveExportSet(selections: Selection[], approvedPlan: string, recipient?: string): Promise<{ bundle: string } | null>;
   generateKey(): Promise<{ identity: string; recipient: string } | null>;
   bundleEncrypted(bundle: string): Promise<boolean>;
   restore(bundle: string, identity: string | undefined, dest: string, approvedPlan?: string, relinks?: Record<string, string>, existingProject?: string): Promise<RestoreReport>;

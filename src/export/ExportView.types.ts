@@ -1,0 +1,47 @@
+import type { RefObject } from "react";
+import type { Agent, Desktop, ExportPreview, Inventory, Selection } from "../tauri/protocol";
+import type { ExportSummary } from "./ExportOverview";
+import type { CategoryKey, ExportSelectionState } from "./selection";
+
+export interface ExportViewProps {
+  agent: Agent;
+  canExport: boolean;
+  bundleCount: number;
+  bundleAgents: Agent[];
+  inventory: Inventory;
+  summary?: ExportSummary;
+  selected: ExportSelectionState;
+  query: string;
+  project?: string;
+  projects: string[];
+  knowledge: string[];
+  extras: string;
+  encrypt: boolean;
+  includeDependencies: boolean;
+  includeWorkspaces: boolean;
+  recipient: string;
+  exportPreview?: { selections: Selection[]; plan: ExportPreview };
+  savedPath?: string;
+  exportHeading: RefObject<HTMLHeadingElement | null>;
+  disabled: boolean;
+  onQueryChange: (value: string) => void;
+  onToggleFile: (key: CategoryKey, file: string, checked: boolean) => void;
+  onBatchSetFiles: (key: CategoryKey, files: string[]) => void;
+  onClearAll: () => void;
+  onPickProject: () => void;
+  onIncludeProject: (path: string) => void;
+  onRemoveProject: (path: string) => void;
+  onPickKnowledge: () => void;
+  onRemoveKnowledge: (path: string) => void;
+  onExtrasChange: (value: string) => void;
+  onEncryptChange: (checked: boolean) => void;
+  onDependenciesChange: (checked: boolean) => void;
+  onRecipientChange: (value: string) => void;
+  onScan: () => void;
+  onWorkspacesChange: (checked: boolean) => void;
+  onCreate: () => void;
+  onPreviewItem: Desktop["previewItem"];
+  onPreview: () => void;
+  onBackToSelect: () => void;
+  onSave: () => void;
+}

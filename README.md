@@ -14,8 +14,8 @@ Claude Code session migration, auto memory, and portable preferences are availab
 
 Install ThreadTote on both devices. For this walkthrough, use a Codex session that worked in a Git project. The destination needs Codex CLI to verify and resume it.
 
-1. **Export on the old device.** Open **Export workspace → Sessions** and check the session you want. Then open the **Git project** tab, click **Choose project**, and select the root folder of that session's Git repository. Click **Preview export**, check the contents, then click **Save bundle**.
-2. **Restore on the new device.** Transfer the saved `.zip` to the new device. Open **Restore bundle**, use **Choose file** to select the ZIP, and use **Choose location** to set a new restore folder. Click **Preview restore**, then **Confirm restore**.
+1. **Export on the old device.** Both providers start selected in the sidebar. For this walkthrough, clear the Claude Code checkbox, open **Codex → Details**, and select the session under **Codex sessions**. Then open the **Git project** tab, click **Choose project**, and select the root folder of that session's Git repository. Click **Preview export**, check the contents, then click **Save bundle**.
+2. **Restore on the new device.** Transfer the saved `.zip` to the new device. Choose **Import** in the top bar, use **Choose file** to select the ZIP, and use **Set location** to set a new restore folder. Click **Preview restore**, then **Confirm restore**.
 3. **Resume in a terminal.** Under **Restore complete**, click **Verify with Codex**. For the verified session, click **Copy resume command**, paste the command into a terminal on the new device, and run it.
 
 If ThreadTote can't find Codex, click **Choose Codex CLI** and select the executable. If your session is under **Archive-only sessions** in the export preview, go back and include its Git project. A session needs a mapped working directory to be resumable.
@@ -46,6 +46,8 @@ ThreadTote defaults to English and offers Simplified Chinese under **Settings �
 Download from this repository and compare each file's `shasum -a 256` output with `SHA256SUMS`. The preview binaries have ad hoc signatures and are not notarized. If macOS blocks a trusted, checksum-matched download because it cannot verify the developer, see [Apple's first-launch instructions](https://support.apple.com/en-us/102445) or build from source. Desktop binaries do not require Node.js or Rust. Git is needed to move a repository. Install the corresponding agent on the receiving device to resume a session.
 
 ## CLI quick start
+
+Run `threadtote` or `threadtote tui` in a terminal to export, import, or sync with keyboard menus. Review the preview and confirm before writing. The terminal provider menu starts with Codex and Claude Code checked and saves the chosen providers into one bundle. A combined restore uses one subfolder per provider. The explicit subcommands below also support JSON automation.
 
 These commands require ThreadTote v0.3.0 or a current source build. For the v0.2.0 binary, follow the [v0.2.0 guide](https://github.com/lee259/ThreadTote/tree/v0.2.0#cli-quick-start).
 
@@ -139,7 +141,9 @@ Restores use a separate `CODEX_HOME`. Follow any Codex sign-in prompts in that e
 
 ## Resume a Claude Code session
 
-Use ThreadTote v0.3.0 or newer on both devices for Claude Code support. In the desktop app, choose **Claude Code** in the export header. Select the session and include its suggested Git workspace. You can also select your user-level `CLAUDE.md` and skills. Project instructions and skills travel with Git. Add any untracked project files you want to include.
+Include user Markdown rules, commands, and subagents under **Configuration** or repeat `--configuration PATH` with paths such as `rules/team.md`, `commands/review.md`, or `agents/reviewer.md`. Files retain their relative paths in the isolated Claude Code profile. Use a ThreadTote version that supports these items on both devices.
+
+Use ThreadTote v0.3.0 or newer on both devices for Claude Code support. In the desktop app, choose **Claude Code** in the sidebar. Select the session and include its suggested Git workspace. You can also select your user-level `CLAUDE.md` and skills. Project instructions and skills travel with Git. Add any untracked project files you want to include.
 
 ```sh
 threadtote inventory --agent claude-code

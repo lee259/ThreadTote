@@ -45,7 +45,7 @@ fn is_codex(agent: &Agent) -> bool {
     *agent == Agent::Codex
 }
 
-pub(super) struct BundleReader(ZipArchive<fs::File>);
+pub(super) struct BundleReader(pub(super) ZipArchive<fs::File>);
 
 pub(super) struct VerifiedBundle {
     pub(super) archive: ZipArchive<fs::File>,
@@ -144,7 +144,15 @@ pub(super) fn write(
     approve(&manifest)?;
     archive.start_file("manifest.json", options)?;
     serde_json::to_writer(&mut archive, &manifest)?;
-    let mut plaintext = archive.finish()?;
+    publish(archive.finish()?, output, recipient)?;
+    Ok(manifest)
+}
+
+pub(super) fn publish(
+    mut plaintext: fs::File,
+    output: &Path,
+    recipient: Option<&x25519::Recipient>,
+) -> Result<()> {
     plaintext.rewind()?;
     let mut bundle = NamedTempFile::new_in(parent(output))?;
     if let Some(recipient) = recipient {
@@ -156,10 +164,9 @@ pub(super) fn write(
     } else {
         io::copy(&mut plaintext, &mut bundle)?;
     }
-    drop(plaintext);
     bundle.as_file().sync_all()?;
     bundle.persist_noclobber(output)?;
-    Ok(manifest)
+    Ok(())
 }
 
 fn read_bundle_header(file: &mut fs::File) -> Result<bool> {
@@ -235,7 +242,7 @@ impl BundleReader {
         let manifest: Manifest = serde_json::from_reader(header)?;
         if !matches!(
             (manifest.agent, manifest.format),
-            (Agent::Codex, 1..=3) | (Agent::ClaudeCode, 4)
+            (Agent::Codex, 1..=3) | (Agent::ClaudeCode, 4..=5)
         ) {
             return Err("Unsupported bundle version".into());
         }
@@ -286,6 +293,9 @@ impl BundleReader {
                 ["reconnect", "dependencies.json"] => manifest.format == 3,
                 ["configuration", rest @ ..] => {
                     manifest.format == 3 && configuration::supported(rest)
+                }
+                _ if !codex && super::claude_profile::bundle_library_file(&path) => {
+                    manifest.format == 5 && entry.bytes <= super::claude_profile::LIBRARY_LIMIT
                 }
                 _ => !codex && claude::allowed(&path),
             };

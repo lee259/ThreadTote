@@ -1,6 +1,6 @@
 # ThreadTote Desktop Design
 
-ThreadTote moves Codex sessions and workspaces between devices so users can pick up where they left off. Each screen should answer what is selected, where it will be written, and what the user can do afterward. Use compact lists, thin separators, and subtle surface differences to make projects, paths, statuses, and actions easy to scan. The visual direction draws from [Linear’s DESIGN.md](https://getdesign.md/linear.app/design-md).
+ThreadTote moves Codex and Claude Code environments between devices so users can pick up where they left off. Each screen should answer what is selected, where it will be written, and what the user can do afterward. Use compact lists, thin separators, and subtle surface differences to make projects, paths, statuses, and actions easy to scan. The visual direction draws from [Linear’s DESIGN.md](https://getdesign.md/linear.app/design-md).
 
 ## Color and surfaces
 
@@ -32,28 +32,30 @@ The [theme contract](src/shared/theme.css.ts) gives typed styles access to that 
 
 ## Window layout and actions
 
-- Keep Export workspace, Restore bundle, and Sync sessions in the sidebar, with Receiving keys and Settings in secondary positions. Use the header for the current task and page-wide actions such as Rescan.
-- Give each stage a single primary action. Highlight preview, write, verification, or command copying when it becomes the next step. Use secondary or text buttons for choosing files, opening details, and refreshing a preview when it is optional.
-- Place the export list next to its selection summary on wide windows. Place source and destination side by side in restore and sync. Around 900 px, narrow the sidebar and selection summary. At 740 px and below, stack the selection summary below the list and stack source above destination.
+- Use a top navigation bar for Export and Import and a sidebar for source agents. Use the sidebar checkbox to include each agent and the adjacent button to open its export summary. Both agents are selected initially. Import detects the providers in the bundle and provides access to session sync. Keep preferences, receiving keys and update controls in Settings. Show a compact Settings indicator when an update is available or a restart is required. Keep receiving keys reachable from the encrypted restore flow.
+- Open Move out when the local scan finds migratable content. When all supported agents have been checked and the inventory is empty, open Move in. Keep a visible scan error and rescan action when detection fails.
+- Give each stage one primary action. Use secondary controls for choosing files, reviewing details, and revisiting the other direction.
 - The current minimum window is `720 × 560`. Check long paths, English and Chinese labels, scrollable content, and footer actions at that size. Keep the primary action reachable and any blocking reason discoverable. Keep keyboard focus visible as it moves through scrollable regions.
 
-## Export workspace
+## Move out
 
-Group sessions by workspace. Lead with the project name and session title, falling back to the timestamp when a title is unavailable. Use the path and short ID as metadata. Make the scope of bulk selection explicit, including whether it affects the visible category items, the whole project group, or just that group’s search matches. In the summary, use the same category names and offer individual removal.
+- Show the focused agent’s inventory in the summary and the full bundle scope beside the export action. Include all migratable items from each selected agent by default. Save one bundle for the selection. Show session, workspace, skill, configuration and instruction, and memory counts. Show selected and total counts when the user narrows the scope. Show an approximate size when the inventory can estimate it, including the effect of workspace selection.
+- Open the agent's details for search, individual selection, content previews and manual additions. Group sessions by workspace, using the project and session title or timestamp as the primary labels. Keep exclusions when the user returns to the summary or switches agents.
+- Include eligible Git workspaces associated with selected sessions by default. Let users turn off automatic inclusion or remove individual workspaces while retaining their sessions. Explain that a bundled Git workspace carries repository history, and distinguish sessions that will need a workspace from those without a known workspace.
+- Fold encryption and the reconnection checklist under bundle options. Default to ZIP. Ask for the recipient's public key inline when encryption is enabled. Remind users that their own content can contain sensitive information.
+- Create bundle prepares the validated export plan and opens the native save dialog. Offer a detailed export preview on demand. After saving, show the saved path and how to use the bundle on the other computer.
 
-Start the preview with the selected scope, associated workspaces, and encryption status. Show archive-only sessions and how to associate a missing workspace near the relevant warning. Use details for file lists and Git changes. When the preview is ready, make Save bundle or Save encrypted bundle the primary action.
+## Move in
 
-## Restore bundle
+Use the same centered, compact panel as Move out. Show a file drop target and file picker in the empty state. After opening a bundle, show its path and destination in compact rows. In the preview, show the agent and summary counts with the full file list collapsed. Ask for the receiving private key inline when the package is encrypted. Restore to a new directory by default and show the planned writes before the primary restore action.
 
-Show the migration bundle and new restore directory as source and destination. In the preview, show the full destination, planned writes, and items expected to be archive-only or to need attention. Ask for the decryption key within the flow for encrypted bundles. If the preview expires, show the reason and make generating a fresh preview the next action.
+For a combined bundle, preview each provider’s destination and restore all providers under the chosen folder. Let users open the individual provider reports to continue. Show the result summary and copyable resume commands. Place file lists, Git checkout association, reference relinking, verification, configuration activation and history rollback under details. Surface items that need attention and keep successful writes visible when verification fails. Ask users to sign in or configure their provider if the resumed agent requires it.
 
-Give file restoration, Codex readability, archive-only status, and follow-up issues distinct labels. After Codex reads the history, tell users to run the resume command and sign in or configure their provider if prompted. Put Copy resume command beside the corresponding session. Keep configuration activation, rollback, and reference relinking in their own steps.
+## Bring over newer sessions
 
-## Sync sessions
+Keep this action reachable from Move in on later launches. Selecting an existing compatible restore directory opens an incremental preview. Summarize new, updated, already-synced and conflicting sessions. Require confirmation of the active plan before writing. If the plan expires, preserve the source and destination and offer to refresh it.
 
-Use the same source and destination layout, with an existing restore folder as the destination. Summarize new, updated, already-synced, and attention-needed sessions before the per-session list. Highlight Confirm sync for a write plan or verification when only existing sessions need checking.
-
-Show writes, write failures, retained conflicts, and verification results individually. Make backup paths visible and copyable. For partial success, retain the completed items and show which sessions still need attention.
+Show writes, write failures, retained conflicts and verification results individually. Make backup paths visible and copyable. For partial success, retain the completed items and show which sessions still need attention.
 
 ## Feedback and accessibility
 
@@ -69,5 +71,5 @@ Keep native button, checkbox, and dialog interactions available by keyboard. Giv
 ## UI checks
 
 - Review light and dark themes, English and Chinese labels, and both a typical window and the `720 × 560` minimum. Check lists, long paths, statuses, and footer actions.
-- Walk through selecting a session and workspace, previewing and saving a bundle, restoring it, verifying with Codex, and copying the resume command. Check the primary action at each stage.
+- Walk through default selection, removing a session or workspace, creating and saving a bundle, restoring it, verifying with Codex, and copying the resume command. Check the primary action at each stage.
 - Check archive-only sessions, expired previews, sync conflicts, and verification failures. Confirm that the reasons and next actions are visible. Use the keyboard to select items, confirm, close dialogs, and copy a command.

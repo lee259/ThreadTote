@@ -13,6 +13,7 @@ use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 
 mod bundle;
+mod bundle_set;
 mod claude;
 mod claude_profile;
 mod configuration;
@@ -28,6 +29,7 @@ mod session_verification;
 mod workspace;
 
 pub use bundle::{bundle_encrypted, generate_key};
+pub use bundle_set::{export_set, preview_export_set};
 use bundle::{export_entry, export_recipient, Entry, Manifest, VerifiedBundle};
 pub use configuration::{manage as manage_configuration, ConfigurationAction};
 pub use continuation::restored_project_directory;
@@ -54,7 +56,7 @@ pub enum Agent {
     ClaudeCode,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Selection {
     #[serde(default)]
@@ -77,6 +79,7 @@ pub struct Selection {
     pub project_files: Vec<String>,
 }
 
+#[derive(Clone)]
 pub struct Roots {
     codex: PathBuf,
     skills: PathBuf,
@@ -692,19 +695,24 @@ pub fn export(
         additional: workspaces,
         ..
     } = snapshot_projects(&mut selected, &cache, true)?;
-    let format = if selected.agent == Agent::ClaudeCode {
-        4
-    } else if !workspaces.is_empty()
-        || selected.files.keys().any(|name| {
-            name.starts_with("configuration/")
-                || name.starts_with("knowledge/")
-                || name == reconnect::FILE
-        }) {
-        3
-    } else if selected.files.keys().any(|name| is_memory_file(name)) {
-        2
-    } else {
-        1
+    let contains_claude_library = |name: &String| {
+        parts(name).is_ok_and(|path| claude_profile::bundle_library_file(&path))
+    };
+    let format = match selected.agent {
+        Agent::ClaudeCode if selected.files.keys().any(contains_claude_library) => 5,
+        Agent::ClaudeCode => 4,
+        Agent::Codex
+            if !workspaces.is_empty()
+                || selected.files.keys().any(|name| {
+                    name.starts_with("configuration/")
+                        || name.starts_with("knowledge/")
+                        || name == reconnect::FILE
+                }) =>
+        {
+            3
+        }
+        Agent::Codex if selected.files.keys().any(|name| is_memory_file(name)) => 2,
+        Agent::Codex => 1,
     };
     let manifest = Manifest {
         format,
@@ -974,6 +982,9 @@ pub fn load_restore_report(dest: &Path) -> Result<Value> {
     if report["destination"].as_str().map(Path::new) != Some(dest.as_path()) {
         return Err("The restore folder moved or does not match its restore report".into());
     }
+    if report["providers"].is_array() {
+        return Ok(report);
+    }
     if report["agent"] == "claude-code" {
         let project = continuation::restored_project_directory(&dest, 0).ok();
         report["project_directory"] = json!(project);
@@ -1010,6 +1021,9 @@ pub fn load_restore_report(dest: &Path) -> Result<Value> {
 
 pub fn verify_restored(dest: PathBuf, codex_bin: Option<PathBuf>) -> Result<Value> {
     let report = load_restore_report(&dest)?;
+    if report["providers"].is_array() {
+        return Err("Choose a provider folder inside the combined restore to verify it.".into());
+    }
     if report["agent"] == "claude-code" {
         return Ok(json!({
             "agent": Agent::ClaudeCode,
@@ -1042,6 +1056,14 @@ pub fn restore_with_relinks(
     let bundle = bundle.canonicalize()?;
     let mut snapshot = tempfile()?;
     let (digest, _) = hash_copy(&mut fs::File::open(&bundle)?, &mut snapshot)?;
+    snapshot.rewind()?;
+    let mut reader = bundle::open(snapshot, key)?;
+    if let Some(providers) = bundle_set::providers(&mut reader)? {
+        if !relinks.is_empty() || existing_project.is_some() {
+            return Err("Restore a combined bundle into a new folder without checkout links or attachment replacements.".into());
+        }
+        return bundle_set::restore(reader, providers, dest, &bundle, &digest, approved_plan);
+    }
     let linked = existing_project
         .as_deref()
         .map(|path| linked_project::inspect(path, &dest))
@@ -1058,34 +1080,49 @@ pub fn restore_with_relinks(
             "The bundle or restore destination changed. Refresh the preview."
         }.into());
     }
-    snapshot.rewind()?;
-    let reader = bundle::open(snapshot, key)?;
-    let stage = approved_plan
-        .is_some()
-        .then(|| tempdir_in(&base))
-        .transpose()?;
+    let stage = approved_plan.is_some().then(|| tempdir_in(&base)).transpose()?;
+    let report = restore_member(reader, &dest, plan_id, stage.as_ref(), relinks, linked.as_ref(), None)?;
+    if let Some(stage) = stage {
+        publish_restore(&stage, &dest)?;
+    }
+    Ok(report)
+}
+
+fn restore_member(
+    reader: bundle::BundleReader,
+    dest: &Path,
+    plan_id: String,
+    stage: Option<&TempDir>,
+    relinks: BTreeMap<String, PathBuf>,
+    linked: Option<&linked_project::Checkout>,
+    expected: Option<Agent>,
+) -> Result<Value> {
+
     let VerifiedBundle {
         manifest,
         mut archive,
-    } = reader.verify(|_, _| stage.as_ref().map(TempDir::path))?;
+    } = reader.verify(|_, _| stage.map(TempDir::path))?;
+    if expected.is_some_and(|agent| agent != manifest.agent) {
+        return Err("A provider bundle does not match its listed provider.".into());
+    }
     let is_claude = manifest.agent == Agent::ClaudeCode;
     if is_claude && !relinks.is_empty() {
         return Err("Attachment relinking is currently available for Codex bundles".into());
     }
-    if let Some(linked) = &linked {
+    if let Some(linked) = linked {
         let primary = manifest.project.as_ref()
             .ok_or("The bundle has no primary Git workspace to link")?;
         if linked.head != primary.head {
             return Err("The existing checkout must be at the same commit as the bundled workspace.".into());
         }
     }
-    let projects = continuation::project_paths(&manifest, &dest, linked.as_ref().map(|item| item.path.as_path()));
+    let projects = continuation::project_paths(&manifest, dest, linked.map(|item| item.path.as_path()));
     let claude_profile = if is_claude {
         Some(claude_profile::plan(
             &mut archive,
             &manifest,
             &projects,
-            &dest,
+            dest,
         )?)
     } else {
         None
@@ -1096,20 +1133,20 @@ pub fn restore_with_relinks(
         let (mapped, archived) = claude::session_status(&claude_sessions);
         (mapped.into_iter().map(str::to_owned).collect(), archived.into_iter().map(str::to_owned).collect())
     } else {
-        continuation::bundle_sessions(&mut archive, &manifest, &dest, &projects)?
+        continuation::bundle_sessions(&mut archive, &manifest, dest, &projects)?
     };
     let codex_home = dest.join("codex");
     let project_directory = manifest.project.as_ref().map(|_| {
-        linked.as_ref().map(|item| item.path.clone()).unwrap_or_else(|| dest.join("project"))
+        linked.map(|item| item.path.clone()).unwrap_or_else(|| dest.join("project"))
     });
     let memory_stores = memory::bundle_report(
         &mut archive,
         &manifest.files,
-        &dest,
-        project_directory.as_deref().unwrap_or(&dest),
-        approved_plan.is_some(),
+        dest,
+        project_directory.as_deref().unwrap_or(dest),
+        stage.is_some(),
     )?;
-    let references = references::Targets::new(&manifest, &dest, relinks);
+    let references = references::Targets::new(&manifest, dest, relinks);
     let reference_plan = if is_claude { Vec::new() } else {
         references.report(&mut archive, &manifest, &native_candidates)?
     };
@@ -1139,14 +1176,14 @@ pub fn restore_with_relinks(
     let mut report = json!({
         "agent": manifest.agent,
         "plan_id": plan_id,
-        "restored_at": approved_plan.is_some().then(|| std::time::SystemTime::now()
+        "restored_at": stage.is_some().then(|| std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()),
         "destination": dest, "selected_files": manifest.files.keys().collect::<Vec<_>>(),
         "project": manifest.project.as_ref().map(|repo| &repo.head),
         "source_project": manifest.project.as_ref().map(|repo| &repo.cwd),
         "session_rewrite_version": 2,
         "workspaces": workspaces,
-        "linked_checkout": linked.as_ref().map(|item| json!({
+        "linked_checkout": linked.map(|item| json!({
             "path": item.path, "head": item.head, "branch": item.branch,
             "changes": item.changes, "snapshot_directory": dest.join("project"),
         })),
@@ -1163,7 +1200,7 @@ pub fn restore_with_relinks(
         "archive_only": archive_only,
         "project_directory": project_directory,
         "memory_stores": memory_stores,
-        "next_step": if approved_plan.is_none() { "confirm_restore" }
+        "next_step": if stage.is_none() { "confirm_restore" }
             else if !native_candidates.is_empty() { "verify_restored_sessions" }
             else if memory_stores.iter().any(memory::MemoryReport::can_launch) { "verify_restored_memories" }
             else if project_directory.is_some() { "open_restored_project" }
@@ -1185,12 +1222,12 @@ pub fn restore_with_relinks(
                 Some(project),
             )?;
         }
-        let cwd = project_directory.as_deref().unwrap_or(&dest);
+        let cwd = project_directory.as_deref().unwrap_or(dest);
         if is_claude {
             let stage_root = stage.path().canonicalize()?;
-            claude::restore(&stage_root, &dest, &manifest, &projects, &mut claude_sessions)?;
+            claude::restore(&stage_root, dest, &manifest, &projects, &mut claude_sessions)?;
             if let Some(profile) = &claude_profile {
-                profile.restore(&stage_root, &dest)?;
+                profile.restore(&stage_root, dest)?;
             }
             let (mapped, archived) = claude::session_status(&claude_sessions);
             report["native_candidates"] = json!(mapped);
@@ -1204,7 +1241,7 @@ pub fn restore_with_relinks(
         } else {
             report["continue_command"] = json!(continuation::codex_command(&codex_home, cwd, None, None)?);
             fs::create_dir_all(stage.path().join("codex"))?;
-            restore_sessions(stage.path(), &dest, &manifest, &references, &projects)?;
+            restore_sessions(stage.path(), dest, &manifest, &references, &projects)?;
             references.restore_documents(stage.path(), &manifest)?;
             restore_skills(stage.path(), &mut report)?;
             memory::archive_inactive(stage.path(), &memory_stores)?;
@@ -1213,20 +1250,24 @@ pub fn restore_with_relinks(
             stage.path().join("restore-report.json"),
             serde_json::to_vec_pretty(&report)?,
         )?;
-        if let Some(linked) = &linked {
-            if linked_project::inspect(&linked.path, &dest)? != *linked {
+        if let Some(linked) = linked {
+            if linked_project::inspect(&linked.path, dest)? != *linked {
                 return Err("The bundle, restore destination, or linked checkout changed. Refresh the preview.".into());
             }
         }
-        #[cfg(unix)]
-        fs::create_dir(&dest)?;
-        if let Err(error) = fs::rename(stage.path(), &dest) {
-            #[cfg(unix)]
-            let _ = fs::remove_dir(&dest);
-            return Err(error.into());
-        }
     }
     Ok(report)
+}
+
+fn publish_restore(stage: &TempDir, dest: &Path) -> Result<()> {
+    #[cfg(unix)]
+    fs::create_dir(dest)?;
+    if let Err(error) = fs::rename(stage.path(), dest) {
+        #[cfg(unix)]
+        let _ = fs::remove_dir(dest);
+        return Err(error.into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

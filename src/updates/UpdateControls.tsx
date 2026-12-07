@@ -2,12 +2,16 @@ import { ActionIcon, Button, Progress } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
 import { IconRefresh } from "../shared/icons";
 import type { Work } from "../shared/migrationFlow";
-import { useDesktopUpdate } from "./useDesktopUpdate";
-import * as styles from "./SidebarUpdate.css";
+import type { useDesktopUpdate } from "./useDesktopUpdate";
+import * as styles from "./UpdateControls.css";
 
-export function SidebarUpdate({ disabled, work }: { disabled: boolean; work: Work }) {
+export function UpdateControls({ disabled, work, update }: {
+  disabled: boolean;
+  work: Work;
+  update: ReturnType<typeof useDesktopUpdate>;
+}) {
   const { t, errorText } = useLanguage();
-  const { state, check, install, restart } = useDesktopUpdate();
+  const { state, check, install, restart } = update;
   const status = state.phase === "ready" ? state.status : undefined;
   const offer = status?.status === "available" ? status : undefined;
   const checkLabel = t("Check for updates");

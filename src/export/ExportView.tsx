@@ -1,67 +1,35 @@
 import * as workbenchStyles from "./ExportWorkbench.css";
 import { exportWorkbench } from "./ExportLayout.css";
+import type { ExportViewProps } from "./ExportView.types";
+import { ExportOverview } from "./ExportOverview";
 import { ExportCategoryPanel } from "./ExportCategoryPanel";
 import { ExportPreviewPanel } from "./ExportPreviewPanel";
 import { ExportProjectPanel } from "./ExportProjectPanel";
 import { ExportSelectionSummary } from "./ExportSelectionSummary";
 import { ExportSessionGroups } from "./ExportSessionGroups";
 import { useLanguage } from "../i18n/i18n";
-import { Button, Checkbox, NativeSelect, Tabs, TextInput } from "@mantine/core";
-import { type RefObject, useEffect, useMemo, useState } from "react";
+import { Button, Checkbox, Tabs, TextInput } from "@mantine/core";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ItemPreviewModal, type PreviewItem } from "./ItemPreviewModal";
 import {
   CATEGORIES,
+  associatedWorkspaces,
   type CategoryKey,
-  type ExportSelectionState,
   isValidRecipient,
   parseExtraProjectFiles,
 } from "./selection";
 import { parseSessionPath } from "../shared/format";
-import { IconRefresh } from "../shared/icons";
-import type { Agent, Desktop, ExportPreview, Inventory, ItemPreview, Selection } from "../tauri/protocol";
-
-export interface ExportViewProps {
-  agent: Agent;
-  onAgentChange: (agent: Agent) => void;
-  inventory: Inventory;
-  selected: ExportSelectionState;
-  query: string;
-  project?: string;
-  projects: string[];
-  knowledge: string[];
-  extras: string;
-  encrypt: boolean;
-  includeDependencies: boolean;
-  recipient: string;
-  exportPreview?: { selection: Selection; plan: ExportPreview };
-  exportHeading: RefObject<HTMLHeadingElement | null>;
-  disabled: boolean;
-  onQueryChange: (value: string) => void;
-  onToggleFile: (key: CategoryKey, file: string, checked: boolean) => void;
-  onBatchSetFiles: (key: CategoryKey, files: string[]) => void;
-  onClearAll: () => void;
-  onPickProject: () => void;
-  onIncludeProject: (path: string) => void;
-  onRemoveProject: (path: string) => void;
-  onPickKnowledge: () => void;
-  onRemoveKnowledge: (path: string) => void;
-  onExtrasChange: (value: string) => void;
-  onEncryptChange: (checked: boolean) => void;
-  onDependenciesChange: (checked: boolean) => void;
-  onRecipientChange: (value: string) => void;
-  onScan: () => void;
-  onPreviewItem: Desktop["previewItem"];
-  onPreview: () => void;
-  onBackToSelect: () => void;
-  onSave: () => void;
-}
+import type { ItemPreview } from "../tauri/protocol";
 
 type ExportTab = CategoryKey | "project";
 
 export function ExportView({
   agent,
-  onAgentChange,
+  canExport,
+  bundleCount,
+  bundleAgents,
   inventory,
+  summary,
   selected,
   query,
   project,
@@ -70,8 +38,10 @@ export function ExportView({
   extras,
   encrypt,
   includeDependencies,
+  includeWorkspaces,
   recipient,
   exportPreview,
+  savedPath,
   exportHeading,
   disabled,
   onQueryChange,
@@ -88,13 +58,18 @@ export function ExportView({
   onDependenciesChange,
   onRecipientChange,
   onScan,
+  onWorkspacesChange,
+  onCreate,
+  onRestore,
   onPreviewItem,
   onPreview,
   onBackToSelect,
   onSave,
-}: ExportViewProps) {
+}: ExportViewProps & { onRestore: () => void }) {
   const { t, language } = useLanguage();
-  const [activeTab, setActiveTab] = useState<ExportTab>("skills");
+  const [details, setDetails] = useState(false);
+  const previousDetails = useRef(details);
+  const [activeTab, setActiveTab] = useState<ExportTab>(agent === "claude-code" ? "sessions" : "skills");
   const [toggledGroups, setToggledGroups] = useState<Record<string, boolean>>({});
   const [itemPreview, setItemPreview] = useState<{
     item: PreviewItem;
@@ -131,10 +106,9 @@ export function ExportView({
   }
 
   useEffect(() => {
-    setActiveTab(agent === "claude-code" ? "sessions" : "skills");
-    setToggledGroups({});
-    setItemPreview(undefined);
-  }, [agent]);
+    if (previousDetails.current !== details) exportHeading.current?.focus({ preventScroll: true });
+    previousDetails.current = details;
+  }, [details, exportHeading]);
 
   async function openItemPreview(item: PreviewItem) {
     setItemPreview({ item });
@@ -198,10 +172,7 @@ export function ExportView({
     (sum, [key]) => sum + selected[key].length,
     projects.length + knowledge.length + Number(includeDependencies),
   );
-  const suggestedRoots = Array.from(new Set(selected.sessions.flatMap(path => {
-    const location = inventory.session_locations?.[path];
-    return location?.git_root && !location.within_codex_home ? [location.git_root] : [];
-  })));
+  const suggestedRoots = associatedWorkspaces(inventory, selected.sessions);
   const projectSuggestions = suggestedRoots.filter(path => !projects.includes(path));
 
   const trimmedRecipient = recipient.trim();
@@ -223,6 +194,7 @@ export function ExportView({
           label={t("Recipient’s public key")}
           placeholder="age1…"
           spellCheck={false}
+          disabled={disabled}
           value={recipient}
           error={recipientError}
           classNames={{ input: "mono" }}
@@ -232,19 +204,39 @@ export function ExportView({
     </div>
   );
 
+  if ((!details && !exportPreview) || savedPath) {
+    const missingWorkspaces = selected.sessions.filter(path => {
+      const location = inventory.session_locations?.[path];
+      return !location?.within_codex_home && (!location?.git_root || !projects.includes(location.git_root));
+    }).length;
+    return <ExportOverview
+      summary={summary} agent={agent} disabled={disabled} canExport={canExport}
+      bundleCount={bundleCount} bundleAgents={bundleAgents}
+      needsKey={encrypt && !isValidRecipient(recipient)} includeWorkspaces={includeWorkspaces}
+      includeDependencies={includeDependencies} missingWorkspaces={missingWorkspaces}
+      encryption={encryptionControls} savedPath={savedPath} heading={exportHeading}
+      onDetails={() => setDetails(true)}
+      onWorkspacesChange={onWorkspacesChange} onDependenciesChange={onDependenciesChange}
+      onScan={onScan} onCreate={onCreate} onRestore={onRestore} onBack={() => {
+        setDetails(false);
+        onBackToSelect();
+      }}
+    />;
+  }
+
   if (exportPreview) {
     return <ExportPreviewPanel
       plan={exportPreview.plan}
       heading={exportHeading}
-      count={count}
+      count={bundleCount}
       project={project}
-      isClaude={isClaude}
+      isClaude={exportPreview.selections[0]?.agent === "claude-code"}
       encrypt={encrypt}
       recipient={recipient}
-      includesMemories={selected.memories.length > 0}
+      includesMemories={exportPreview.selections.some(selection => selection.memories.length > 0)}
       disabled={disabled}
       onIncludeProject={onIncludeProject}
-      onBackToSelect={onBackToSelect}
+      onBackToSelect={() => { setDetails(true); onBackToSelect(); }}
       onSave={onSave}
     />;
   }
@@ -288,23 +280,14 @@ export function ExportView({
     <section className="view-shell" aria-label={t("Export workspace")}>
       <header className="view-head">
         <div className="view-head-copy">
-          <h1>{t("Export workspace")}</h1>
+          <h1 tabIndex={-1} ref={exportHeading}>{t("Export workspace")}</h1>
         </div>
         <div className="view-head-actions">
-          <NativeSelect size="xs" aria-label={t("Source agent")} value={agent} disabled={disabled}
-            data={[{ value: "codex", label: "Codex" }, { value: "claude-code", label: "Claude Code" }]}
-            onChange={event => onAgentChange(event.currentTarget.value as Agent)} />
-          <Button
-            size="xs"
-            variant="default"
-            leftSection={<IconRefresh size={14} />}
-            disabled={disabled}
-            onClick={onScan}
-          >{t("Rescan")}</Button>
+          <Button size="xs" variant="default" disabled={disabled} onClick={() => setDetails(false)}>{t("Back to local inventory")}</Button>
         </div>
       </header>
 
-      <div className={exportWorkbench}>
+      <div className={exportWorkbench} inert={disabled}>
         <Tabs
           unstyled
           keepMounted={false}
@@ -427,7 +410,7 @@ export function ExportView({
         <div className="stage-footer-content">
           <span className="stage-footer-note" aria-live="polite">{t("{0} selected", count)}</span>
           <div className="stage-footer-actions">
-            <Button disabled={!count || disabled || (encrypt && !isValidRecipient(recipient))} onClick={onPreview}>{t("Preview export")}</Button>
+            <Button disabled={!canExport || disabled} onClick={onPreview}>{t("Preview export")}</Button>
           </div>
         </div>
       </footer>

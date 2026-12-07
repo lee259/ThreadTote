@@ -47,7 +47,7 @@ interface RestoreFlowOptions {
 }
 
 type RestoreFlowProps = Omit<RestoreViewProps,
-  "disabled" | "onPickBundle" | "onPickIdentity" | "onPickCodex" | "onOpenKeyModal"
+  "disabled" | "dragging" | "onRestoreAnother" | "onPickBundle" | "onPickIdentity" | "onPickCodex" | "onOpenKeyModal"
 >;
 
 const editing: RestorePhase = { status: "editing" };
@@ -136,7 +136,7 @@ export function useRestoreFlow({
 
   function showRestored(report: RestoreReport) {
     setPhase({ status: "restored", report });
-    rememberSyncDestination(report.destination, report.workspaces);
+    if (!report.providers) rememberSyncDestination(report.destination, report.workspaces);
   }
 
   const viewProps: RestoreFlowProps = {
@@ -161,6 +161,9 @@ export function useRestoreFlow({
       const folder = await desktop.pick("syncDestination");
       if (folder) showRestored(await desktop.loadRestoreReport(folder));
     }, { isPicker: true }),
+    onOpenProvider: destination => void work(t("Opening the restore folder…"), async () => {
+      showRestored(await desktop.loadRestoreReport(destination));
+    }),
     onPreview: () => void work(t("Checking the bundle…"), () => preview(relinks), { onError: fail }),
     onRelink: reference => void work(t("Waiting for a location…"), async () => {
       const path = await desktop.pick("reference");
