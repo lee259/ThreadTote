@@ -33,17 +33,23 @@ pub(super) fn object_sizes<'a>(roots: impl Iterator<Item = &'a PathBuf>) -> BTre
         .filter_map(|root| {
             let stats = git(root, &["count-objects", "-v"]).ok()?;
             let stats = std::str::from_utf8(&stats).ok()?;
-            let kib = |key| -> Option<u64> {
-                stats
-                    .lines()
-                    .find_map(|line| line.strip_prefix(key)?.parse().ok())
-            };
-            let bytes = kib("size: ")?
-                .checked_add(kib("size-pack: ")?)?
-                .checked_mul(1024)?;
-            Some((path_name(root).ok()?, bytes))
+            Some((path_name(root).ok()?, object_size_from_stats(stats)?))
         })
         .collect()
+}
+
+fn object_size_from_stats(stats: &str) -> Option<u64> {
+    let value = |key| -> Option<u64> {
+        stats
+            .lines()
+            .find_map(|line| line.strip_prefix(key)?.parse().ok())
+    };
+    let kibibytes = value("size: ")?.checked_add(value("size-pack: ")?)?;
+    // Git rounds down to whole KiB, so a small object store can report zero.
+    if kibibytes == 0 && (value("count: ")? > 0 || value("in-pack: ")? > 0) {
+        return Some(1024);
+    }
+    kibibytes.checked_mul(1024)
 }
 
 #[cfg(any(windows, test))]
@@ -392,5 +398,21 @@ mod tests {
             r"\\server\share\repo"
         );
         assert_eq!(strip_windows_verbatim("/tmp/project"), "/tmp/project");
+    }
+
+    #[test]
+    fn estimates_nonempty_git_object_stores_smaller_than_one_kibibyte() {
+        assert_eq!(
+            super::object_size_from_stats("count: 3\r\nsize: 0\r\nin-pack: 0\r\nsize-pack: 0\r\n"),
+            Some(1024)
+        );
+        assert_eq!(
+            super::object_size_from_stats("count: 0\nsize: 0\nin-pack: 3\nsize-pack: 0\n"),
+            Some(1024)
+        );
+        assert_eq!(
+            super::object_size_from_stats("count: 0\nsize: 0\nin-pack: 0\nsize-pack: 0\n"),
+            Some(0)
+        );
     }
 }
