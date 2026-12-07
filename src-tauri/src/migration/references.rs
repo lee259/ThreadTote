@@ -130,14 +130,24 @@ impl Targets {
     }
 
     fn destination(&self, path: &str) -> Option<PathBuf> {
-        self.files.get(path).cloned().or_else(|| {
-            let relative =
-                rebase_source_path(path, &self.codex, Path::new(""), &self.source_os)?
-                    .replace('\\', "/");
-            self.artifacts
-                .get(&relative)
-                .map(|name| self.destination.join("codex").join(name))
-        })
+        if let Some(target) = self.files.get(path) {
+            return Some(target.clone());
+        }
+        if self.source_os == "windows" {
+            // File URLs can omit the verbatim prefix used by paths in the manifest.
+            if let Some(target) = self.files.iter().find_map(|(source, target)| {
+                rebase_source_path(path, source, Path::new(""), &self.source_os)
+                    .is_some_and(|relative| relative.is_empty())
+                    .then(|| target.clone())
+            }) {
+                return Some(target);
+            }
+        }
+        let relative = rebase_source_path(path, &self.codex, Path::new(""), &self.source_os)?
+            .replace('\\', "/");
+        self.artifacts
+            .get(&relative)
+            .map(|name| self.destination.join("codex").join(name))
     }
 
     pub(super) fn rewrite(&self, record: &mut Value) -> bool {
@@ -405,4 +415,32 @@ fn visit(record: &mut Value, mut target: impl FnMut(&str) -> Option<PathBuf>) ->
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_relative_links_to_selected_windows_files_with_verbatim_paths() -> Result<()> {
+        let destination = tempfile::tempdir()?;
+        let reference = destination.path().canonicalize()?.join("Reference.md");
+        let targets = Targets {
+            files: BTreeMap::from([(r"\\?\C:\workspace\Reference.md".into(), reference.clone())]),
+            source_os: "windows".into(),
+            ..Targets::default()
+        };
+        let updated = rewrite_markdown(
+            "[reference](Reference.md#details)",
+            Some(r"\\?\C:\workspace\Project knowledge.md"),
+            |path| targets.destination(path),
+        );
+        let mut expected = Url::from_file_path(reference).map_err(|_| "Invalid test path")?;
+        expected.set_fragment(Some("details"));
+        assert_eq!(updated, format!("[reference]({expected})"));
+        assert!(targets
+            .destination("C:/workspace/Reference.md.bak")
+            .is_none());
+        Ok(())
+    }
 }
