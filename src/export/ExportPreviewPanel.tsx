@@ -8,7 +8,7 @@ import { useLanguage } from "../i18n/i18n";
 import { DependencyPanel } from "../restore/DependencyPanel";
 import { pathName } from "../shared/format";
 import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconGitBranch, IconLock, IconPackage } from "../shared/icons";
-import type { ExportPreview } from "../tauri/protocol";
+import type { Agent, ExportPreview } from "../tauri/protocol";
 import { isValidRecipient } from "./selection";
 
 function PreviewFileGroup({
@@ -68,19 +68,18 @@ interface ExportPreviewPanelProps {
   plan: ExportPreview;
   heading: RefObject<HTMLHeadingElement | null>;
   count: number;
-  project?: string;
-  isClaude: boolean;
+  source: Agent;
   encrypt: boolean;
   recipient: string;
   includesMemories: boolean;
   disabled: boolean;
-  onIncludeProject: (path: string) => void;
+  onIncludeProject: (path: string, source: Agent) => void;
   onBackToSelect: () => void;
   onSave: () => void;
 }
 
 export function ExportPreviewPanel({
-  plan, heading, count, project, isClaude, encrypt, recipient, includesMemories,
+  plan, heading, count, source, encrypt, recipient, includesMemories,
   disabled, onIncludeProject, onBackToSelect, onSave,
 }: ExportPreviewPanelProps) {
   const { t } = useLanguage();
@@ -100,7 +99,7 @@ export function ExportPreviewPanel({
           <div className={previewStyles.reviewBannerText}>
             <h2 tabIndex={-1} ref={heading}>{t("Export preview")}</h2>
             <span className="view-subtitle">
-              {plan.providers?.map(item => agentName(item.agent)).join(" · ") ?? (isClaude ? "Claude Code" : "Codex")} · {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
+              {plan.providers?.map(item => agentName(item.agent)).join(" · ") ?? agentName(source)} · {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
             </span>
           </div>
           <span className={pill()}>{t("{0} selected", count)}</span>
@@ -116,10 +115,10 @@ export function ExportPreviewPanel({
           {plan.providers ? plan.providers.map(provider => (
             <section className={previewStyles.reviewProjectCard} key={provider.agent} aria-label={agentName(provider.agent)}>
               <h3>{agentName(provider.agent)}</h3>
-              <ProviderExportDetails plan={provider} disabled={disabled} />
+              <ProviderExportDetails plan={provider} disabled={disabled} onIncludeProject={path => onIncludeProject(path, provider.agent)} />
             </section>
           )) : (
-            <ProviderExportDetails plan={plan} project={project} disabled={disabled} onIncludeProject={onIncludeProject} />
+            <ProviderExportDetails plan={plan} disabled={disabled} onIncludeProject={path => onIncludeProject(path, source)} />
           )}
         </div>
 
@@ -139,11 +138,10 @@ export function ExportPreviewPanel({
   );
 }
 
-function ProviderExportDetails({ plan, project, disabled, onIncludeProject }: {
+function ProviderExportDetails({ plan, disabled, onIncludeProject }: {
   plan: ExportPreview;
-  project?: string;
   disabled: boolean;
-  onIncludeProject?: (path: string) => void;
+  onIncludeProject: (path: string) => void;
 }) {
   const { t } = useLanguage();
   const archiveOnly = plan.session_plan?.filter(item => item.status === "archive_only") ?? [];
@@ -160,7 +158,7 @@ function ProviderExportDetails({ plan, project, disabled, onIncludeProject }: {
             <span>{t("Sessions without a matching work directory: {0}. Their originals will be archived.", archiveOnly.length)}</span>
           </div>
           <PreviewFileGroup label={t("Archive-only sessions")} paths={archiveOnly.map(item => item.path)} collapsible />
-          {onIncludeProject && suggestedProjects.map(path => (
+          {suggestedProjects.map(path => (
             <Button
               key={path}
               variant="default"
@@ -170,7 +168,7 @@ function ProviderExportDetails({ plan, project, disabled, onIncludeProject }: {
               onClick={() => onIncludeProject(path)}
             >
               <span className={workbenchStyles.projectActionLabel}>
-                {project ? t("Add Git project") : t("Include project")} {pathName(path)}
+                {plan.project ? t("Add Git project") : t("Include project")} {pathName(path)}
               </span>
             </Button>
           ))}

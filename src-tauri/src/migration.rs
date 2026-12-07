@@ -1021,9 +1021,13 @@ pub fn load_restore_report(dest: &Path) -> Result<Value> {
 
 pub fn verify_restored(dest: PathBuf, codex_bin: Option<PathBuf>) -> Result<Value> {
     let report = load_restore_report(&dest)?;
-    if report["providers"].is_array() {
-        return Err("Choose a provider folder inside the combined restore to verify it.".into());
+    if let Some(providers) = report["providers"].as_array() {
+        return bundle_set::verify(&dest.canonicalize()?, providers, codex_bin);
     }
+    verify_provider(dest, &report, codex_bin)
+}
+
+fn verify_provider(dest: PathBuf, report: &Value, codex_bin: Option<PathBuf>) -> Result<Value> {
     if report["agent"] == "claude-code" {
         return Ok(json!({
             "agent": Agent::ClaudeCode,

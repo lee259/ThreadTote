@@ -1678,6 +1678,31 @@ fn exports_both_providers_in_one_bundle_and_restores_isolated_profiles() -> migr
     fs::create_dir(&claude)?;
     fs::write(fixture.codex.join("AGENTS.md"), "Codex instructions")?;
     fs::write(claude.join("CLAUDE.md"), "Claude Code instructions")?;
+    let project = fixture.home.join("claude workspace");
+    fs::create_dir(&project)?;
+    fs::write(project.join("tracked"), "workspace data")?;
+    git_fixture(
+        &project,
+        &[
+            &["init", "-b", "main"],
+            &["add", "."],
+            &[
+                "-c",
+                "user.name=QA",
+                "-c",
+                "user.email=qa@example.test",
+                "commit",
+                "-m",
+                "base",
+            ],
+        ],
+    )?;
+    let claude_id = "7c2f98d0-7c84-4d26-8bc4-274236d7619e";
+    let claude_session = format!("projects/source/{claude_id}.jsonl");
+    fs::create_dir_all(claude.join("projects/source"))?;
+    let claude_record = json!({ "type": "user", "sessionId": claude_id, "cwd": project,
+        "message": { "role": "user", "content": "A portable test conversation" } });
+    fs::write(claude.join(&claude_session), format!("{claude_record}\n"))?;
     let id = "e3417d2f-71cd-4ce5-945f-16d85085e129";
     let session = format!("sessions/rollout-2026-12-03T00-00-00-{id}.jsonl");
     let source = fixture.codex.join(&session);
@@ -1688,7 +1713,8 @@ fn exports_both_providers_in_one_bundle_and_restores_isolated_profiles() -> migr
     let pick = |agent: &str| {
         json!({
             "agent": agent,
-            "sessions": if agent == "codex" { vec![&session] } else { vec![] },
+            "sessions": if agent == "codex" { vec![&session] } else { vec![&claude_session] },
+            "project": (agent == "claude-code").then_some(&project),
             "artifacts": [], "skills": [], "memories": [],
             "guidance": true, "projectFiles": []
         })
@@ -1707,7 +1733,13 @@ fn exports_both_providers_in_one_bundle_and_restores_isolated_profiles() -> migr
     let preview = fixture.ok(&selection);
     let providers = preview["providers"].as_array().unwrap();
     assert_eq!(providers.len(), 2);
-    assert_eq!(providers[0]["files"], json!(["claude/CLAUDE.md"]));
+    assert_eq!(
+        providers[0]["files"],
+        json!([
+            "claude/CLAUDE.md",
+            format!("original/claude/{claude_session}")
+        ])
+    );
     assert_eq!(
         providers[1]["files"],
         json!(["codex/AGENTS.md", format!("original/{session}")])
@@ -1739,6 +1771,29 @@ fn exports_both_providers_in_one_bundle_and_restores_isolated_profiles() -> migr
         "Updated Claude Code instructions"
     );
     assert_eq!(migration::load_restore_report(&dest)?, report);
+    let verification = fixture.cli(&["verify", "restored", "--codex-bin", "missing-test-codex"]);
+    assert_eq!(verification.status.code(), Some(3));
+    let combined: Value = serde_json::from_slice(&verification.stdout)?;
+    let verified_providers = combined["providers"].as_array().unwrap();
+    let checked_claude = verified_providers
+        .iter()
+        .find(|item| item["agent"] == "claude-code")
+        .unwrap();
+    assert_eq!(
+        checked_claude["destination"],
+        json!(dest.join("claude-code"))
+    );
+    assert_eq!(checked_claude["result"]["verification"], "local_files_only");
+    assert!(
+        checked_claude["result"]["claude_sessions"][0]["resume_command"]
+            .as_str()
+            .is_some_and(|command| command.contains(claude_id))
+    );
+    let checked_codex = verified_providers
+        .iter()
+        .find(|item| item["agent"] == "codex")
+        .unwrap();
+    assert!(checked_codex["verification_error"].is_string());
     for provider in report["providers"].as_array().unwrap() {
         let folder = Path::new(provider["destination"].as_str().unwrap());
         let current = migration::load_restore_report(folder)?;

@@ -103,17 +103,17 @@ export function useExportFlow({
     if (phase.kind !== "select") exportHeading.current?.focus({ preventScroll: true });
   }, [phase]);
 
-  function changeDraft(update: (old: Draft) => Draft) {
-    setDrafts(old => ({ ...old, [agent]: update(old[agent] ?? emptyDraft) }));
+  function changeDraft(update: (old: Draft) => Draft, source = agent) {
+    setDrafts(old => ({ ...old, [source]: update(old[source] ?? emptyDraft) }));
     setPhase({ kind: "select" });
   }
 
-  function includeProject(path: string) {
+  function includeProject(path: string, source = agent) {
     changeDraft(old => ({
       ...old,
       manualWorkspaces: Array.from(new Set([...old.manualWorkspaces, path])),
       excludedWorkspaces: old.excludedWorkspaces.filter(item => item !== path),
-    }));
+    }), source);
   }
 
   function removeProject(path: string) {
@@ -230,7 +230,15 @@ export function useExportFlow({
     },
     onBackToSelect: () => setPhase({ kind: "select" }),
     onCreate: () => {
-      if (canExport) void work(t("Exporting the bundle…"), async () => save(await prepare()));
+      if (canExport) void work(t("Preparing the export preview…"), async () => {
+        const preview = await prepare();
+        const providers = preview.plan.providers ?? [preview.plan];
+        if (providers.some(provider => provider.session_plan?.some(session => session.status === "archive_only"))) {
+          setPhase({ kind: "preview", preview });
+          return;
+        }
+        await save(preview);
+      });
     },
     onSave: () => {
       if (phase.kind === "preview") void work(t("Exporting the bundle…"), () => save(phase.preview));

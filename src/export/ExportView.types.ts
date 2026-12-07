@@ -29,7 +29,7 @@ export interface ExportViewProps {
   onBatchSetFiles: (key: CategoryKey, files: string[]) => void;
   onClearAll: () => void;
   onPickProject: () => void;
-  onIncludeProject: (path: string) => void;
+  onIncludeProject: (path: string, source?: Agent) => void;
   onRemoveProject: (path: string) => void;
   onPickKnowledge: () => void;
   onRemoveKnowledge: (path: string) => void;

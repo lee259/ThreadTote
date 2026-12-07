@@ -18,6 +18,8 @@
 
 如果 App 找不到 Codex，点「选择 Codex CLI」手动指定可执行文件。若预览标记会话为「仅保留原档」，回到导出页补选它对应的 Git 项目。会话需要能映射到恢复后的工作目录，才能生成续用命令。
 
+要搬两个 Provider，就让两者都保持勾选，一次保存一个包。当前源码构建中，创建含仅归档会话的包时会先显示预览。可在对应 Provider 下补选建议的工作区，再重新预览。恢复组合包后可打开任一 Provider 的结果，通过「返回组合恢复结果」切换。
+
 新设备已有 Git 仓库时，可在恢复页点「关联已有 Git 仓库」，CLI 则在预览和确认命令中都加上 `--existing-project /path/to/checkout`。它关联迁移包的首个工作区，要求目标仓库的 HEAD 与包内基准提交一致。续用命令进入已有仓库，来源端的文件和未提交改动保存在新恢复目录的 `project/`，目标仓库的文件和暂存区保留原样。
 
 普通 ZIP 中的会话和 Git 历史可直接读取。迁移敏感内容时，在新设备打开「接收密钥」生成密钥，把公钥交给旧设备并导出加密的 `.age` 包。恢复时在新设备选对应的私钥。
@@ -50,6 +52,8 @@ threadtote --version
 ## CLI 快速上手
 
 在交互式终端运行 `threadtote` 或 `threadtote tui`，用方向键和空格选择导出、导入或同步。Provider 默认全选，核对后一次保存成一个迁移包。组合包恢复后，每个 Provider 有各自的子目录。下面的子命令仍可用于 JSON 自动化。
+
+当前源码构建的终端预览会先显示 Provider、写入位置和仅归档的会话数。用 **Show full preview** 查看完整文件列表或逐项同步操作。组合包恢复后，可以直接对总目录运行 `threadtote verify restored`。在 `providers` 中，Codex 的续接命令位于 `result.verified`，Claude Code 的位于 `result.claude_sessions`。一个 Provider 验证失败时，命令保留另一方的结果，并以退出码 `3` 返回。
 
 下面的命令适用于 v0.3.0 或从当前源码构建的 CLI。已安装 v0.2.0 的用户可参考 [v0.2.0 使用说明](https://github.com/lee259/ThreadTote/blob/v0.2.0/README.zh-CN.md#cli-快速上手)。
 

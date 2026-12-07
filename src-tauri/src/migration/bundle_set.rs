@@ -1,4 +1,7 @@
-use super::{bundle, export, parent, plan_id, preview_export, publish_restore, restore_member};
+use super::{
+    bundle, export, load_restore_report, parent, plan_id, preview_export, publish_restore,
+    restore_member, verify_provider,
+};
 use super::{Agent, Result, Roots, Selection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -219,4 +222,37 @@ pub(super) fn restore(
         publish_restore(&stage, &dest)?;
     }
     Ok(report)
+}
+
+pub(super) fn verify(
+    dest: &Path,
+    providers: &[Value],
+    codex_bin: Option<PathBuf>,
+) -> Result<Value> {
+    let agents = providers
+        .iter()
+        .map(|report| serde_json::from_value::<Agent>(report["agent"].clone()))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    if agents.len() != 2 || agents[0] == agents[1] {
+        return Err("Invalid provider list in the combined restore report.".into());
+    }
+
+    let reports = agents.into_iter().map(|agent| {
+        let folder = dest.join(slug(agent));
+        let checked = (|| -> Result<Value> {
+            if folder.canonicalize()? != folder {
+                return Err("The provider folder no longer matches the combined restore.".into());
+            }
+            let report = load_restore_report(&folder)?;
+            if report["agent"] != slug(agent) || report["providers"].is_array() {
+                return Err("The provider report does not match the combined restore.".into());
+            }
+            verify_provider(folder.clone(), &report, codex_bin.clone())
+        })();
+        match checked {
+            Ok(result) => json!({ "agent": agent, "destination": folder, "result": result }),
+            Err(error) => json!({ "agent": agent, "destination": folder, "verification_error": error.to_string() }),
+        }
+    }).collect::<Vec<_>>();
+    Ok(json!({ "destination": dest, "providers": reports }))
 }

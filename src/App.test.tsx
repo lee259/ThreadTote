@@ -140,7 +140,10 @@ describe("桌面迁移", () => {
     const restored = { plan_id: "restore", destination: "/tmp/received", selected_files: [],
       providers: [codexRestore, claudeRestore] };
     api.restore.mockResolvedValue(restored);
-    api.loadRestoreReport.mockResolvedValue(claudeRestore);
+    api.loadRestoreReport
+      .mockRejectedValueOnce(new Error("Provider report temporarily unavailable"))
+      .mockResolvedValueOnce(claudeRestore)
+      .mockResolvedValueOnce(codexRestore);
 
     render(<DesktopApp />);
     await openExportDetails(user);
@@ -165,9 +168,17 @@ describe("桌面迁移", () => {
     await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
     await user.click(await screen.findByRole("button", { name: "确认恢复" }));
     await screen.findByRole("heading", { name: "恢复完成" });
-    await user.click(screen.getByText(/^Claude Code ·/));
     await user.click(screen.getByRole("button", { name: "查看 Claude Code 恢复结果" }));
-    expect(api.loadRestoreReport).toHaveBeenCalledWith("/tmp/received/claude-code");
+    await screen.findByText(/Provider report temporarily unavailable/);
+    expect(screen.getByRole("button", { name: "查看 Codex 恢复结果" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "查看 Claude Code 恢复结果" }));
+    await user.click(await screen.findByRole("button", { name: "返回组合恢复结果" }));
+    await user.click(screen.getByRole("button", { name: "查看 Codex 恢复结果" }));
+    await screen.findByRole("button", { name: "返回组合恢复结果" });
+    expect(api.loadRestoreReport.mock.calls).toEqual([
+      ["/tmp/received/claude-code"], ["/tmp/received/claude-code"], ["/tmp/received/codex"],
+    ]);
+    expect(api.restore).toHaveBeenCalledTimes(2);
   });
 
   it("按来源 Agent 扫描和预览，恢复 Claude Code 后提供原会话续接命令", async () => {
@@ -633,8 +644,10 @@ describe("桌面迁移", () => {
     await user.click(screen.getByRole("tab", { name: /Codex 会话/ }));
     expect(screen.getByText("需要关联项目")).toBeTruthy();
     expect(screen.getByRole("button", { name: "关联 example-project" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
+    await user.click(screen.getByRole("button", { name: "返回本机清单" }));
+    await user.click(screen.getByRole("button", { name: "创建搬家包" }));
     await screen.findByText(/恢复后只保留原档/);
+    expect(api.saveExport).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "一并迁移项目 example-project" }));
     await user.click(screen.getByRole("button", { name: "预览导出内容" }));
     await screen.findByText("Git 项目范围");
@@ -643,6 +656,54 @@ describe("桌面迁移", () => {
       sessions: [session],
     }), undefined);
     expect(api.saveExport).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("从预览补选 Claude Code 的工作区时命中正确的 Provider（组合包：%s）", async combined => {
+    const user = userEvent.setup();
+    const path = "/work/claude-workspace";
+    const session = "projects/example/session.jsonl";
+    const codex = await api.inventory();
+    api.inventory.mockResolvedValueOnce(codex).mockResolvedValueOnce({
+      ...codex,
+      skills: [], artifacts: [], session_locations: {},
+      sessions: [session], session_projects: [{ project: path, sessions: [session] }],
+    });
+    const fields = { files: [], project: null, project_tracked_files: [], project_tracked_changes: [] };
+    const claude = {
+      ...fields,
+      agent: "claude-code" as const,
+      plan_id: "claude-old",
+      session_plan: [{ id: "a", path: session, cwd: path, status: "archive_only" as const, suggested_project: path }],
+    };
+    const updatedClaude = { ...claude, plan_id: "claude-new", project: path, session_plan: [] };
+    if (combined) {
+      const codexPlan = { ...fields, agent: "codex" as const, plan_id: "codex", project: "/work/example-project" };
+      api.previewExportSet
+        .mockResolvedValueOnce({ ...fields, plan_id: "old", providers: [codexPlan, claude] })
+        .mockResolvedValueOnce({ ...fields, plan_id: "new", providers: [codexPlan, updatedClaude] });
+    } else {
+      api.previewExport.mockResolvedValueOnce(claude).mockResolvedValueOnce(updatedClaude);
+    }
+
+    render(<DesktopApp />);
+    await openExportDetails(user);
+    if (!combined) await user.click(screen.getByRole("checkbox", { name: "将 Codex 加入迁移包" }));
+    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
+    await user.click(await screen.findByRole("button", { name: "一并迁移项目 claude-workspace" }));
+    expect(screen.queryByRole("button", { name: "保存迁移包" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Codex" }).getAttribute("aria-pressed")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "预览导出内容" }));
+
+    const updatedSelection = expect.objectContaining({ agent: "claude-code", project: path, sessions: [session] });
+    if (combined) {
+      expect(api.previewExportSet).toHaveBeenLastCalledWith([
+        expect.objectContaining({ project: "/work/example-project" }), updatedSelection,
+      ], undefined);
+    } else {
+      expect(api.previewExport).toHaveBeenLastCalledWith(updatedSelection, undefined);
+    }
+    expect(await screen.findByRole("button", { name: "保存迁移包" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "一并迁移项目 claude-workspace" })).toBeNull();
   });
 
   it("默认全选，取消保存后保留范围，重试时使用当前计划", async () => {
@@ -1060,6 +1121,52 @@ describe("桌面迁移", () => {
     expect(screen.getByRole("checkbox", { name: other })).toHaveProperty("checked", true);
     await user.click(screen.getByRole("button", { name: `移除 ${other}` }));
     expect(screen.getByRole("checkbox", { name: other })).toHaveProperty("checked", false);
+  });
+
+  it("可组合项目和标题关键词，并且批量取消只影响筛选中的会话", async () => {
+    const user = userEvent.setup();
+    const inventory = await api.inventory();
+    const billing = "sessions/checkout.jsonl";
+    const storefront = "sessions/storefront.jsonl";
+    const reporting = "sessions/reporting.jsonl";
+    api.inventory.mockResolvedValue({
+      ...inventory,
+      sessions: [billing, storefront, reporting],
+      session_projects: [
+        { project: "/work/billing", sessions: [billing, reporting] },
+        { project: "/work/storefront", sessions: [storefront] },
+      ],
+      session_titles: {
+        [billing]: "修复退款计算",
+        [storefront]: "修复退款计算",
+        [reporting]: "整理报表",
+      },
+    });
+    render(<DesktopApp />);
+
+    await openExportDetails(user);
+    await user.click(await screen.findByRole("tab", { name: /^Codex 会话/ }));
+    const filter = screen.getByRole("textbox", { name: "筛选候选项" });
+    const billingLabel = `修复退款计算 · ${billing}`;
+    const storefrontLabel = `修复退款计算 · ${storefront}`;
+    const reportingLabel = `整理报表 · ${reporting}`;
+
+    await user.type(filter, "退款 BILLING");
+    expect(screen.getByRole("checkbox", { name: billingLabel })).toHaveProperty("checked", true);
+    expect(screen.queryByRole("checkbox", { name: storefrontLabel })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: reportingLabel })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "取消当前匹配项" }));
+    expect(screen.getByRole("checkbox", { name: billingLabel })).toHaveProperty("checked", false);
+    expect(screen.queryByRole("button", { name: "取消当前匹配项" })).toBeNull();
+    expect(document.activeElement).toBe(filter);
+
+    await user.click(screen.getByRole("button", { name: "清空筛选" }));
+    expect(screen.getByRole("checkbox", { name: storefrontLabel })).toHaveProperty("checked", true);
+    expect(screen.getByRole("checkbox", { name: reportingLabel })).toHaveProperty("checked", true);
+    await user.click(screen.getByRole("button", { name: "取消本类" }));
+    expect(screen.getByRole("checkbox", { name: storefrontLabel })).toHaveProperty("checked", false);
+    expect(screen.getByRole("checkbox", { name: reportingLabel })).toHaveProperty("checked", false);
   });
 
   it("按最近活动排列会话，并可按标题筛选", async () => {

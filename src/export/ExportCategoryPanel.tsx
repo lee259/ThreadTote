@@ -35,13 +35,22 @@ export function ExportCategoryPanel({
   const search = query.trim();
   const activeSelectedSet = new Set(selectedFiles);
   const allVisibleSelected = activeFiles.every(file => activeSelectedSet.has(file));
+  const hasSelectionToClear = search
+    ? activeFiles.some(file => activeSelectedSet.has(file))
+    : selectedFiles.length > 0;
 
   function selectVisibleInCategory() {
     onBatchSetFiles(activeCategory, [...new Set([...selectedFiles, ...activeFiles])]);
   }
 
-  function clearActiveCategory() {
-    onBatchSetFiles(activeCategory, []);
+  function clearSelection() {
+    if (!search) {
+      onBatchSetFiles(activeCategory, []);
+      return;
+    }
+    const visible = new Set(activeFiles);
+    onBatchSetFiles(activeCategory, selectedFiles.filter(file => !visible.has(file)));
+    searchInput.current?.focus();
   }
 
   return (
@@ -50,13 +59,13 @@ export function ExportCategoryPanel({
       <div className={workbenchStyles.exportSubbarLeft}>
         <span className={workbenchStyles.exportSubbarStats}>{t("Showing {0} · Selected {1}", activeFiles.length, selectedFiles.length)}</span>
         <div className={workbenchStyles.exportSubbarActions}>
-          {selectedFiles.length > 0 && (
+          {hasSelectionToClear && (
             <Button
               size="compact-xs"
               variant="subtle"
               color="gray"
-              onClick={clearActiveCategory}
-            >{t("Clear category")}</Button>
+              onClick={clearSelection}
+            >{search ? t("Clear visible") : t("Clear category")}</Button>
           )}
           {activeFiles.length > 0 && !allVisibleSelected && (
             <Button size="compact-xs" variant="subtle" color="gray" onClick={selectVisibleInCategory}>{t("Select visible")}</Button>

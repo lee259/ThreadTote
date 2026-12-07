@@ -365,7 +365,13 @@ fn main() -> ExitCode {
         let partial = has_errors(&report["failed"])
             || has_errors(&report["errors"])
             || has_errors(&report["verification"]["failed"])
-            || report["verification_error"].is_string();
+            || report["verification_error"].is_string()
+            || report["providers"].as_array().is_some_and(|providers| {
+                providers.iter().any(|provider| {
+                    provider["verification_error"].is_string()
+                        || has_errors(&provider["result"]["failed"])
+                })
+            });
         use io::Write;
         let mut stdout = io::stdout().lock();
         serde_json::to_writer_pretty(&mut stdout, &report)?;

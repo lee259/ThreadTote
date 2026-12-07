@@ -138,23 +138,27 @@ export function ExportView({
   const search = query.trim().toLowerCase();
   const extraPaths = useMemo(() => parseExtraProjectFiles(extras), [extras]);
 
-  const sessionProjects = useMemo(
-    () =>
-      inventory.session_projects
-        .map(group => ({
+  const sessionProjects = useMemo(() => {
+    const terms = search ? search.split(/\s+/) : [];
+    return inventory.session_projects
+      .map(group => {
+        const project = group.project?.toLowerCase();
+        const remainingTerms = terms.filter(term => !project?.includes(term));
+        const sessions = remainingTerms.length === 0 ? [...group.sessions] : group.sessions.filter(file => {
+          const path = file.toLowerCase();
+          const title = inventory.session_titles?.[file]?.toLowerCase();
+          return remainingTerms.every(term => path.includes(term) || title?.includes(term));
+        });
+        sessions.sort((a, b) =>
+          (inventory.session_activity_ms?.[b] ?? 0) - (inventory.session_activity_ms?.[a] ?? 0));
+        return {
           ...group,
           key: group.project === null ? "unknown" : `project-${encodeURIComponent(group.project)}`,
-          sessions: [...(
-            !search || group.project?.toLowerCase().includes(search)
-              ? group.sessions
-              : group.sessions.filter(file => file.toLowerCase().includes(search)
-                || inventory.session_titles?.[file]?.toLowerCase().includes(search))
-          )].sort((a, b) =>
-            (inventory.session_activity_ms?.[b] ?? 0) - (inventory.session_activity_ms?.[a] ?? 0)),
-        }))
-        .filter(group => group.sessions.length > 0),
-    [inventory.session_projects, inventory.session_titles, inventory.session_activity_ms, search],
-  );
+          sessions,
+        };
+      })
+      .filter(group => group.sessions.length > 0);
+  }, [inventory.session_projects, inventory.session_titles, inventory.session_activity_ms, search]);
 
   const filteredByCategory = useMemo<Record<CategoryKey, string[]>>(
     () => ({
@@ -229,13 +233,12 @@ export function ExportView({
       plan={exportPreview.plan}
       heading={exportHeading}
       count={bundleCount}
-      project={project}
-      isClaude={exportPreview.selections[0]?.agent === "claude-code"}
+      source={exportPreview.selections[0]?.agent ?? "codex"}
       encrypt={encrypt}
       recipient={recipient}
       includesMemories={exportPreview.selections.some(selection => selection.memories.length > 0)}
       disabled={disabled}
-      onIncludeProject={onIncludeProject}
+      onIncludeProject={(path, source) => { setDetails(true); onIncludeProject(path, source); }}
       onBackToSelect={() => { setDetails(true); onBackToSelect(); }}
       onSave={onSave}
     />;

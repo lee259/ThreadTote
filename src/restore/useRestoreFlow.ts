@@ -18,6 +18,7 @@ type SessionCheck =
 interface RestoredState {
   status: "restored";
   report: RestoreReport;
+  combinedReport?: RestoreReport;
   configuration?: ConfigurationPlan;
   sessionCheck?: SessionCheck;
   memoryCheck?: MemoryVerification;
@@ -83,6 +84,7 @@ export function useRestoreFlow({
   const error = phase.status === "failed" ? phase.message : undefined;
   const restored = phase.status === "restored" ? phase : undefined;
   const restoredReport = restored?.report;
+  const combinedReport = restored?.combinedReport;
   const paths = {
     bundle: source.bundle?.path ?? "",
     identity: source.identity,
@@ -101,7 +103,7 @@ export function useRestoreFlow({
     setSavedPhase(undefined);
   }
 
-  function updateRestored(report: RestoreReport, updates: Partial<Omit<RestoredState, "status" | "report">>) {
+  function updateRestored(report: RestoreReport, updates: Partial<Omit<RestoredState, "status" | "report" | "combinedReport">>) {
     setSavedPhase(current =>
       current?.source === source && current.phase.status === "restored" && current.phase.report === report
         ? { source, phase: { ...current.phase, ...updates } }
@@ -134,8 +136,8 @@ export function useRestoreFlow({
     setPhase({ status: "failed", message });
   }
 
-  function showRestored(report: RestoreReport) {
-    setPhase({ status: "restored", report });
+  function showRestored(report: RestoreReport, combinedReport?: RestoreReport) {
+    setPhase({ status: "restored", report, combinedReport });
     if (!report.providers) rememberSyncDestination(report.destination, report.workspaces);
   }
 
@@ -162,8 +164,10 @@ export function useRestoreFlow({
       if (folder) showRestored(await desktop.loadRestoreReport(folder));
     }, { isPicker: true }),
     onOpenProvider: destination => void work(t("Opening the restore folder…"), async () => {
-      showRestored(await desktop.loadRestoreReport(destination));
+      if (!restoredReport?.providers) return;
+      showRestored(await desktop.loadRestoreReport(destination), restoredReport);
     }),
+    onBackToCombined: combinedReport ? () => showRestored(combinedReport) : undefined,
     onPreview: () => void work(t("Checking the bundle…"), () => preview(relinks), { onError: fail }),
     onRelink: reference => void work(t("Waiting for a location…"), async () => {
       const path = await desktop.pick("reference");

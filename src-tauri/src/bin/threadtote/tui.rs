@@ -1,4 +1,4 @@
-use dialoguer::{Confirm, Input};
+use dialoguer::{Confirm, Input, Select};
 use serde_json::Value;
 use std::{collections::BTreeSet, path::PathBuf};
 use threadtote_desktop::migration::{self, Agent, Result, Roots, Selection};
@@ -107,8 +107,7 @@ fn export(roots: impl Fn() -> Result<Roots>, default_agent: Agent) -> Result<Opt
     let mut preview =
         migration::preview_export_set(roots.clone(), selections.clone(), recipient.as_deref())?;
     preview["output"] = serde_json::to_value(&output)?;
-    show_preview(&preview)?;
-    if !confirm("Write this bundle?")? {
+    if !review(&preview, "Write bundle", "Write this bundle?")? {
         return Ok(None);
     }
     migration::export_set(
@@ -323,21 +322,103 @@ fn receive(sync: bool) -> Result<Option<Value>> {
         }
     };
     let preview = operate(None)?;
-    show_preview(&preview)?;
-    let message = if sync {
-        "After closing agents using this folder, apply these session updates?"
+    let (action, message) = if sync {
+        (
+            "Apply session updates",
+            "After closing agents using this folder, apply these session updates?",
+        )
     } else {
-        "Restore this bundle into the listed folder?"
+        (
+            "Restore bundle",
+            "Restore this bundle into the listed folder?",
+        )
     };
-    if !confirm(message)? {
+    if !review(&preview, action, message)? {
         return Ok(None);
     }
-    operate(Some(plan_id(&preview)?)).map(Some)
+    let report = operate(Some(plan_id(&preview)?))?;
+    if !sync {
+        eprintln!("\nRestore complete. Run threadtote verify with the restore folder to find session resume commands.");
+    }
+    Ok(Some(report))
 }
 
-fn show_preview(preview: &Value) -> Result<()> {
-    eprintln!("\nPreview\n{}\n", serde_json::to_string_pretty(preview)?);
-    Ok(())
+fn review(preview: &Value, action: &str, confirmation: &str) -> Result<bool> {
+    eprintln!("\nPreview");
+    for (field, label) in [("output", "Bundle"), ("destination", "Destination")] {
+        if let Some(path) = preview[field].as_str() {
+            eprintln!("  {label}: {}", terminal_text(path));
+        }
+    }
+    if let Some(encrypted) = preview["encrypted"].as_bool() {
+        eprintln!(
+            "  Format: {}",
+            if encrypted { "Encrypted age" } else { "ZIP" }
+        );
+    }
+    if let Some(sessions) = preview["sessions"].as_array() {
+        let mut actions = std::collections::BTreeMap::new();
+        for operation in sessions
+            .iter()
+            .filter_map(|session| session["action"].as_str())
+        {
+            *actions.entry(operation).or_insert(0) += 1;
+        }
+        eprintln!("  Sessions: {}", sessions.len());
+        for (operation, count) in actions {
+            eprintln!("    {}: {count}", terminal_text(operation));
+        }
+    } else {
+        let providers = preview["providers"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| std::slice::from_ref(preview));
+        for provider in providers {
+            let name = match provider["agent"].as_str() {
+                Some("codex") => "Codex",
+                Some("claude-code") => "Claude Code",
+                _ => "Bundle contents",
+            };
+            let count = |key: &str| provider[key].as_array().map_or(0, Vec::len);
+            let archive_only = provider["session_plan"].as_array().map_or_else(
+                || count("archive_only"),
+                |sessions| {
+                    sessions
+                        .iter()
+                        .filter(|session| session["status"] == "archive_only")
+                        .count()
+                },
+            );
+            eprintln!(
+                "  {name}: {} files, {} Git workspaces",
+                count("files") + count("selected_files"),
+                count("workspaces")
+            );
+            if let Some(path) = provider["destination"]
+                .as_str()
+                .filter(|_| providers.len() > 1)
+            {
+                eprintln!("    {}", terminal_text(path));
+            }
+            if archive_only > 0 {
+                eprintln!("    Archive-only sessions: {archive_only}");
+            }
+        }
+    }
+    eprintln!("\n{confirmation}");
+    match Select::new()
+        .with_prompt("Review and confirm")
+        .items(&["Cancel", "Show full preview", action])
+        .default(0)
+        .interact_opt()?
+    {
+        Some(1) => {
+            eprintln!("\n{}\n", serde_json::to_string_pretty(preview)?);
+            confirm(confirmation)
+        }
+        Some(2) => Ok(true),
+        _ => Ok(false),
+    }
 }
 
 fn plan_id(preview: &Value) -> Result<&str> {

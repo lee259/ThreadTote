@@ -43,6 +43,7 @@ export interface RestoreViewProps {
   onOpenKeyModal: () => void;
   onOpenRestoreFolder: () => void;
   onOpenProvider: (destination: string) => void;
+  onBackToCombined?: () => void;
   onPreview: () => void;
   onConfirm: () => void;
   onOpenProject: (index?: number) => void;
@@ -78,6 +79,7 @@ export function RestoreView({
   onOpenKeyModal,
   onOpenRestoreFolder,
   onOpenProvider,
+  onBackToCombined,
   onPreview,
   onConfirm,
   onOpenProject,
@@ -215,8 +217,8 @@ export function RestoreView({
                     variant="subtle"
                     color="gray"
                     disabled={disabled}
-                    onClick={onRestoreAnother}
-                  >{t("Restore another bundle")}</Button>
+                    onClick={onBackToCombined ?? onRestoreAnother}
+                  >{onBackToCombined ? t("Back to combined restore") : t("Restore another bundle")}</Button>
                 </div>
 
                 {restored.providers ? (
