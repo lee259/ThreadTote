@@ -131,8 +131,10 @@ pub fn sync_with_options(
         None => None,
     };
     let mut mappings = super::continuation::ProjectPaths::new();
-    if let (Some(root), Ok(project)) = (source_project, super::restored_project_directory(&dest, 0))
-    {
+    if let (Some(root), Ok(project)) = (
+        source_project,
+        super::continuation::restored_project_directory_from_report(&dest, &report, 0),
+    ) {
         if manifest.project.as_ref().is_none_or(|entry| {
             entry.cwd == root || manifest.workspaces.iter().any(|entry| entry.cwd == root)
         }) {
@@ -156,7 +158,9 @@ pub fn sync_with_options(
     }
     let scope = options
         .workspace
-        .map(|index| super::restored_project_directory(&dest, index))
+        .map(|index| {
+            super::continuation::restored_project_directory_from_report(&dest, &report, index)
+        })
         .transpose()?;
     let mut settings = Vec::new();
     if options.merge_configuration {
@@ -211,8 +215,11 @@ pub fn sync_with_options(
     };
     for relative in incoming {
         let source = original.join(&relative);
+        let (id, cwd) = super::session_meta(&source)?;
+        if !super::session_id_matches(&source, &id) {
+            continue;
+        }
         if let Some(scope) = &scope {
-            let (_, cwd) = super::session_meta(&source)?;
             let mapped = map_cwd(&cwd);
             let workspace = mapped.as_deref().and_then(|path| {
                 mappings

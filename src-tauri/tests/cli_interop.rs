@@ -388,6 +388,75 @@ fn session_sync_advances_once_and_preserves_divergence() -> migration::Result<()
 }
 
 #[test]
+#[cfg(unix)]
+fn exports_skill_sources_without_installed_node_dependencies() -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    let skill = fixture.skills.join("take");
+    fs::write(skill.join("package.json"), "{}")?;
+    fs::create_dir(skill.join("node_modules"))?;
+    fs::write(skill.join("node_modules/dependency.js"), "installed code")?;
+    std::os::unix::fs::symlink("dependency.js", skill.join("node_modules/link.js"))?;
+    let preview = fixture.ok(&["export", "--skill", "take"]);
+    assert_eq!(
+        preview["files"],
+        json!([
+            "shared/skills/take/SKILL.md",
+            "shared/skills/take/package.json"
+        ])
+    );
+    fixture.export(&["--skill", "take"], "skill.zip");
+    fixture.restore("skill.zip", "restored");
+    assert_eq!(
+        fs::read_to_string(
+            fixture
+                .home
+                .join("restored/shared/skills/take/package.json")
+        )?,
+        "{}"
+    );
+    assert!(!fixture
+        .home
+        .join("restored/shared/skills/take/node_modules")
+        .exists());
+    Ok(())
+}
+
+#[test]
+fn archives_mismatched_codex_session_and_ignores_invalid_git_marker() -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    let id = "e3417d2f-71cd-4ce5-945f-16d85085e129";
+    let other_id = "7c2f98d0-7c84-4d26-8bc4-274236d7619e";
+    let relative = format!("sessions/rollout-2026-12-03T00-00-00-{other_id}.jsonl");
+    let path = fixture.codex.join(&relative);
+    let cwd = fixture.codex.join("not-a-checkout");
+    fs::create_dir_all(cwd.join(".git"))?;
+    fs::create_dir_all(path.parent().unwrap())?;
+    let original = json!({"type":"session_meta", "payload":{"id":id, "cwd":cwd}}).to_string();
+    fs::write(&path, &original)?;
+
+    let inventory = fixture.ok(&["inventory"]);
+    assert_eq!(inventory["sessions"], json!([relative]));
+    assert!(inventory["session_locations"][&relative].is_object());
+    assert_eq!(
+        inventory["session_locations"][&relative]["git_root"],
+        Value::Null
+    );
+    let preview = fixture.ok(&["export", "--session", &relative]);
+    assert_eq!(preview["session_plan"][0]["status"], "archive_only");
+    assert_eq!(preview["session_plan"][0]["reason"], "session_id_mismatch");
+    fixture.export(&["--session", &relative], "archive.zip");
+    let restored = fixture.restore("archive.zip", "restored");
+    assert_eq!(restored["archive_only"], json!([id]));
+    assert_eq!(restored["native_candidates"], json!([]));
+    assert_eq!(
+        fs::read_to_string(fixture.home.join("restored/original").join(&relative))?,
+        original
+    );
+    assert!(!fixture.home.join("restored/codex").join(&relative).exists());
+    Ok(())
+}
+
+#[test]
 fn archive_only_is_visible_before_restore_and_verification_failures_have_a_status(
 ) -> migration::Result<()> {
     let fixture = Fixture::new()?;
@@ -572,8 +641,28 @@ fn cli_can_restore_a_bundle_from_the_desktop_backend() -> migration::Result<()> 
 }
 
 fn git_fixture(root: &Path, commands: &[&[&str]]) -> migration::Result<()> {
+    let strip = |value: &str| {
+        #[cfg(windows)]
+        {
+            if let Some(unc) = value.strip_prefix(r"\\?\UNC\") {
+                return format!(r"\\{unc}");
+            }
+            if let Some(rest) = value.strip_prefix(r"\\?\") {
+                return rest.to_owned();
+            }
+        }
+        value.to_owned()
+    };
+    let dir = root
+        .to_str()
+        .map(|raw| PathBuf::from(strip(raw)))
+        .unwrap_or_else(|| root.to_path_buf());
     for args in commands {
-        let output = Command::new("git").current_dir(root).args(*args).output()?;
+        let cleaned: Vec<String> = args.iter().map(|arg| strip(arg)).collect();
+        let output = Command::new("git")
+            .current_dir(&dir)
+            .args(&cleaned)
+            .output()?;
         assert!(
             output.status.success(),
             "{}",
@@ -589,11 +678,22 @@ fn links_checkout_without_overwriting_either_worktree() -> migration::Result<()>
     let project = fixture.home.join("source");
     fs::create_dir(&project)?;
     fs::write(project.join("tracked.txt"), "base\n")?;
-    git_fixture(&project, &[
-        &["init", "-b", "source"],
-        &["add", "."],
-        &["-c", "user.name=QA", "-c", "user.email=qa@example.test", "commit", "-m", "base"],
-    ])?;
+    git_fixture(
+        &project,
+        &[
+            &["init", "-b", "source"],
+            &["add", "."],
+            &[
+                "-c",
+                "user.name=QA",
+                "-c",
+                "user.email=qa@example.test",
+                "commit",
+                "-m",
+                "base",
+            ],
+        ],
+    )?;
     git_fixture(&fixture.home, &[&["clone", "source", "existing"]])?;
     let existing = fixture.home.join("existing");
     fs::write(project.join("tracked.txt"), "source edits\n")?;
@@ -606,16 +706,34 @@ fn links_checkout_without_overwriting_either_worktree() -> migration::Result<()>
     fs::create_dir(fixture.codex.join("sessions"))?;
     let meta = json!({"type":"session_meta","payload":{"id":id,"cwd":project}});
     fs::write(fixture.codex.join(&session), format!("{meta}\n"))?;
-    fixture.export(&[
-        "--session", &session, "--project", project.to_str().unwrap(), "--project-file", "local.txt",
-    ], "move.zip");
-    let args = ["restore", "move.zip", "--dest", "restored", "--existing-project", "existing"];
+    fixture.export(
+        &[
+            "--session",
+            &session,
+            "--project",
+            project.to_str().unwrap(),
+            "--project-file",
+            "local.txt",
+        ],
+        "move.zip",
+    );
+    let args = [
+        "restore",
+        "move.zip",
+        "--dest",
+        "restored",
+        "--existing-project",
+        "existing",
+    ];
     let preview = fixture.ok(&args);
     let restored = fixture.home.join("restored");
     assert!(!restored.exists());
     assert_eq!(preview["linked_checkout"]["path"], json!(existing));
     assert_eq!(preview["linked_checkout"]["head"], preview["project"]);
-    assert_eq!(preview["linked_checkout"]["changes"], json!(["M  tracked.txt", "?? local.txt"]));
+    assert_eq!(
+        preview["linked_checkout"]["changes"],
+        json!(["M  tracked.txt", "?? local.txt"])
+    );
     fs::write(existing.join("local.txt"), "changed since preview\n")?;
     let approve = |plan| [args.as_slice(), &["--apply", plan]].concat();
     let stale = fixture.cli(&approve(plan_id(&preview)));
@@ -625,19 +743,51 @@ fn links_checkout_without_overwriting_either_worktree() -> migration::Result<()>
     let report = fixture.ok(&approve(plan_id(&fixture.ok(&args))));
     assert_eq!(report["native_candidates"], json!([id]));
     assert_eq!(report["project_directory"], json!(existing));
-    assert_eq!(fs::read_to_string(existing.join("tracked.txt"))?, "target edits\n");
-    assert_eq!(fs::read_to_string(existing.join("local.txt"))?, "changed since preview\n");
-    assert_eq!(fs::read_to_string(restored.join("project/tracked.txt"))?, "source edits\n");
-    assert_eq!(fs::read_to_string(restored.join("project/local.txt"))?, "incoming\n");
-    assert_eq!(migration::restored_project_directory(&restored, 0)?, existing);
-    let record: Value = serde_json::from_str(&fs::read_to_string(restored.join("codex").join(session))?)?;
+    assert_eq!(
+        fs::read_to_string(existing.join("tracked.txt"))?,
+        "target edits\n"
+    );
+    assert_eq!(
+        fs::read_to_string(existing.join("local.txt"))?,
+        "changed since preview\n"
+    );
+    assert_eq!(
+        fs::read_to_string(restored.join("project/tracked.txt"))?,
+        "source edits\n"
+    );
+    assert_eq!(
+        fs::read_to_string(restored.join("project/local.txt"))?,
+        "incoming\n"
+    );
+    assert_eq!(
+        migration::restored_project_directory(&restored, 0)?,
+        existing
+    );
+    let record: Value =
+        serde_json::from_str(&fs::read_to_string(restored.join("codex").join(session))?)?;
     assert_eq!(record["payload"]["cwd"], json!(existing));
     let synced = fixture.ok(&["sync", "move.zip", "--dest", "restored", "--workspace", "0"]);
     assert_eq!(synced["sessions"][0]["action"], "unchanged");
-    git_fixture(&existing, &[
-        &["-c", "user.name=QA", "-c", "user.email=qa@example.test", "commit", "-m", "different head"],
-    ])?;
-    let wrong_commit = fixture.cli(&["restore", "move.zip", "--dest", "another", "--existing-project", "existing"]);
+    git_fixture(
+        &existing,
+        &[&[
+            "-c",
+            "user.name=QA",
+            "-c",
+            "user.email=qa@example.test",
+            "commit",
+            "-m",
+            "different head",
+        ]],
+    )?;
+    let wrong_commit = fixture.cli(&[
+        "restore",
+        "move.zip",
+        "--dest",
+        "another",
+        "--existing-project",
+        "existing",
+    ]);
     assert!(!wrong_commit.status.success());
     assert!(String::from_utf8_lossy(&wrong_commit.stderr).contains("same commit"));
     assert!(!fixture.home.join("another").exists());
@@ -719,7 +869,11 @@ fn restores_sessions_recorded_with_the_macos_tmp_alias() -> migration::Result<()
     let expected_cwd = json!(restored.join("project/nested"));
     assert_eq!(records.next().unwrap()?["payload"]["cwd"], expected_cwd);
     assert_eq!(records.next().unwrap()?["payload"]["cwd"], expected_cwd);
-    assert!(rewritten.contains(&*restored.join("codex/attachments/example.png").to_string_lossy()));
+    assert!(rewritten.contains(
+        &*restored
+            .join("codex/attachments/example.png")
+            .to_string_lossy()
+    ));
     let sync = fixture.ok(&["sync", "alias.zip", "--dest", "restored"]);
     assert_eq!(sync["sessions"][0]["action"], "unchanged");
     Ok(())
@@ -731,7 +885,7 @@ fn restores_two_workspaces_and_relinks_selected_files() -> migration::Result<()>
     for name in ["first", "second"] {
         let project = fixture.home.join(name);
         fs::create_dir(&project)?;
-        fs::write(project.join("tracked.txt"), "base\n")?;
+        fs::write(project.join("tracked.txt"), "base\n".repeat(512))?;
         git_fixture(
             &project,
             &[
@@ -1588,7 +1742,15 @@ fn migrates_claude_code_with_original_session_identity_and_selected_profile_file
         &[
             &["init", "-b", "main"],
             &["add", "."],
-            &["-c", "user.name=QA", "-c", "user.email=qa@example.test", "commit", "-m", "base"],
+            &[
+                "-c",
+                "user.name=QA",
+                "-c",
+                "user.email=qa@example.test",
+                "commit",
+                "-m",
+                "base",
+            ],
         ],
     )?;
     fs::create_dir_all(profile.join("projects/source"))?;
@@ -1610,22 +1772,54 @@ fn migrates_claude_code_with_original_session_identity_and_selected_profile_file
         record(id, &nested)
     );
     fs::write(profile.join(&session), &original)?;
-    fs::write(profile.join(&archive), format!("{}\n", record(archive_id, &fixture.home.join("unmapped"))))?;
+    fs::write(
+        profile.join(&archive),
+        format!("{}\n", record(archive_id, &fixture.home.join("unmapped"))),
+    )?;
     let profile = profile.to_str().unwrap();
-    let inventory = fixture.ok(&["inventory", "--agent", "claude-code", "--claude-home", profile]);
+    let inventory = fixture.ok(&[
+        "inventory",
+        "--agent",
+        "claude-code",
+        "--claude-home",
+        profile,
+    ]);
     assert_eq!(inventory["agent"], "claude-code");
-    assert_eq!(inventory["session_locations"][&session]["git_root"], json!(project));
+    assert_eq!(
+        inventory["session_locations"][&session]["git_root"],
+        json!(project)
+    );
     assert_eq!(inventory["guidance"], json!(["CLAUDE.md"]));
     assert_eq!(inventory["skills"], json!(["fixture"]));
     let preview = fixture.ok(&[
-        "export", "--agent", "claude-code", "--claude-home", profile, "--session", &session,
+        "export",
+        "--agent",
+        "claude-code",
+        "--claude-home",
+        profile,
+        "--session",
+        &session,
     ]);
     assert_eq!(preview["session_plan"][0]["status"], "archive_only");
-    assert_eq!(preview["session_plan"][0]["suggested_project"], json!(project));
+    assert_eq!(
+        preview["session_plan"][0]["suggested_project"],
+        json!(project)
+    );
     fixture.export(
         &[
-            "--agent", "claude-code", "--claude-home", profile, "--session", &session,
-            "--session", &archive, "--project", project.to_str().unwrap(), "--guidance", "--skill", "fixture",
+            "--agent",
+            "claude-code",
+            "--claude-home",
+            profile,
+            "--session",
+            &session,
+            "--session",
+            &archive,
+            "--project",
+            project.to_str().unwrap(),
+            "--guidance",
+            "--skill",
+            "fixture",
         ],
         "claude.zip",
     );
@@ -1633,31 +1827,59 @@ fn migrates_claude_code_with_original_session_identity_and_selected_profile_file
     let preview = fixture.ok(&["restore", "claude.zip", "--dest", "claude restored"]);
     assert_eq!(preview["native_candidates"], json!([id]));
     assert_eq!(preview["archive_only"], json!([archive_id]));
-    assert!(preview["claude_sessions"].as_array().unwrap().iter().all(|item| item["resume_command"].is_null()));
+    assert!(preview["claude_sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item["resume_command"].is_null()));
     let restored = fixture.restore("claude.zip", "claude restored");
     let destination = fixture.home.join("claude restored");
     assert_eq!(restored["agent"], "claude-code");
-    assert_eq!(fs::read_to_string(destination.join("original/claude").join(&session))?, original);
-    assert_eq!(fs::read_to_string(destination.join("claude/CLAUDE.md"))?, "profile instructions");
-    assert_eq!(fs::read_to_string(destination.join("claude/skills/fixture/SKILL.md"))?, "fixture skill");
-    assert_eq!(fs::read_to_string(destination.join("project/nested/CLAUDE.md"))?, "project instructions\n");
+    assert_eq!(
+        fs::read_to_string(destination.join("original/claude").join(&session))?,
+        original
+    );
+    assert_eq!(
+        fs::read_to_string(destination.join("claude/CLAUDE.md"))?,
+        "profile instructions"
+    );
+    assert_eq!(
+        fs::read_to_string(destination.join("claude/skills/fixture/SKILL.md"))?,
+        "fixture skill"
+    );
+    assert_eq!(
+        fs::read_to_string(destination.join("project/nested/CLAUDE.md"))?,
+        "project instructions\n"
+    );
     assert!(!destination.join("codex").exists());
     assert!(!destination.join("claude/.credentials.json").exists());
     assert!(!destination.join("claude/settings.json").exists());
-    let file = fs::read_dir(destination.join("claude/projects"))?.next().unwrap()?.path().join(format!("{id}.jsonl"));
+    let file = fs::read_dir(destination.join("claude/projects"))?
+        .next()
+        .unwrap()?
+        .path()
+        .join(format!("{id}.jsonl"));
     let copied = fs::read_to_string(file)?;
     let user: Value = serde_json::from_str(copied.lines().nth(1).unwrap())?;
     assert_eq!(user["sessionId"], id);
     assert_eq!(user["cwd"], json!(destination.join("project/nested")));
     let verified = fixture.ok(&["verify", "claude restored"]);
     assert_eq!(verified["verification"], "local_files_only");
-    let command = verified["claude_sessions"].as_array().unwrap().iter()
-        .find(|item| item["id"] == id).unwrap()["resume_command"].as_str().unwrap();
+    let command = verified["claude_sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == id)
+        .unwrap()["resume_command"]
+        .as_str()
+        .unwrap();
     assert!(command.contains("CLAUDE_CONFIG_DIR"));
     assert!(command.contains(&format!("claude --resume '{id}'")));
     let output = fixture.cli(&["sync", "claude.zip", "--dest", "claude restored"]);
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Session sync currently supports Codex"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Session sync currently supports Codex")
+    );
     Ok(())
 }
 

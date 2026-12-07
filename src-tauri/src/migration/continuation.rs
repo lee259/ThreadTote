@@ -1,4 +1,7 @@
-use super::{disk_file, rebase_source_path, session_meta_record, Manifest, Result, Selected};
+use super::{
+    disk_file, git, rebase_source_path, session_id_matches, session_meta_record, Manifest, Result,
+    Selected,
+};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -9,16 +12,26 @@ use std::{
 use zip::ZipArchive;
 
 pub(super) fn git_root(cwd: &str) -> Option<PathBuf> {
-    Path::new(cwd).canonicalize().ok().and_then(|dir| {
-        dir.ancestors()
-            .find(|ancestor| ancestor.join(".git").exists())
-            .map(Path::to_path_buf)
-    })
+    let directory = Path::new(cwd).canonicalize().ok()?;
+    // Avoid spawning Git for unrelated directories such as a user's home.
+    directory
+        .ancestors()
+        .find(|ancestor| ancestor.join(".git").exists())?;
+    let top = String::from_utf8(git(&directory, &["rev-parse", "--show-toplevel"]).ok()?).ok()?;
+    let root = Path::new(top.trim_end_matches(['\r', '\n']))
+        .canonicalize()
+        .ok()?;
+    git(&root, &["rev-parse", "--verify", "HEAD^{commit}"]).ok()?;
+    Some(root)
 }
 
 pub(super) type ProjectPaths = BTreeMap<String, PathBuf>;
 
-pub(super) fn project_paths(manifest: &Manifest, dest: &Path, linked: Option<&Path>) -> ProjectPaths {
+pub(super) fn project_paths(
+    manifest: &Manifest,
+    dest: &Path,
+    linked: Option<&Path>,
+) -> ProjectPaths {
     manifest
         .project
         .iter()
@@ -72,15 +85,17 @@ pub(super) fn export_sessions(
     let mut git_roots = BTreeMap::new();
     let mut sessions = Vec::new();
     for (path, id, cwd) in records {
-        let mapped = map_session_cwd(
-            &cwd,
-            &source_codex,
-            Path::new("codex"),
-            &projects,
-            std::env::consts::OS,
-        )
-        .is_some();
-        let suggested_project = if mapped {
+        let id_matches = session_id_matches(Path::new(path), &id);
+        let mapped = id_matches
+            && map_session_cwd(
+                &cwd,
+                &source_codex,
+                Path::new("codex"),
+                &projects,
+                std::env::consts::OS,
+            )
+            .is_some();
+        let suggested_project = if mapped || !id_matches {
             None
         } else {
             git_roots
@@ -94,7 +109,8 @@ pub(super) fn export_sessions(
             "cwd": cwd,
             "status": if mapped { "pending_native_verification" } else { "archive_only" },
             "suggested_project": suggested_project,
-            "reason": if mapped { None } else { Some("working_directory_not_included") },
+            "reason": if !id_matches { Some("session_id_mismatch") }
+                else if mapped { None } else { Some("working_directory_not_included") },
             "next_step": if mapped { "verify_after_restore" }
                 else if suggested_project.is_some() { "include_project_or_archive" }
                 else { "archive_original" },
@@ -120,15 +136,20 @@ pub(super) fn bundle_sessions(
         let mut reader = BufReader::new(file.take(4 * 1024 * 1024));
         let mut line = Vec::new();
         reader.read_until(b'\n', &mut line)?;
-        let (id, cwd) = session_meta_record(Path::new(path), &serde_json::from_slice(&line)?)?;
-        let mapped = map_session_cwd(
-            &cwd,
-            &manifest.codex_home,
-            &codex,
-            projects,
-            &manifest.source_os,
-        )
-        .is_some();
+        let (id, cwd) = session_meta_record(&serde_json::from_slice(&line)?)?;
+        let id_matches = session_id_matches(Path::new(path), &id);
+        if !id_matches && manifest.format != super::CODEX_ARCHIVE_ONLY_FORMAT {
+            return Err("Session file name and ID do not match".into());
+        }
+        let mapped = id_matches
+            && map_session_cwd(
+                &cwd,
+                &manifest.codex_home,
+                &codex,
+                projects,
+                &manifest.source_os,
+            )
+            .is_some();
         if mapped {
             native.push(id);
         } else {
@@ -142,8 +163,16 @@ pub fn restored_project_directory(destination: &Path, index: usize) -> Result<Pa
     let destination = destination.canonicalize()?;
     let report = disk_file(&destination, "restore-report.json")?;
     let report: Value = serde_json::from_reader(fs::File::open(report)?)?;
+    restored_project_directory_from_report(&destination, &report, index)
+}
+
+pub(super) fn restored_project_directory_from_report(
+    destination: &Path,
+    report: &Value,
+    index: usize,
+) -> Result<PathBuf> {
     if index == 0 && report["linked_checkout"].is_object() {
-        return super::linked_project::from_report(&report, &destination)
+        return super::linked_project::from_report(report, destination)
             .ok_or_else(|| "The linked Git checkout has moved or is no longer available.".into());
     }
     let project = destination
