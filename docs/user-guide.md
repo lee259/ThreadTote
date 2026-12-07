@@ -4,7 +4,7 @@ English · [简体中文](user-guide.zh-CN.md)
 
 [Back to quick start](../README.md)
 
-> This guide covers the current source build. If you installed v0.3.2, see the [v0.3.2 guide](https://github.com/lee259/ThreadTote/tree/v0.3.2#desktop-quick-start).
+> For v0.3.2, see the [v0.3.2 guide](https://github.com/lee259/ThreadTote/tree/v0.3.2#desktop-quick-start).
 
 ## Desktop quick start
 
@@ -29,13 +29,13 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-Download the desktop app or the standalone CLI from the [v0.3.2 release](https://github.com/lee259/ThreadTote/releases/tag/v0.3.2). The desktop app and CLI use the same bundle format.
+Download the desktop app or the standalone CLI from the [v0.4.0 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.0). The desktop app and CLI use the same bundle format.
 
 | Download | Install |
 | --- | --- |
-| `ThreadTote-0.3.2-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
-| `ThreadTote-0.3.2-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
-| `threadtote-0.3.2-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable somewhere on your `PATH`. |
+| `ThreadTote-0.4.0-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
+| `ThreadTote-0.4.0-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
+| `threadtote-0.4.0-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable somewhere on your `PATH`. |
 
 ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**.
 
@@ -43,7 +43,7 @@ Download from this repository and compare each file's `shasum -a 256` output wit
 
 ## CLI quick start
 
-With a current source build, run `threadtote` or `threadtote tui` in a terminal to export, import, or sync with keyboard menus. Review the preview and confirm before writing. The terminal provider menu starts with Codex and Claude Code checked and saves the chosen providers into one bundle. A combined restore uses one subfolder per provider. The explicit subcommands below also support JSON automation.
+Run `threadtote` or `threadtote tui` in a terminal to export, import, or sync with keyboard menus. Review the preview and confirm before writing. The terminal provider menu starts with Codex and Claude Code checked and saves the chosen providers into one bundle. A combined restore uses one subfolder per provider. The explicit subcommands below also support JSON automation.
 
 These commands require ThreadTote v0.3.0 or a current source build. For the v0.2.0 binary, follow the [v0.2.0 guide](https://github.com/lee259/ThreadTote/tree/v0.2.0#cli-quick-start).
 
