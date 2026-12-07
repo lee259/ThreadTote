@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms
 
 $releaseApi = "repos/$env:GITHUB_REPOSITORY/releases"
 $latestTag = gh api "$releaseApi/latest" --jq '.tag_name'
@@ -70,6 +71,19 @@ function Get-WindowNames($process) {
         ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Unique
 }
 
+function Invoke-WindowButton($button) {
+    $pattern = $null
+    if ($button.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Invoke()
+    } elseif ($button.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Expand()
+    } else {
+        # WebView popup buttons can be keyboard-accessible without a UIA invoke pattern.
+        $button.SetFocus()
+        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    }
+}
+
 $deadline = (Get-Date).AddSeconds(70)
 $settingsOpened = $false
 do {
@@ -79,7 +93,7 @@ do {
     if (!$settingsOpened -and (Get-WindowNames $old) -contains "New version $targetVersion") {
         $settings = Find-WindowButton $old @('Settings')
         if ($settings) {
-            $settings.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Invoke-WindowButton $settings
             $settingsOpened = $true
         }
     }
@@ -93,8 +107,7 @@ if (!$button) {
 $offer = Get-WindowNames $old | Where-Object { $_ -eq "New version $targetVersion" } | Select-Object -First 1
 if (!$offer) { throw "The update button appeared without the expected v$targetVersion offer" }
 Write-Host "Public update shown in the running app: $offer"
-$invoke = $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
-$invoke.Invoke()
+Invoke-WindowButton $button
 Write-Host 'Invoked the in-app Install update button.'
 
 $deadline = (Get-Date).AddMinutes(4)
