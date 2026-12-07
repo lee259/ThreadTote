@@ -78,6 +78,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Bundle options": "搬家包选项",
   "Recipient key needed": "需要接收设备公钥",
   "Restore folder": "恢复目录",
+  "Restore tools": "恢复工具",
   "Show path": "查看路径",
   "Auto memory": "自动记忆",
   "Include the matching Git workspace and MEMORY.md to restore auto memory.": "同时选中对应的 Git 工作区和 MEMORY.md，即可恢复自动记忆。",

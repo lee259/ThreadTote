@@ -1,10 +1,11 @@
 import { globalStyle, style } from "@vanilla-extract/css";
-import { theme } from "../shared/theme.css";
+import { theme, windowWidth } from "../shared/theme.css";
 
 export const dropArea = style({
   display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left",
   font: "inherit", color: "inherit", background: theme.surface.panel, cursor: "pointer",
-  padding: 16, border: `1px dashed ${theme.border.strong}`, borderRadius: theme.radius.medium,
+  minHeight: 88, padding: 16,
+  border: `1px dashed ${theme.border.strong}`, borderRadius: theme.radius.medium,
   transition: "border-color 120ms ease, background-color 120ms ease",
   selectors: {
     "&:hover:not(:disabled)": { borderColor: theme.accent.base, background: theme.surface.subtle },
@@ -17,14 +18,50 @@ export const dropArea = style({
 export const setupRows = style({
   background: theme.surface.panel,
   border: `1px solid ${theme.border.subtle}`, borderRadius: theme.radius.medium,
-  boxShadow: "var(--shadow-card)",
   overflow: "hidden",
   selectors: { '&[data-dragging="true"]': { borderColor: theme.accent.base } },
 });
 
+export const sidebarContent = style({
+  display: "grid",
+  alignContent: "start",
+  gap: 12,
+  minHeight: 0,
+  overflowY: "auto",
+  padding: "12px 8px",
+  "@media": {
+    [windowWidth.compact]: { padding: "6px 12px", gap: 4 },
+  },
+});
+
 export const secondaryActions = style({
-  display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8,
-  padding: "0 clamp(16px, 3vw, 24px) 14px",
+  display: "grid",
+  gap: 2,
+  "@media": {
+    [windowWidth.compact]: { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" },
+  },
+});
+
+export const sidebarActionLabel = style({
+  minWidth: 0,
+  overflowWrap: "anywhere",
+});
+
+export const body = style({
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
+  scrollbarWidth: "thin",
+});
+
+export const content = style({
+  display: "grid",
+  alignContent: "start",
+  gap: 12,
+  padding: "14px 20px",
+  "@media": {
+    [windowWidth.compact]: { padding: "12px 16px", gap: 10 },
+  },
 });
 
 export const setupRow = style({
@@ -35,10 +72,22 @@ export const setupRow = style({
 export const setupText = style({ display: "grid", gap: 2, flex: "1 1 120px", minWidth: 0, overflowWrap: "anywhere", fontSize: 13 });
 export const path = style({ color: theme.text.secondary, fontSize: 12, overflowWrap: "anywhere" });
 export const previewRoute = style({
-  margin: 0, display: "grid", gap: 8, padding: 12,
-  borderRadius: theme.radius.small, background: theme.surface.subtle,
+  margin: 0,
+  display: "grid",
+  gap: 8,
+  padding: "2px 8px",
+  "@media": {
+    [windowWidth.compact]: { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" },
+  },
 });
-export const routeItem = style({ display: "grid", gridTemplateColumns: "minmax(90px, 1fr) 3fr", gap: 8, fontSize: 12, color: theme.text.secondary });
+export const routeItem = style({
+  display: "grid",
+  gridTemplateColumns: "minmax(0, 1fr)",
+  minWidth: 0,
+  gap: 2,
+  fontSize: 11.5,
+  color: theme.text.muted,
+});
 export const routeValue = style({ margin: 0, color: theme.text.primary, overflowWrap: "anywhere" });
 export const advancedContent = style({ display: "grid", gap: 10 });
 
@@ -106,6 +155,7 @@ export const restorePathDetails = style({
   fontSize: 12,
   color: theme.text.secondary,
 });
+
 
 globalStyle(`${restoreSessionMeta} .mono`, {
   color: theme.text.muted,

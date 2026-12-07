@@ -1,0 +1,164 @@
+import { style } from "@vanilla-extract/css";
+import { theme, windowWidth } from "./theme.css";
+
+export const workbench = style({
+  flex: 1,
+  minHeight: 0,
+  display: "grid",
+  gridTemplateColumns: "248px minmax(0, 1fr)",
+  overflow: "hidden",
+  "@media": {
+    [windowWidth.narrow]: { gridTemplateColumns: "212px minmax(0, 1fr)" },
+    [windowWidth.compact]: {
+      gridTemplateColumns: "minmax(0, 1fr)",
+      gridTemplateRows: "auto minmax(0, 1fr)",
+    },
+  },
+});
+
+export const sidebar = style({
+  display: "flex",
+  flexDirection: "column",
+  minHeight: 0,
+  background: "var(--bg-sidebar)",
+  borderRight: `1px solid ${theme.border.subtle}`,
+  overflow: "hidden",
+  "@media": {
+    [windowWidth.compact]: {
+      borderRight: 0,
+      borderBottom: `1px solid ${theme.border.subtle}`,
+      maxHeight: 220,
+    },
+  },
+});
+
+export const footerContent = style({
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  flexWrap: "wrap",
+  gap: "6px 16px",
+  width: "100%",
+});
+
+export const footerActions = style({
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+  flexWrap: "wrap",
+  marginLeft: "auto",
+});
+
+export const sectionLabel = style({
+  padding: "4px 8px",
+  fontSize: 11,
+  fontWeight: 600,
+  color: theme.text.muted,
+  letterSpacing: "0.02em",
+});
+
+export const navButton = style({
+  display: "flex",
+  alignItems: "center",
+  gap: 7,
+  width: "100%",
+  minHeight: 30,
+  padding: "4px 8px",
+  border: "1px solid transparent",
+  borderRadius: theme.radius.small,
+  background: "transparent",
+  color: theme.text.secondary,
+  font: "inherit",
+  fontSize: 12.5,
+  fontWeight: 500,
+  textAlign: "left",
+  cursor: "pointer",
+  transition: "background-color 110ms ease, color 110ms ease, border-color 110ms ease",
+  selectors: {
+    "&:hover:not(:disabled)": {
+      background: theme.surface.hover,
+      color: theme.text.primary,
+    },
+    "&:disabled": { color: theme.text.muted, cursor: "not-allowed" },
+    '&[data-active="true"]': {
+      background: theme.surface.panel,
+      borderColor: theme.border.subtle,
+      color: theme.text.primary,
+      fontWeight: 600,
+      boxShadow: "var(--shadow-card)",
+    },
+    "&:focus-visible": {
+      outline: `2px solid ${theme.accent.base}`,
+      outlineOffset: -2,
+    },
+  },
+});
+
+export const navIcon = style({
+  flexShrink: 0,
+  color: theme.text.muted,
+  selectors: {
+    [`${navButton}[data-active="true"] &`]: {
+      color: theme.accent.base,
+    },
+  },
+});
+
+export const navLabel = style({
+  flex: 1,
+  minWidth: 0,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+});
+
+export const main = style({
+  flex: 1,
+  minHeight: 0,
+  minWidth: 0,
+  display: "flex",
+  flexDirection: "column",
+  background: theme.surface.canvas,
+  overflow: "hidden",
+});
+
+export const mainHeader = style({
+  flexShrink: 0,
+  padding: "14px 20px 12px",
+  borderBottom: `1px solid ${theme.border.subtle}`,
+  background: theme.surface.panel,
+  display: "grid",
+  gap: 10,
+  "@media": {
+    [windowWidth.compact]: { padding: "12px 16px" },
+  },
+});
+
+export const mainHeaderTop = style({
+  display: "flex",
+  alignItems: "flex-start",
+  justifyContent: "space-between",
+  gap: 12,
+  flexWrap: "wrap",
+});
+
+export const mainTitleGroup = style({
+  minWidth: 0,
+  flex: "1 1 200px",
+});
+
+export const mainTitle = style({
+  margin: 0,
+  fontSize: 14.5,
+  fontWeight: 650,
+  letterSpacing: "-0.015em",
+  color: theme.text.primary,
+});
+
+export const mainHeaderActions = style({
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+  flexWrap: "wrap",
+  flexShrink: 0,
+});

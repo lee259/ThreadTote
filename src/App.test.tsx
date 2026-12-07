@@ -186,6 +186,9 @@ describe("桌面迁移", () => {
     await screen.findByText("both.zip");
     await user.click(screen.getByRole("button", { name: "设置位置" }));
     await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
+    const route = within(await screen.findByRole("complementary", { name: "恢复目录" }));
+    expect(route.getByText("both.zip")).toBeTruthy();
+    expect(route.getByText("/tmp/received")).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: "确认恢复" }));
     await screen.findByRole("heading", { name: "恢复完成" });
     await user.click(screen.getByRole("button", { name: "查看 Claude Code 恢复结果" }));
@@ -1380,7 +1383,9 @@ describe("桌面迁移", () => {
     await user.click(moveIn);
     const restore = within(await screen.findByRole("region", { name: "导入" }));
     expect(tabNames()).toEqual(["导出", "导入"]);
-    await user.click(restore.getByRole("button", { name: "同步会话" }));
+    const restoreTools = within(restore.getByRole("complementary", { name: "恢复工具" }));
+    expect(restoreTools.getByRole("button", { name: "打开已有恢复目录" })).toBeTruthy();
+    await user.click(restoreTools.getByRole("button", { name: "同步会话" }));
     await screen.findByRole("heading", { name: "同步会话" });
     expect(tabNames()).toEqual(["导出", "导入"]);
     expect(moveIn.getAttribute("aria-pressed")).toBe("true");
