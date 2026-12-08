@@ -1,9 +1,11 @@
 import {
   ArrowRight,
+  Bot,
   Brain,
   Check,
   ChevronDown,
   ChevronRight,
+  Command,
   Copy,
   Download,
   FileText,
@@ -24,6 +26,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -49,11 +52,13 @@ function decorativeIcon(Icon: LucideIcon) {
 
 export const IconAlertTriangle = decorativeIcon(TriangleAlert);
 export const IconArrowRight = decorativeIcon(ArrowRight);
+export const IconBot = decorativeIcon(Bot);
 export const IconBrain = decorativeIcon(Brain);
 export const IconCheck = decorativeIcon(Check);
 export const IconChevronDown = decorativeIcon(ChevronDown);
 export const IconChevronRight = decorativeIcon(ChevronRight);
 export const IconClose = decorativeIcon(X);
+export const IconCommand = decorativeIcon(Command);
 export const IconCopy = decorativeIcon(Copy);
 export const IconExport = decorativeIcon(Upload);
 export const IconFileText = decorativeIcon(FileText);
@@ -74,6 +79,7 @@ export const IconRefresh = decorativeIcon(RefreshCw);
 export const IconRestore = decorativeIcon(Download);
 export const IconSearch = decorativeIcon(Search);
 export const IconSettings = decorativeIcon(Settings);
+export const IconShieldCheck = decorativeIcon(ShieldCheck);
 export const IconSliders = decorativeIcon(SlidersHorizontal);
 export const IconSparkles = decorativeIcon(Sparkles);
 export const IconSun = decorativeIcon(Sun);

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod desktop_menu;
 mod desktop_update;
 
 use threadtote_desktop::migration;
@@ -249,6 +250,8 @@ fn take_opened_bundle(pending: State<'_, PendingBundle>) -> Option<PathBuf> {
 
 fn main() {
     let app = tauri::Builder::default()
+        .menu(|app| desktop_menu::build_menu(app, desktop_menu::default_zh()))
+        .on_menu_event(desktop_menu::handle_menu_event)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(desktop_update::Installation::default())
@@ -271,6 +274,7 @@ fn main() {
             open_restored_project,
             manage_configuration,
             load_restore_report,
+            desktop_menu::sync_menu_language,
             desktop_update::check_update,
             desktop_update::install_update,
             desktop_update::restart_after_update,

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ConfigurationPlan, Desktop, RestoreProgress, RestoreReport, SyncReport, UpdateDownloadProgress } from "./tauri/protocol";
+import type { ConfigurationPlan, Desktop, MenuAction, RestoreProgress, RestoreReport, SyncReport, UpdateDownloadProgress } from "./tauri/protocol";
 import { DesktopApp } from "./App";
 import { desktop } from "./tauri/native";
 
@@ -11,6 +11,8 @@ vi.mock("./tauri/native", () => ({
     inventory: vi.fn(),
     onBundleOpened: vi.fn(),
     onBundleDrag: vi.fn(),
+    onMenuAction: vi.fn(),
+    syncMenuLanguage: vi.fn(),
     takeOpenedBundle: vi.fn(),
     checkUpdate: vi.fn(),
     installUpdate: vi.fn(),
@@ -41,6 +43,8 @@ beforeEach(() => {
   vi.resetAllMocks();
   api.onBundleOpened.mockResolvedValue(() => {});
   api.onBundleDrag.mockResolvedValue(() => {});
+  api.onMenuAction.mockResolvedValue(() => {});
+  api.syncMenuLanguage.mockResolvedValue(undefined);
   api.takeOpenedBundle.mockResolvedValue(null);
   api.checkUpdate.mockResolvedValue({ status: "current", current_version: "0.3.0" });
   window.localStorage.clear();
@@ -269,10 +273,10 @@ describe("桌面迁移", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await openGlobalCategory(user, /记忆/);
     expect(screen.getByRole("checkbox", { name: "MEMORY.md" })).toHaveProperty("checked", true);
-    await user.click(screen.getByRole("button", { name: /配置/ }));
-    for (const name of [settings, "team.md"]) {
-      expect(screen.getByRole("checkbox", { name })).toHaveProperty("checked", true);
-    }
+    await user.click(screen.getByRole("button", { name: /^配置/ }));
+    expect(screen.getByRole("checkbox", { name: settings })).toHaveProperty("checked", true);
+    await user.click(screen.getByRole("button", { name: /^规则/ }));
+    expect(screen.getByRole("checkbox", { name: "team.md" })).toHaveProperty("checked", true);
     await user.click(screen.getByRole("checkbox", { name: "将 Codex 加入迁移包" }));
     await previewBundle(user);
     await screen.findByRole("heading", { name: "迁移包预览" });
@@ -1653,4 +1657,70 @@ it("uses English by default and persists the language chosen in Settings", async
   expect(screen.getByText("Bundle scope")).toBeTruthy();
   expect(screen.getByRole("tab", { name: "Workspaces" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Preview export" })).toBeTruthy();
+});
+
+it("handles native menu actions and syncs menu language", async () => {
+  let dispatchMenu: ((action: MenuAction) => void) | undefined;
+  api.onMenuAction.mockImplementation(async notify => {
+    dispatchMenu = notify;
+    return () => {};
+  });
+  api.pick.mockResolvedValueOnce("/tmp/from-menu.zip");
+  api.bundleEncrypted.mockResolvedValueOnce(false);
+
+  render(<DesktopApp />);
+  await waitForExportReady();
+  expect(api.syncMenuLanguage).toHaveBeenCalledWith("zh-CN");
+  expect(dispatchMenu).toBeDefined();
+
+  await act(async () => {
+    dispatchMenu?.("settings");
+  });
+  await screen.findByRole("dialog", { name: "设置" });
+
+  await act(async () => {
+    dispatchMenu?.("view-sync");
+  });
+  await screen.findByRole("heading", { name: "同步会话" });
+
+  await act(async () => {
+    dispatchMenu?.("open-bundle");
+  });
+  await screen.findByText("from-menu.zip");
+  expect(api.pick).toHaveBeenCalledWith("bundle");
+});
+
+it("selects plugins, MCP servers, and hooks by default and toggles them with clear/select all", async () => {
+  const user = userEvent.setup();
+  api.inventory.mockImplementation(async agent => agent === "claude-code" ? {
+    sessions: [], skills: [], artifacts: [], guidance: [], memories: [], configuration: [], session_projects: [],
+    dependencies: {
+      unreadable: [],
+      entries: [
+        { kind: "plugin", name: "superpowers", workspace: null, enabled: true, marketplace: "claude-plugins-official", version: "1.0.0", transport: null, environment: [] },
+        { kind: "mcp", name: "context7", workspace: null, enabled: true, marketplace: null, version: null, transport: "http", environment: [] },
+        { kind: "hook", name: "PreToolUse", workspace: null, enabled: true, marketplace: null, version: null, transport: null, environment: [] },
+      ],
+    },
+  } : {
+    skills: ["keep-skill"], sessions: [], artifacts: [], guidance: [], memories: [], configuration: [], session_projects: [],
+  });
+
+  render(<DesktopApp />);
+  await waitForExportReady();
+  await user.click(screen.getByRole("tab", { name: "全局与选项" }));
+
+  expect(screen.getByRole("button", { name: /^插件 1$/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^MCP 服务 1$/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Hooks 1$/ })).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: "清空" }));
+  expect(screen.getByRole("button", { name: /^插件 0$/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^MCP 服务 0$/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Hooks 0$/ })).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: "全选" }));
+  expect(screen.getByRole("button", { name: /^插件 1$/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^MCP 服务 1$/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Hooks 1$/ })).toBeTruthy();
 });

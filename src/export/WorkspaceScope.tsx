@@ -4,8 +4,8 @@ import { useLanguage } from "../i18n/i18n";
 import { agentLogos, agentName } from "../shared/agents";
 import { formatSize, pathName } from "../shared/format";
 import {
-  IconArrowRight, IconBrain, IconFileText, IconFolder, IconLock, IconMessage,
-  IconPaperclip, IconPlug, IconPuzzle, IconRefresh, IconSearch, IconSettings, IconSliders, IconSparkles, IconWebhook,
+  IconArrowRight, IconBot, IconBrain, IconCommand, IconFileText, IconFolder, IconLock, IconMessage,
+  IconPaperclip, IconPlug, IconPuzzle, IconRefresh, IconSearch, IconSettings, IconShieldCheck, IconSliders, IconSparkles, IconWebhook,
 } from "../shared/icons";
 import type { Agent, Dependency } from "../tauri/protocol";
 import type { ExportViewProps } from "./ExportView.types";
@@ -22,12 +22,19 @@ type SidebarGroup = {
   key: string;
   tab: "workspaces" | "global";
   category?: CategoryKey;
+  icon?: typeof IconFolder;
   label: string;
   sublabel?: string;
   items: ScopeItem[];
   workspace?: WorkspaceGroup;
   agents: Agent[];
 };
+
+const CONFIG_SUBGROUPS: readonly { key: string; label: string; icon: typeof IconFolder; match: (path: string) => boolean }[] = [
+  { key: "global:configuration:agents", label: "Subagents", icon: IconBot, match: path => path.startsWith("agents/") },
+  { key: "global:configuration:commands", label: "Slash commands", icon: IconCommand, match: path => path.startsWith("commands/") || path.startsWith("prompts/") },
+  { key: "global:configuration:rules", label: "Rules", icon: IconShieldCheck, match: path => path.startsWith("rules/") },
+];
 
 const OPTIONS_KEY = "global:options";
 const DEP_GROUPS: readonly { key: string; kind: Dependency["kind"]; label: string; icon: typeof IconPlug }[] = [
@@ -114,16 +121,54 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   for (const [category, label] of CATEGORIES) {
     if (category === "sessions") continue;
     const files = visible(globalByCategory.get(category) ?? []);
-    if (files.length) {
-      globalGroups.push({
-        key: `global:${category}`,
-        tab: "global",
-        category,
-        label: t(label),
-        items: files,
-        agents: [],
-      });
+    if (!files.length) continue;
+    if (category === "configuration") {
+      const remaining: ScopeItem[] = [];
+      const buckets = new Map<string, ScopeItem[]>();
+      for (const item of files) {
+        const subgroup = CONFIG_SUBGROUPS.find(entry => entry.match(item.path));
+        if (subgroup) {
+          const list = buckets.get(subgroup.key) ?? [];
+          list.push(item);
+          buckets.set(subgroup.key, list);
+        } else {
+          remaining.push(item);
+        }
+      }
+      if (remaining.length) {
+        globalGroups.push({
+          key: "global:configuration",
+          tab: "global",
+          category,
+          label: t(label),
+          items: remaining,
+          agents: [],
+        });
+      }
+      for (const subgroup of CONFIG_SUBGROUPS) {
+        const items = buckets.get(subgroup.key);
+        if (items?.length) {
+          globalGroups.push({
+            key: subgroup.key,
+            tab: "global",
+            category,
+            icon: subgroup.icon,
+            label: t(subgroup.label),
+            items,
+            agents: [],
+          });
+        }
+      }
+      continue;
     }
+    globalGroups.push({
+      key: `global:${category}`,
+      tab: "global",
+      category,
+      label: t(label),
+      items: files,
+      agents: [],
+    });
   }
 
   const activeTab = section;
@@ -168,9 +213,10 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
     const selectedCount = group.items.filter(item => item.selected && active(item.agent)).length;
     const isCurrent = currentGroup?.key === group.key;
     const partial = selectedCount > 0 && selectedCount < group.items.length;
-    const NavIcon = group.workspace ? IconFolder
-      : group.category && group.category !== "sessions" ? CATEGORY_ICONS[group.category]
-        : IconMessage;
+    const NavIcon = group.icon
+      ?? (group.workspace ? IconFolder
+        : group.category && group.category !== "sessions" ? CATEGORY_ICONS[group.category]
+          : IconMessage);
     return (
       <button
         key={group.key}

@@ -27,6 +27,7 @@ pub(super) fn supported(path: &[&str]) -> bool {
         ["config.toml"] => true,
         [name] => visible(name) && name.ends_with(".config.toml"),
         ["agents", name] => visible(name) && name.ends_with(".toml"),
+        ["prompts", name] => visible(name) && name.ends_with(".md"),
         ["rules", name] => visible(name) && name.ends_with(".rules"),
         _ => false,
     }
@@ -37,6 +38,7 @@ pub(super) fn inventory(home: &Path) -> Result<Vec<String>> {
     for (directory, prefix) in [
         (home.to_path_buf(), ""),
         (home.join("agents"), "agents/"),
+        (home.join("prompts"), "prompts/"),
         (home.join("rules"), "rules/"),
     ] {
         if !directory.is_dir() || fs::symlink_metadata(&directory)?.file_type().is_symlink() {
@@ -170,7 +172,7 @@ fn portable_mcp_servers(value: toml::Value) -> toml::Table {
 }
 
 pub(super) fn sanitized(name: &str, text: String) -> Result<String> {
-    if name.starts_with("rules/") {
+    if name.starts_with("rules/") || name.starts_with("prompts/") {
         return Ok(text);
     }
     let mut value: toml::Table =
@@ -436,4 +438,26 @@ pub fn manage(dest: PathBuf, action: ConfigurationAction, approved: Option<&str>
     Ok(
         json!({"plan_id": id, "action": mode, "items": items, "changed": changed, "rollback_available": !state.is_empty()}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovers_and_preserves_codex_prompt_markdown_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let prompts = dir.path().join("prompts");
+        fs::create_dir_all(&prompts).unwrap();
+        fs::write(prompts.join("review.md"), "# Review\nCheck diff.\n").unwrap();
+        fs::write(prompts.join(".hidden.md"), "skip").unwrap();
+        fs::write(prompts.join("notes.txt"), "skip").unwrap();
+
+        let items = inventory(dir.path()).unwrap();
+        assert_eq!(items, vec!["prompts/review.md"]);
+        assert_eq!(
+            sanitized("prompts/review.md", "# Review\nCheck diff.\n".into()).unwrap(),
+            "# Review\nCheck diff.\n"
+        );
+    }
 }

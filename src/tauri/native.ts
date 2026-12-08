@@ -3,7 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, Pick, RestoreProgress, RestoreReport, SavedBundle, SessionVerification, SyncReport, UpdateDownloadProgress, UpdateStatus } from "./protocol";
+import type { ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, MenuAction, Pick, RestoreProgress, RestoreReport, SavedBundle, SessionVerification, SyncReport, UpdateDownloadProgress, UpdateStatus } from "./protocol";
 
 const t = (message: string) => translate(currentLanguage(), message);
 const pickers: Record<Pick, () => Promise<string | null>> = {
@@ -34,6 +34,8 @@ export const desktop: Desktop = {
   onBundleDrag: notify => getCurrentWebview().onDragDropEvent(({ payload }) => {
     if (payload.type !== "over") notify(payload);
   }),
+  onMenuAction: notify => listen<MenuAction>("menu-action", event => notify(event.payload)),
+  syncMenuLanguage: language => invoke<void>("sync_menu_language", { language }),
   takeOpenedBundle: () => invoke<string | null>("take_opened_bundle"),
   checkUpdate: () => invoke<UpdateStatus>("check_update"),
   installUpdate(version, onProgress) {

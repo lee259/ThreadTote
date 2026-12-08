@@ -28,13 +28,16 @@ const emptyDraft = {
   knowledge: [] as string[],
   query: "",
   extras: undefined as { project: string; text: string } | undefined,
-  includeDependencies: false,
-  selectedDependencies: [] as string[],
+  excludedDependencies: [] as string[],
 };
 type Draft = typeof emptyDraft;
 
 type ExportPlan = { selections: Selection[]; plan: ExportPreview; recipient?: string };
 type Phase = { kind: "select" } | { kind: "preview"; preview: ExportPlan } | { kind: "saved"; path: string; bytes?: number };
+
+function allDependencyKeys(inventory: Inventory): string[] {
+  return Array.from(new Set((inventory.dependencies?.entries ?? []).map(dependencyKey)));
+}
 
 function scopeFor(inventory: Inventory, draft: Draft) {
   const selected = allItems(inventory);
@@ -46,8 +49,13 @@ function scopeFor(inventory: Inventory, draft: Draft) {
     ? associatedWorkspaces(inventory, selected.sessions).filter(path => !draft.excludedWorkspaces.includes(path))
     : [];
   const projects = Array.from(new Set([...draft.manualWorkspaces, ...automatic]));
-  const count = CATEGORIES.reduce((sum, [key]) => sum + selected[key].length, projects.length + draft.knowledge.length);
-  return { selected, projects, count };
+  const excludedDependencies = new Set(draft.excludedDependencies);
+  const selectedDependencies = allDependencyKeys(inventory).filter(key => !excludedDependencies.has(key));
+  const count = CATEGORIES.reduce(
+    (sum, [key]) => sum + selected[key].length,
+    projects.length + draft.knowledge.length + selectedDependencies.length,
+  );
+  return { selected, projects, selectedDependencies, count };
 }
 
 export function useExportFlow({
@@ -234,18 +242,15 @@ export function useExportFlow({
 
   async function prepare(draftsMap = drafts): Promise<ExportPlan> {
     const nextBundleScopes = scopesFor(draftsMap).filter(scope => includedAgents.includes(scope.source) && scope.count > 0);
-    const selections: Selection[] = nextBundleScopes.map(({ source, selected, projects, draft }) => {
+    const selections: Selection[] = nextBundleScopes.map(({ source, selected, projects, selectedDependencies, draft }) => {
       const [project, ...workspaces] = projects;
-      const availableDepKeys = new Set((inventories[source]?.dependencies?.entries ?? []).map(dependencyKey));
-      const chosenDeps = draft.selectedDependencies.filter(key => availableDepKeys.has(key));
-      const hasDependencies = draft.includeDependencies || chosenDeps.length > 0;
+      const hasDependencies = selectedDependencies.length > 0;
       return {
         ...selected,
         guidance: selected.guidance.length > 0,
         project,
         ...(source === "claude-code" && { agent: source }),
-        ...(hasDependencies && { includeDependencies: true }),
-        ...(chosenDeps.length > 0 && { dependencies: chosenDeps }),
+        ...(hasDependencies && { includeDependencies: true, dependencies: selectedDependencies }),
         ...(workspaces.length && { workspaces }),
         ...(draft.knowledge.length && { knowledge: draft.knowledge }),
         projectFiles: project && draft.extras?.project === project ? parseExtraProjectFiles(draft.extras.text) : [],
@@ -274,15 +279,15 @@ export function useExportFlow({
     canExport,
     bundleCount,
     includedAgents,
-    agentScopes: scopes.map(({ source, inventory, draft: sourceDraft, selected, projects, count }) => ({
+    agentScopes: scopes.map(({ source, inventory, draft: sourceDraft, selected, projects, selectedDependencies, count }) => ({
       agent: source,
       inventory,
       selected,
       projects,
       count,
       includeWorkspaces: sourceDraft.includeWorkspaces,
-      includeDependencies: sourceDraft.includeDependencies || sourceDraft.selectedDependencies.length > 0,
-      selectedDependencies: sourceDraft.selectedDependencies,
+      includeDependencies: selectedDependencies.length > 0,
+      selectedDependencies,
       knowledge: sourceDraft.knowledge,
       extras: sourceDraft.extras && sourceDraft.extras.project === projects[0] ? sourceDraft.extras.text : "",
     })),
@@ -312,6 +317,7 @@ export function useExportFlow({
           next[source] = {
             ...emptyDraft,
             excluded: allItems(sourceInventory),
+            excludedDependencies: allDependencyKeys(sourceInventory),
             query: old.query,
             includeWorkspaces: old.includeWorkspaces,
           };
@@ -329,6 +335,7 @@ export function useExportFlow({
             ...old,
             excluded: emptySelection,
             excludedWorkspaces: [],
+            excludedDependencies: [],
           };
         }
         return next;
@@ -353,25 +360,26 @@ export function useExportFlow({
     },
     onEncryptChange: value => { setEncrypt(value); setPhase({ kind: "select" }); },
     onDependenciesChange: (includeDependencies, source = agent) => {
-      const allKeys = Array.from(new Set((inventories[source]?.dependencies?.entries ?? []).map(dependencyKey)));
+      const allKeys = allDependencyKeys(inventories[source] ?? emptyInventory);
       changeDraft(old => ({
         ...old,
-        includeDependencies,
-        selectedDependencies: includeDependencies ? allKeys : [],
+        excludedDependencies: includeDependencies ? [] : allKeys,
       }), source);
     },
-    onToggleDependency: (key, checked, source) => changeDraft(old => {
-      const next = checked
-        ? Array.from(new Set([...old.selectedDependencies, key]))
-        : old.selectedDependencies.filter(item => item !== key);
-      return { ...old, includeDependencies: next.length > 0, selectedDependencies: next };
-    }, source),
+    onToggleDependency: (key, checked, source) => changeDraft(old => ({
+      ...old,
+      excludedDependencies: checked
+        ? old.excludedDependencies.filter(item => item !== key)
+        : Array.from(new Set([...old.excludedDependencies, key])),
+    }), source),
     onBatchToggleDependencies: (keys, checked, source) => changeDraft(old => {
       const target = new Set(keys);
-      const next = checked
-        ? Array.from(new Set([...old.selectedDependencies, ...keys]))
-        : old.selectedDependencies.filter(item => !target.has(item));
-      return { ...old, includeDependencies: next.length > 0, selectedDependencies: next };
+      return {
+        ...old,
+        excludedDependencies: checked
+          ? old.excludedDependencies.filter(item => !target.has(item))
+          : Array.from(new Set([...old.excludedDependencies, ...keys])),
+      };
     }, source),
     onWorkspacesChange: (includeWorkspaces, source = agent) => changeDraft(old => ({ ...old, includeWorkspaces }), source),
     onRecipientChange: value => { setRecipient(value); setPhase({ kind: "select" }); },

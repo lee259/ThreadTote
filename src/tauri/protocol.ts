@@ -219,10 +219,24 @@ export type BundleDrag =
   | { type: "enter" | "drop"; paths: string[] }
   | { type: "leave" };
 
+export type MenuAction =
+  | "settings"
+  | "receiving-keys"
+  | "check-update"
+  | "open-bundle"
+  | "open-restore-folder"
+  | "view-export"
+  | "view-import"
+  | "view-sync"
+  | "rescan"
+  | "find";
+
 export interface Desktop {
   inventory(agent?: Agent): Promise<Inventory>;
   onBundleOpened(notify: () => void): Promise<() => void>;
   onBundleDrag(notify: (event: BundleDrag) => void): Promise<() => void>;
+  onMenuAction(notify: (action: MenuAction) => void): Promise<() => void>;
+  syncMenuLanguage(language: string): Promise<void>;
   takeOpenedBundle(): Promise<string | null>;
   checkUpdate(): Promise<UpdateStatus>;
   installUpdate(version: string, onProgress: (progress: UpdateDownloadProgress) => void): Promise<void>;

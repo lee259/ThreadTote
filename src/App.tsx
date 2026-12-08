@@ -22,7 +22,7 @@ import {
   IconSettings,
 } from "./shared/icons";
 import { desktop } from "./tauri/native";
-import type { BundleDrag } from "./tauri/protocol";
+import type { BundleDrag, MenuAction } from "./tauri/protocol";
 
 const RestoreView = lazy(() => import("./restore/RestoreView").then(module => ({ default: module.RestoreView })));
 const SyncView = lazy(() => import("./sync/SyncView").then(module => ({ default: module.SyncView })));
@@ -41,7 +41,7 @@ type View = "export" | "restore" | "sync";
 type Operation = { kind: "picker" } | { kind: "work"; label: string };
 
 export function App() {
-  const { t, errorText } = useLanguage();
+  const { language, t, errorText } = useLanguage();
 
   const [view, setView] = useState<View>("export");
   const [dialog, setDialog] = useState<"settings" | "settings-keys" | "receiving-keys">();
@@ -114,6 +114,13 @@ export function App() {
         event.preventDefault();
         setView("restore");
         setNotice(undefined);
+      } else if (event.key === "3") {
+        event.preventDefault();
+        setView("sync");
+        setNotice(undefined);
+      } else if (event.key === ",") {
+        event.preventDefault();
+        setDialog("settings");
       } else if (event.key.toLowerCase() === "f" && view === "export" && !exportViewProps.exportPreview && !exportViewProps.savedPath) {
         const search = document.querySelector<HTMLInputElement>("#bundle-scope-search");
         if (search) {
@@ -163,6 +170,91 @@ export function App() {
     }).catch(error => {
       if (active) reportHandoffError(error);
     });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    void desktop.syncMenuLanguage(language).catch(() => {});
+  }, [language]);
+
+  const handleMenuAction = useEffectEvent((action: MenuAction) => {
+    if (disabled) return;
+    if (action === "settings") {
+      setDialog("settings");
+      return;
+    }
+    if (action === "receiving-keys") {
+      setDialog("receiving-keys");
+      return;
+    }
+    if (action === "check-update") {
+      setDialog("settings");
+      void update.check();
+      return;
+    }
+    if (action === "open-bundle") {
+      setDialog(undefined);
+      void work(t("Waiting for a location…"), async () => {
+        const path = await desktop.pick("bundle");
+        if (path) {
+          await changeBundle(path);
+          if (view !== "sync") setView("restore");
+        }
+      }, { isPicker: true });
+      return;
+    }
+    if (action === "open-restore-folder") {
+      setDialog(undefined);
+      navigate("restore");
+      restore.viewProps.onOpenRestoreFolder();
+      return;
+    }
+    if (action === "view-export") {
+      setDialog(undefined);
+      navigate("export");
+      return;
+    }
+    if (action === "view-import") {
+      setDialog(undefined);
+      navigate("restore");
+      return;
+    }
+    if (action === "view-sync") {
+      setDialog(undefined);
+      navigate("sync");
+      return;
+    }
+    if (action === "rescan") {
+      setDialog(undefined);
+      navigate("export");
+      if (!exportViewProps.exportPreview) exportViewProps.onScan();
+      return;
+    }
+    if (action === "find") {
+      setDialog(undefined);
+      if (view !== "export") navigate("export");
+      window.setTimeout(() => {
+        const search = document.querySelector<HTMLInputElement>("#bundle-scope-search");
+        if (search) {
+          search.focus();
+          search.select();
+        }
+      }, 0);
+    }
+  });
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void desktop.onMenuAction(action => {
+      if (active) handleMenuAction(action);
+    }).then(stop => {
+      if (active) unlisten = stop;
+      else stop();
+    }).catch(() => {});
     return () => {
       active = false;
       unlisten?.();

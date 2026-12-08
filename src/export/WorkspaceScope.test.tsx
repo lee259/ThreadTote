@@ -339,4 +339,25 @@ describe("WorkspaceScope", () => {
     await user.click(screen.getByRole("checkbox", { name: "github" }));
     expect(onToggleDependency).toHaveBeenCalledWith("mcp/github", true, "claude-code");
   });
+
+  it("splits subagents, slash commands, and rules out of general configuration", async () => {
+    const user = userEvent.setup();
+    const scopes = makeScopes();
+    scopes[0]!.inventory!.configuration = ["config.toml", "agents/reviewer.toml", "prompts/ship.md", "rules/default.rules"];
+    scopes[0]!.selected.configuration = ["config.toml", "agents/reviewer.toml", "prompts/ship.md", "rules/default.rules"];
+    scopes[1]!.inventory!.configuration = ["settings.json", "commands/deploy.md", "rules/style.md"];
+    scopes[1]!.selected.configuration = ["settings.json", "commands/deploy.md", "rules/style.md"];
+
+    render(<Harness agentScopes={scopes} />);
+    await user.click(screen.getByRole("tab", { name: "全局与选项" }));
+
+    expect(screen.getByRole("button", { name: /^配置 2$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^子代理 1$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^斜杠命令 2$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^规则 2$/ })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: /^斜杠命令 2$/ }));
+    expect(screen.getByText("prompts/ship.md")).toBeTruthy();
+    expect(screen.getByText("commands/deploy.md")).toBeTruthy();
+  });
 });
