@@ -176,7 +176,10 @@ export function RestoreView({
                     <h2 className={workbench.mainTitle} tabIndex={-1} ref={restoreHeading}>{t("Restore complete")}</h2>
                   </>
                 ) : (
-                  <h1 className={workbench.mainTitle} tabIndex={-1} ref={restoreError ? undefined : restoreHeading}>{t("Move in")}</h1>
+                  <div>
+                    <h1 className={workbench.mainTitle} tabIndex={-1} ref={restoreError ? undefined : restoreHeading}>{t("Move in")}</h1>
+                    <p className="view-subtitle">{t("Full restore into a new empty folder (best for first-time setup on a new computer).")}</p>
+                  </div>
                 )}
               </div>
               {restored && (

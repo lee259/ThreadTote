@@ -485,9 +485,6 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
     let (home, skill_root) = match chosen.agent {
         Agent::Codex => (roots.codex, roots.skills),
         Agent::ClaudeCode => {
-            if !chosen.artifacts.is_empty() {
-                return Err("Claude Code attachments are not supported".into());
-            }
             let skills = roots.claude.join("skills");
             (roots.claude, skills)
         }
@@ -527,10 +524,20 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
         files.insert(format!("original/{name}"), file);
     }
     for name in chosen.artifacts {
-        if !ARTIFACT_ROOTS.contains(&parts(&name)?[0]) {
+        let allowed_roots = if is_claude {
+            &claude::ARTIFACT_ROOTS[..]
+        } else {
+            &ARTIFACT_ROOTS[..]
+        };
+        if !allowed_roots.contains(&parts(&name)?[0]) {
             return Err(format!("Unsupported attachment path: {name}").into());
         }
-        files.insert(format!("codex/{name}"), disk_file(&codex, &name)?);
+        let target = if is_claude {
+            format!("claude/{name}")
+        } else {
+            format!("codex/{name}")
+        };
+        files.insert(target, disk_file(&codex, &name)?);
     }
     if is_claude {
         claude_profile::collect(

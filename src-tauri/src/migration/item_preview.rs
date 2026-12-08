@@ -50,10 +50,15 @@ pub fn preview_item_for(roots: Roots, agent: Agent, category: PreviewCategory, n
                 return super::claude::preview_session(&file, name);
             }
             PreviewCategory::Guidance if name == "CLAUDE.md" => disk_file(&roots.claude.canonicalize()?, name)?,
+            PreviewCategory::Artifacts
+                if super::claude::ARTIFACT_ROOTS.contains(&parts(name)?[0]) =>
+            {
+                disk_file(&roots.claude.canonicalize()?, name)?
+            }
             PreviewCategory::Skills => disk_file(&skill_directory(&roots.claude.join("skills"), name)?, "SKILL.md")?,
             _ => return Err("This item cannot be previewed".into()),
         };
-        return preview_file(&path, false);
+        return preview_file(&path, matches!(category, PreviewCategory::Artifacts));
     }
     let path = match category {
         PreviewCategory::Configuration => return super::configuration::preview(&roots.codex, name),

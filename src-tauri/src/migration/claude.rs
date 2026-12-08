@@ -13,6 +13,7 @@ use std::{
 use zip::ZipArchive;
 
 pub(super) const ORIGINAL: &str = "original/claude/";
+pub(super) const ARTIFACT_ROOTS: [&str; 2] = ["plans", "paste-cache"];
 const SCAN_LIMIT: u64 = 8 * 1024 * 1024;
 const RECORD_LIMIT: u64 = 32 * 1024 * 1024;
 
@@ -184,7 +185,7 @@ pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
         "skills": super::available_skills(&home.join("skills"))?,
         "guidance": if home.join("CLAUDE.md").is_file() { vec!["CLAUDE.md"] } else { vec![] },
         "memories": memories.keys().collect::<Vec<_>>(), "memory_sizes": memories,
-        "configuration": settings, "artifacts": [],
+        "configuration": settings, "artifacts": super::discover(home, &ARTIFACT_ROOTS, false)?,
         "dependencies": super::reconnect::inspect_claude(home, user_config, &[]),
     }))
 }
@@ -192,7 +193,9 @@ pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
 pub(super) fn allowed(path: &[&str]) -> bool {
     match path {
         ["original", "claude", rest @ ..] => session_id(&rest.join("/")).is_ok(),
-        ["claude", "CLAUDE.md" | "settings.json"] | ["claude", "skills", _, _, ..] => true,
+        ["claude", "CLAUDE.md" | "settings.json"]
+        | ["claude", "skills", _, _, ..]
+        | ["claude", "plans" | "paste-cache", _, ..] => true,
         _ => super::claude_profile::bundle_memory(path),
     }
 }
@@ -492,5 +495,33 @@ pub(super) fn command(home: &Path, cwd: &Path, id: Option<&str>) -> Result<Strin
             quote(&home),
             args
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovers_and_allows_claude_plans_and_paste_cache_artifacts() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join(".claude");
+        fs::create_dir_all(claude.join("plans")).unwrap();
+        fs::create_dir_all(claude.join("paste-cache")).unwrap();
+        fs::write(claude.join("plans/launch-plan.md"), "# Launch plan\n").unwrap();
+        fs::write(claude.join("paste-cache/snippet.txt"), "pasted context\n").unwrap();
+        let user_config = dir.path().join(".claude.json");
+
+        let inv = inventory(&claude, &user_config).unwrap();
+        let artifacts: Vec<&str> = inv["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(artifacts, vec!["paste-cache/snippet.txt", "plans/launch-plan.md"]);
+        assert!(allowed(&["claude", "plans", "launch-plan.md"]));
+        assert!(allowed(&["claude", "paste-cache", "snippet.txt"]));
+        assert!(!allowed(&["claude", "plans"]));
     }
 }

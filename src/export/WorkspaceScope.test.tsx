@@ -253,7 +253,7 @@ describe("WorkspaceScope", () => {
     expect(screen.getByText("Fix login redirect")).toBeTruthy();
 
     // Toggle Codex checkbox
-    await user.click(screen.getByRole("checkbox", { name: "将 Codex 加入搬家包" }));
+    await user.click(screen.getByRole("checkbox", { name: "将 Codex 加入迁移包" }));
     expect(onToggleAgent).toHaveBeenCalledWith("codex");
 
     // Batch toggle group
@@ -284,7 +284,7 @@ describe("WorkspaceScope", () => {
 
     expect(screen.getByText("打包范围")).toBeTruthy();
     expect(screen.getByRole("tab", { name: "工作区" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "预览搬家包" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "预览迁移包" })).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "toggle-lang" }));
 
