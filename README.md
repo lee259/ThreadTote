@@ -6,7 +6,7 @@ English · [简体中文](README.zh-CN.md)
 
 Move your Codex or Claude Code session with its Git workspace and uncommitted changes. ThreadTote bundles everything locally. You can also include skills and memory.
 
-**[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.4.4/ThreadTote-0.4.4-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.4.4/ThreadTote-0.4.4-windows-x64-setup.exe)**
+**[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.4.8/ThreadTote-0.4.8-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.4.8/ThreadTote-0.4.8-windows-x64-setup.exe)** · **[All releases & CLI (macOS / Windows / Linux)](https://github.com/lee259/ThreadTote/releases/latest)**
 
 [CLI quick start](#cli-quick-start) · [Use the Skill in your agent](#use-the-skill-in-your-agent) · [Desktop quick start](#desktop-quick-start)
 
@@ -14,12 +14,16 @@ Move your Codex or Claude Code session with its Git workspace and uncommitted ch
 
 ## CLI quick start
 
-Install the standalone CLI on an Apple Silicon Mac, then open the interactive menu:
+The standalone CLI is available for **macOS (Apple Silicon)**, **Windows (x64)**, and **Linux (x64)**.
+
+On macOS (Apple Silicon), install with Homebrew:
 
 ```sh
 brew install lee259/threadtote/threadtote
 threadtote tui
 ```
+
+On **Windows (x64)** and **Linux (x64)** (or macOS without Homebrew), download the prebuilt archive from [GitHub Releases](https://github.com/lee259/ThreadTote/releases/latest) (`threadtote-*-windows-x64.zip`, `threadtote-*-linux-x64.tar.gz`, or `threadtote-*-macos-arm64.tar.gz`), extract `threadtote` onto your `PATH`, and run `threadtote tui`.
 
 Choose **Export a bundle** on the old device, then **Import a bundle** on the new one. The terminal menu supports Codex and Claude Code, including a single bundle for both. On macOS, run `threadtote open move.zip` to hand a local bundle to the installed desktop app.
 
