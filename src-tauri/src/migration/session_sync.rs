@@ -101,24 +101,44 @@ pub fn sync_with_options(
     if report["providers"].is_array() {
         return Err("Choose the Codex provider folder inside the combined restore.".into());
     }
+    let target_agent = if report["agent"] == "claude-code" {
+        Agent::ClaudeCode
+    } else {
+        Agent::Codex
+    };
     let mut reader = bundle::open(fs::File::open(bundle)?, key)?;
     if super::bundle_set::providers(&mut reader)?.is_some() {
-        reader = super::bundle_set::open_member(&mut reader, Agent::Codex)?;
+        reader = super::bundle_set::open_member(&mut reader, target_agent)?;
     }
-    let codex_destination = report["agent"] != "claude-code";
     let bundle::VerifiedBundle { manifest, .. } = reader.verify(
         |manifest, path| {
-            let needed = matches!(path, ["original", group, ..] if SESSION_ROOTS.contains(group))
-                || options.merge_configuration && matches!(path, ["configuration", ..]);
-            Ok(
-                (codex_destination && manifest.agent == Agent::Codex && needed)
-                    .then(|| input.clone()),
-            )
+            let needed = match target_agent {
+                Agent::Codex => {
+                    matches!(path, ["original", group, ..] if SESSION_ROOTS.contains(group))
+                        || options.merge_configuration && matches!(path, ["configuration", ..])
+                }
+                Agent::ClaudeCode => matches!(path, ["original", "claude", ..]),
+            };
+            Ok((manifest.agent == target_agent && needed).then(|| input.clone()))
         },
         |_, _| {},
     )?;
-    if manifest.agent != Agent::Codex || !codex_destination {
-        return Err("Session sync currently supports Codex restores and bundles".into());
+    if manifest.agent != target_agent {
+        return Err(
+            "Choose a bundle matching the agent of this restore folder".into(),
+        );
+    }
+    if target_agent == Agent::ClaudeCode {
+        return sync_claude(
+            &dest,
+            &report,
+            &manifest,
+            &input,
+            &scratch,
+            approved_plan,
+            options,
+            file,
+        );
     }
     let original = input.join("original");
     let incoming = discover(&original, &SESSION_ROOTS, true)?;
@@ -359,6 +379,182 @@ fn rollout_id(path: &str) -> Option<String> {
     let stem = path.strip_suffix(".jsonl")?;
     let id = stem.get(stem.len().checked_sub(36)?..)?;
     uuid::Uuid::parse_str(id).ok().map(|id| id.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_claude(
+    dest: &Path,
+    report: &Value,
+    manifest: &super::Manifest,
+    input: &Path,
+    scratch: &tempfile::TempDir,
+    approved_plan: Option<&str>,
+    options: SyncOptions,
+    file: fs::File,
+) -> Result<Value> {
+    let original = input.join("original/claude");
+    let incoming = discover(&original, &["projects"], false)?;
+    if incoming.is_empty() {
+        return Err("The bundle has no Claude Code sessions to sync".into());
+    }
+    let claude = dest.join("claude");
+    let mut mappings = super::continuation::ProjectPaths::new();
+    let source_project = match report.get("source_project") {
+        Some(value) => value.as_str(),
+        None if report["project"].is_string() => {
+            manifest.project.as_ref().map(|entry| entry.cwd.as_str())
+        }
+        None => None,
+    };
+    if let (Some(root), Ok(project)) = (
+        source_project,
+        super::continuation::restored_project_directory_from_report(dest, report, 0),
+    ) {
+        if manifest.project.as_ref().is_none_or(|entry| {
+            entry.cwd == root || manifest.workspaces.iter().any(|entry| entry.cwd == root)
+        }) {
+            mappings.insert(root.to_string(), project);
+        }
+    }
+    for (index, item) in report["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .skip(1)
+    {
+        let directory = dest.join(super::workspace_prefix(index)).join("project");
+        if let Some(source) = item["source"]
+            .as_str()
+            .filter(|_| directory.canonicalize().is_ok_and(|path| path == directory))
+        {
+            mappings.insert(source.to_owned(), directory);
+        }
+    }
+    let scope = options
+        .workspace
+        .map(|index| {
+            super::continuation::restored_project_directory_from_report(dest, report, index)
+        })
+        .transpose()?;
+    let mut existing = BTreeMap::<String, Vec<String>>::new();
+    for path in discover(&claude, &["projects"], false)? {
+        if disk_file(dest, &format!("claude/{path}")).is_ok() {
+            if let Some(id) = rollout_id(&path) {
+                existing.entry(id).or_default().push(path);
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut plan = Vec::new();
+    let normalized = scratch.path().join("normalized");
+    fs::create_dir(&normalized)?;
+    for relative in incoming {
+        let source = original.join(&relative);
+        let Ok((id, cwd)) = super::claude::session_meta(&source, &relative) else {
+            continue;
+        };
+        let mapped = super::claude::mapped_cwd(&cwd, &mappings, &manifest.source_os);
+        if let Some(scope) = &scope {
+            let workspace = mapped.as_deref().and_then(|path| {
+                mappings
+                    .values()
+                    .filter(|root| path.starts_with(root))
+                    .max_by_key(|root| root.components().count())
+            });
+            if workspace != Some(scope) {
+                continue;
+            }
+        }
+        if !seen.insert(id.clone()) {
+            return Err(format!("Duplicate session ID in the bundle: {id}").into());
+        }
+        let staged = normalized.join(plan.len().to_string());
+        let (path, action, target_hash) = match &mapped {
+            None => (relative.clone(), Action::Unmapped, None),
+            Some(mapped_dir) => {
+                super::claude::rewrite_session_file(
+                    &source,
+                    &staged,
+                    &mappings,
+                    &manifest.source_os,
+                )?;
+                let target_rel = super::claude::relative_native_path(mapped_dir, &id)?;
+                match existing.get(&id).map(Vec::as_slice) {
+                    Some([existing_path]) => {
+                        let target = disk_file(dest, &format!("claude/{existing_path}"))?;
+                        let target_hash = checksum(&target)?;
+                        let action = compare(&staged, &target)?;
+                        (existing_path.clone(), action, Some(target_hash))
+                    }
+                    Some(_) => (target_rel, Action::Conflict, None),
+                    None if check_parents(dest, &format!("claude/{target_rel}"), false).is_ok()
+                        && fs::symlink_metadata(claude.join(&target_rel))
+                            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound) =>
+                    {
+                        (target_rel, Action::New, None)
+                    }
+                    None => (target_rel, Action::Conflict, None),
+                }
+            }
+        };
+        let source_hash = checksum(if mapped.is_some() { &staged } else { &source })?;
+        plan.push(Session {
+            id,
+            path,
+            action,
+            source_hash,
+            target_hash,
+        });
+    }
+    let settings: Vec<ConfigurationMerge> = Vec::new();
+    let plan_id = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(dest, &options, &plan, &settings))?)
+    );
+    let mut result = json!({
+        "destination": dest, "plan_id": plan_id, "sessions": plan,
+        "workspace": options.workspace, "configuration": settings,
+    });
+    let Some(approved_plan) = approved_plan else {
+        return Ok(result);
+    };
+    if approved_plan != plan_id {
+        return Err("The bundle or destination sessions changed. Refresh the preview.".into());
+    }
+    let has_changes = plan
+        .iter()
+        .any(|item| matches!(item.action, Action::New | Action::FastForward));
+    let mut operation = has_changes
+        .then(|| Operation::begin(dest, options.workspace))
+        .transpose()?;
+    let mut applied = Vec::new();
+    let mut errors = Vec::new();
+    for (index, session) in plan.iter().enumerate() {
+        if matches!(session.action, Action::New | Action::FastForward) {
+            let file_path = format!("claude/{}", session.path);
+            let name = format!("{}.jsonl", session.id);
+            match operation.as_mut().expect("sync operation").write(
+                dest,
+                &file_path,
+                &normalized.join(index.to_string()),
+                session.target_hash.as_deref(),
+                Some(&name),
+            ) {
+                Ok(()) => applied.push(&session.id),
+                Err(error) => {
+                    errors.push(json!({ "id": session.id, "reason": error.to_string() }))
+                }
+            }
+        }
+    }
+    result["configuration_applied"] = json!(Vec::<String>::new());
+    result["operation_id"] = json!(operation.as_ref().map(Operation::id));
+    result["applied"] = json!(applied);
+    result["errors"] = json!(errors);
+    result["backup_directory"] = json!(operation.as_ref().map(Operation::directory));
+    drop(file);
+    Ok(result)
 }
 
 fn compare(source: &Path, target: &Path) -> Result<Action> {

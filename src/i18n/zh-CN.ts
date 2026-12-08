@@ -388,7 +388,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Written": "已写入",
   "Write failed": "写入失败",
   "Full restore into a new empty folder (best for first-time setup on a new computer).": "全新恢复：将迁移包完整恢复到一个新的空目录，适合首次在新电脑重建工作区与会话。",
-  "Incremental update: merge newer sessions into an existing restore folder without overwriting conflicts (Codex).": "增量更新：把新迁移包里的新增/续聊会话合并进已有恢复目录，保留冲突并支持回滚（目前适用于 Codex）。",
+  "Incremental update: merge newer sessions into an existing restore folder without overwriting conflicts (Codex & Claude Code).": "增量更新：把新迁移包里的新增/续聊会话合并进已有恢复目录，保留冲突并支持回滚（支持 Codex 与 Claude Code）。",
   "Currently supports Codex bundles and restore folders.": "目前支持 Codex 迁移包和恢复目录。",
   "Apply newer sessions to an existing restore folder. Updated files are backed up and can be verified.": "将新迁移包中的会话单向增量合并到已有恢复目录，写入前自动备份并可验证读取。",
   "Existing restore folder": "已有恢复目录",

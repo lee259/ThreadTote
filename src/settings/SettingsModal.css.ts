@@ -85,3 +85,29 @@ export const aboutMeta = style({
   fontSize: 12,
   color: theme.text.muted,
 });
+
+export const aboutLinks = style({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 8,
+  flexShrink: 0,
+});
+
+export const aboutLink = style({
+  fontSize: 12,
+  fontWeight: 500,
+  color: theme.text.secondary,
+  textDecoration: "none",
+  transition: "color 120ms ease",
+  selectors: {
+    "&:hover": {
+      color: theme.accent.text,
+      textDecoration: "underline",
+    },
+    "&:focus-visible": {
+      outline: `2px solid ${theme.accent.base}`,
+      outlineOffset: 2,
+      borderRadius: 4,
+    },
+  },
+});

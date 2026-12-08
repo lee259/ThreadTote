@@ -200,7 +200,7 @@ pub(super) fn allowed(path: &[&str]) -> bool {
     }
 }
 
-fn mapped_cwd(
+pub(super) fn mapped_cwd(
     path: &str,
     projects: &continuation::ProjectPaths,
     source_os: &str,
@@ -324,10 +324,54 @@ pub(super) fn project_key(cwd: &str) -> String {
     key
 }
 
+pub(super) fn relative_native_path(cwd: &Path, id: &str) -> Result<String> {
+    Ok(format!(
+        "projects/{}/{id}.jsonl",
+        project_key(&path_name(cwd)?)
+    ))
+}
+
 fn native_path(cwd: &Path, id: &str) -> Result<PathBuf> {
-    Ok(Path::new("claude/projects")
-        .join(project_key(&path_name(cwd)?))
-        .join(format!("{id}.jsonl")))
+    Ok(Path::new("claude").join(relative_native_path(cwd, id)?))
+}
+
+pub(super) fn rewrite_session_file(
+    source: &Path,
+    target: &Path,
+    projects: &continuation::ProjectPaths,
+    source_os: &str,
+) -> Result<()> {
+    let mut output = fs::File::options()
+        .write(true)
+        .create_new(true)
+        .open(target)?;
+    let mut input = BufReader::new(File::open(source)?);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let bytes = (&mut input)
+            .take(RECORD_LIMIT + 1)
+            .read_until(b'\n', &mut line)?;
+        if bytes == 0 {
+            break;
+        }
+        if bytes as u64 > RECORD_LIMIT {
+            return Err("A Claude Code session record is too large".into());
+        }
+        if let Ok(mut row) = serde_json::from_slice::<Value>(&line) {
+            if let Some(mapped) = row["cwd"]
+                .as_str()
+                .and_then(|path| mapped_cwd(path, projects, source_os))
+            {
+                row["cwd"] = json!(mapped);
+                serde_json::to_writer(&mut output, &row)?;
+                output.write_all(b"\n")?;
+                continue;
+            }
+        }
+        output.write_all(&line)?;
+    }
+    Ok(())
 }
 
 fn working_directory_exists(cwd: &Path, dest: &Path, workspace_stage: Option<&Path>) -> bool {
@@ -362,36 +406,7 @@ pub(super) fn restore(
         }
         let target = stage.join(native_path(cwd, &item.id)?);
         fs::create_dir_all(parent(&target))?;
-        let mut output = fs::File::options()
-            .write(true)
-            .create_new(true)
-            .open(target)?;
-        let mut input = BufReader::new(File::open(disk_file(stage, &item.source)?)?);
-        let mut line = Vec::new();
-        loop {
-            line.clear();
-            let bytes = (&mut input)
-                .take(RECORD_LIMIT + 1)
-                .read_until(b'\n', &mut line)?;
-            if bytes == 0 {
-                break;
-            }
-            if bytes as u64 > RECORD_LIMIT {
-                return Err("A Claude Code session record is too large".into());
-            }
-            if let Ok(mut row) = serde_json::from_slice::<Value>(&line) {
-                if let Some(mapped) = row["cwd"]
-                    .as_str()
-                    .and_then(|path| mapped_cwd(path, projects, &manifest.source_os))
-                {
-                    row["cwd"] = json!(mapped);
-                    serde_json::to_writer(&mut output, &row)?;
-                    output.write_all(b"\n")?;
-                    continue;
-                }
-            }
-            output.write_all(&line)?;
-        }
+        rewrite_session_file(&disk_file(stage, &item.source)?, &target, projects, &manifest.source_os)?;
         item.resume_command = Some(command(&home, cwd, Some(&item.id))?);
     }
     Ok(())

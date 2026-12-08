@@ -135,7 +135,7 @@ export function SyncView({
                 <h1 tabIndex={-1} className={workbench.mainTitle} ref={syncPreview || syncResult || syncError ? undefined : syncHeading}>
                   {t("Sync sessions")}
                 </h1>
-                <p className="view-subtitle">{t("Incremental update: merge newer sessions into an existing restore folder without overwriting conflicts (Codex).")}</p>
+                <p className="view-subtitle">{t("Incremental update: merge newer sessions into an existing restore folder without overwriting conflicts (Codex & Claude Code).")}</p>
               </div>
             </div>
           </header>

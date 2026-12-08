@@ -1895,11 +1895,14 @@ fn migrates_claude_code_with_original_session_identity_and_selected_profile_file
         .unwrap();
     assert!(command.contains("CLAUDE_CONFIG_DIR"));
     assert!(command.contains(&format!("claude --resume '{id}'")));
-    let output = fixture.cli(&["sync", "claude.zip", "--dest", "claude restored"]);
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("Session sync currently supports Codex")
-    );
+    let synced = fixture.ok(&["sync", "claude.zip", "--dest", "claude restored"]);
+    let synced_item = synced["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == id)
+        .unwrap();
+    assert_eq!(synced_item["action"], "unchanged");
     Ok(())
 }
 

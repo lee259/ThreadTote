@@ -53,7 +53,17 @@ export function SettingsModal({ opened, onClose, onLanguageChange, onOpenKeys, d
               <span className={styles.aboutMeta}>{t("Move Codex and Claude Code environments between devices.")}</span>
             </div>
           </div>
-          <span className={`${styles.aboutMeta} mono`}>{pkg.license}</span>
+          <div className={styles.aboutLinks}>
+            <a
+              className={styles.aboutLink}
+              href="https://github.com/lee259/ThreadTote"
+              target="_blank"
+              rel="noreferrer"
+            >
+              GitHub
+            </a>
+            <span className={`${styles.aboutMeta} mono`}>{pkg.license}</span>
+          </div>
         </section>
         <div className={styles.row}>
           <span id="settings-language" className={styles.label}>{t("Language")}</span>

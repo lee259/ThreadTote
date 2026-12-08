@@ -14,6 +14,8 @@ export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
   "The bundle contains duplicate Claude Code session IDs": "迁移包内有重复的 Claude Code 会话 ID。",
   "A Claude Code session record is too large": "Claude Code 会话中的一条记录过大。",
   "Session sync currently supports Codex restores and bundles": "会话同步目前适用于 Codex 的恢复目录和迁移包。",
+  "Choose a bundle matching the agent of this restore folder": "请选择与该恢复目录 Agent 一致的迁移包。",
+  "The bundle has no Claude Code sessions to sync": "迁移包没有可同步的 Claude Code 会话。",
   "Attachment relinking is currently available for Codex bundles": "附件重绑目前适用于 Codex 迁移包。",
   "Choose the root of an existing Git checkout.": "请选择已有 Git 仓库的根目录。",
   "Choose a restore folder outside the existing Git checkout.": "请选择已有 Git 仓库之外的恢复目录。",
