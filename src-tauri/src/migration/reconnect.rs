@@ -545,11 +545,25 @@ pub(super) fn inspect_claude(home: &Path, user_config: &Path, projects: &[PathBu
 }
 
 pub fn dependency_inventory(roots: super::Roots, projects: Vec<PathBuf>) -> Result<Value> {
+    dependency_inventory_for(roots, super::Agent::Codex, projects)
+}
+
+pub fn dependency_inventory_for(
+    roots: super::Roots,
+    agent: super::Agent,
+    projects: Vec<PathBuf>,
+) -> Result<Value> {
     let projects = projects
         .into_iter()
         .map(fs::canonicalize)
         .collect::<std::io::Result<Vec<_>>>()?;
-    Ok(serde_json::to_value(inspect(&roots.codex, &projects))?)
+    let list = match agent {
+        super::Agent::Codex => inspect(&roots.codex, &projects),
+        super::Agent::ClaudeCode => {
+            inspect_claude(&roots.claude, &roots.claude_user_config, &projects)
+        }
+    };
+    Ok(serde_json::to_value(list)?)
 }
 
 pub(super) fn decode(reader: impl Read) -> Result<Checklist> {

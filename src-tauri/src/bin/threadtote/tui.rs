@@ -288,8 +288,10 @@ fn select_content(roots: &Roots, agent: Agent) -> Result<ChosenContent> {
         eprintln!("{} · No content selected.", agent_name(agent));
         return Ok(ChosenContent::Empty);
     }
-    let include_dependencies =
-        agent == Agent::Codex && confirm("Include a Codex reconnect checklist?")?;
+    let include_dependencies = confirm(&format!(
+        "Include a {} reconnect checklist?",
+        agent_name(agent)
+    ))?;
     let selection = Selection {
         include_dependencies,
         ..selection

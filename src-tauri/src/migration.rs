@@ -36,7 +36,7 @@ pub use continuation::restored_project_directory;
 pub use history::{restore_history, rollback_sync};
 pub use item_preview::{preview_item, preview_item_for, PreviewCategory};
 pub use memory::verify_restored_memories;
-pub use reconnect::{check_reconnection, dependency_inventory};
+pub use reconnect::{check_reconnection, dependency_inventory, dependency_inventory_for};
 pub use session_sync::{sync_sessions, sync_with_options, SyncOptions};
 pub use session_verification::verify_restored_sessions;
 use workspace::{

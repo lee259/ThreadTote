@@ -42,7 +42,7 @@ enum Action {
     Tui,
     /// List items available for export without writing files.
     Inventory,
-    /// List local Codex plugin, MCP, and hook dependencies without secrets.
+    /// List local plugin, MCP, and hook dependencies without secrets.
     Dependencies {
         #[arg(long = "project")]
         projects: Vec<PathBuf>,
@@ -238,7 +238,9 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
     match action {
         Action::Tui => unreachable!("The terminal action is handled before JSON commands"),
         Action::Inventory => migration::inventory_for(roots()?, cli.agent),
-        Action::Dependencies { projects } => migration::dependency_inventory(roots()?, projects),
+        Action::Dependencies { projects } => {
+            migration::dependency_inventory_for(roots()?, cli.agent, projects)
+        }
         Action::Reconnect { dest } => migration::check_reconnection(dest),
         Action::History { dest } => migration::restore_history(dest),
         Action::RollbackSync {
