@@ -6,7 +6,36 @@
 
 把 Codex 或 Claude Code 的会话、Git 工作区和未提交改动一起搬到新电脑。迁移包在本地生成，也可以带上选中的 Skill 和记忆。
 
-**[下载 macOS 版（Apple Silicon）](https://github.com/lee259/ThreadTote/releases/download/v0.4.2/ThreadTote-0.4.2-macos-arm64.dmg)** · **[下载 Windows 版（x64）](https://github.com/lee259/ThreadTote/releases/download/v0.4.2/ThreadTote-0.4.2-windows-x64-setup.exe)**
+**[下载 macOS 版（Apple Silicon）](https://github.com/lee259/ThreadTote/releases/download/v0.4.3/ThreadTote-0.4.3-macos-arm64.dmg)** · **[下载 Windows 版（x64）](https://github.com/lee259/ThreadTote/releases/download/v0.4.3/ThreadTote-0.4.3-windows-x64-setup.exe)**
+
+[CLI 快速上手](#cli-快速上手) · [在 Agent 中使用 Skill](#在-agent-中使用-skill) · [桌面端快速上手](#桌面端快速上手)
+
+## CLI 快速上手
+
+在 Apple Silicon Mac 上安装独立 CLI，再打开交互式终端菜单。
+
+```sh
+brew install lee259/threadtote/threadtote
+threadtote tui
+```
+
+在旧设备的终端菜单中选择「导出搬家包」，在新设备选择「导入搬家包」。Codex 和 Claude Code 可以一次导出成一个包。macOS 上也可以运行 `threadtote open move.zip`，把本机搬家包交给已安装的桌面端。
+
+写脚本时，用 `threadtote inventory` 找会话，用 `threadtote export` 和 `threadtote restore` 预览，再带上预览返回的 `--apply PLAN_ID` 执行写入。恢复后运行 `threadtote verify RESTORED_FOLDER`，查看符合条件的会话及续接命令。这些命令输出 JSON。[可复制的 CLI 示例](docs/user-guide.zh-CN.md#cli-快速上手) · [从源码构建](docs/user-guide.zh-CN.md#开发与构建)
+
+## 在 Agent 中使用 Skill
+
+先在 Agent 运行的设备上安装 CLI，再用 GitHub CLI 在你想使用的项目目录里安装 [ThreadTote Skill](skills/threadtote/SKILL.md)。
+
+```sh
+gh skill install lee259/ThreadTote threadtote --agent codex --scope project
+```
+
+Claude Code 把参数换成 `--agent claude-code`。在 Codex 里可以直接说：
+
+> $threadtote 帮我把这个 Git 项目的 Codex 会话和工作区打包，先给我看预览。
+
+在新设备上，让 Agent 预览把收到的 ZIP 恢复到新目录。Skill 会引导 Agent 选会话和工作区、在写入前展示预览，并在恢复后找到续接命令。[Skill 与桌面端交接](docs/user-guide.zh-CN.md#在-codex-中使用-cli)
 
 ## 桌面端快速上手
 
@@ -20,10 +49,4 @@
 
 [macOS 首次打开](docs/user-guide.zh-CN.md#macos-首次打开)
 
-## CLI 和进阶用法
-
-- **Apple Silicon Mac 安装 CLI**：`brew install lee259/threadtote/threadtote`。[CLI 命令](docs/user-guide.zh-CN.md#cli-快速上手)
-- **v0.4.0**支持把 Codex 和 Claude Code 一次导出成一个包，也可以运行 `threadtote tui` 进入交互式终端界面。[从源码构建](docs/user-guide.zh-CN.md#开发与构建)
-- **进阶操作**包括加密、关联已有仓库、同步会话和使用 ThreadTote Skill。[使用手册](docs/user-guide.zh-CN.md)
-
-[产品路线图](docs/roadmap.zh-CN.md) · [MIT 许可证](LICENSE)
+[使用手册](docs/user-guide.zh-CN.md) · [产品路线图](docs/roadmap.zh-CN.md) · [MIT 许可证](LICENSE)

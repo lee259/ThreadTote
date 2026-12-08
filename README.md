@@ -6,7 +6,36 @@ English · [简体中文](README.zh-CN.md)
 
 Move your Codex or Claude Code session with its Git workspace and uncommitted changes. ThreadTote bundles everything locally. You can also include skills and memory.
 
-**[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.4.2/ThreadTote-0.4.2-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.4.2/ThreadTote-0.4.2-windows-x64-setup.exe)**
+**[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.4.3/ThreadTote-0.4.3-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.4.3/ThreadTote-0.4.3-windows-x64-setup.exe)**
+
+[CLI quick start](#cli-quick-start) · [Use the Skill in your agent](#use-the-skill-in-your-agent) · [Desktop quick start](#desktop-quick-start)
+
+## CLI quick start
+
+Install the standalone CLI on an Apple Silicon Mac, then open the interactive menu:
+
+```sh
+brew install lee259/threadtote/threadtote
+threadtote tui
+```
+
+Choose **Export a bundle** on the old device, then **Import a bundle** on the new one. The terminal menu supports Codex and Claude Code, including a single bundle for both. On macOS, run `threadtote open move.zip` to hand a local bundle to the installed desktop app.
+
+For scripts, run `threadtote inventory` to find sessions, `threadtote export` and `threadtote restore` to preview, and repeat with the returned `--apply PLAN_ID` to write. Run `threadtote verify RESTORED_FOLDER` after restoring to find resume commands for eligible sessions. The commands return JSON. [Copyable CLI examples](docs/user-guide.md#cli-quick-start) · [Build from source](docs/user-guide.md#build-from-source)
+
+## Use the Skill in your agent
+
+Install the CLI on the device where your agent will run it. With GitHub CLI, install the [ThreadTote Skill](skills/threadtote/SKILL.md) from the project directory where you want to use it:
+
+```sh
+gh skill install lee259/ThreadTote threadtote --agent codex --scope project
+```
+
+For Claude Code, use `--agent claude-code`. In Codex, try:
+
+> $threadtote Export this Git project's Codex session and workspace. Show me the preview first.
+
+On the receiving device, ask the agent to preview restoring the transferred ZIP to a new folder. The Skill guides the agent through selecting the session and workspace, showing the preview before writing, and finding the resume command. [Skill and desktop handoff](docs/user-guide.md#use-the-cli-with-codex)
 
 ## Desktop quick start
 
@@ -20,10 +49,4 @@ Install ThreadTote on both computers and the agent you use on the new computer. 
 
 [macOS first launch](docs/user-guide.md#install)
 
-## CLI and more
-
-- **CLI on Apple Silicon Macs:** `brew install lee259/threadtote/threadtote`. [CLI commands](docs/user-guide.md#cli-quick-start)
-- **Multi-provider export and TUI:** Export Codex and Claude Code together in one bundle. Run `threadtote tui` for the interactive terminal interface. [Build from source](docs/user-guide.md#build-from-source)
-- **More ways to migrate:** Encryption, linking an existing checkout, syncing sessions and using the ThreadTote skill. [User guide](docs/user-guide.md)
-
-[Product roadmap](docs/roadmap.md) · [MIT License](LICENSE)
+[User guide](docs/user-guide.md) · [Product roadmap](docs/roadmap.md) · [MIT License](LICENSE)
