@@ -186,17 +186,32 @@ jobs:
           TAG="${{ steps.meta.outputs.tag }}"
           VERSION="${{ steps.meta.outputs.version }}"
           NOTES_FILE="docs/releases/${TAG}.md"
+          HAS_UPDATER=false
+          if [ -f "release-assets/latest.json" ]; then
+            HAS_UPDATER=true
+          else
+            echo "::warning::Publishing as draft because latest.json is missing. Configure TAURI_UPDATER_PUBLIC_KEY and TAURI_SIGNING_PRIVATE_KEY secrets to publish a signed Latest release."
+          fi
+
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
+            EDIT_ARGS=(--title "ThreadTote ${VERSION}")
             if [ -f "$NOTES_FILE" ]; then
-              gh release edit "$TAG" --title "ThreadTote ${VERSION}" --notes-file "$NOTES_FILE"
+              EDIT_ARGS+=(--notes-file "$NOTES_FILE")
             fi
-          elif [ -f "$NOTES_FILE" ]; then
-            gh release create "$TAG" release-assets/* \
-              --title "ThreadTote ${VERSION}" \
-              --notes-file "$NOTES_FILE"
+            if [ "$HAS_UPDATER" = "true" ]; then
+              EDIT_ARGS+=(--draft=false --latest)
+            fi
+            gh release edit "$TAG" "${EDIT_ARGS[@]}"
           else
-            gh release create "$TAG" release-assets/* \
-              --title "ThreadTote ${VERSION}" \
-              --generate-notes
+            CREATE_ARGS=(--title "ThreadTote ${VERSION}")
+            if [ -f "$NOTES_FILE" ]; then
+              CREATE_ARGS+=(--notes-file "$NOTES_FILE")
+            else
+              CREATE_ARGS+=(--generate-notes)
+            fi
+            if [ "$HAS_UPDATER" = "false" ]; then
+              CREATE_ARGS+=(--draft)
+            fi
+            gh release create "$TAG" release-assets/* "${CREATE_ARGS[@]}"
           fi
