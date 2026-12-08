@@ -10,6 +10,8 @@ Move your Codex or Claude Code session with its Git workspace and uncommitted ch
 
 [CLI quick start](#cli-quick-start) · [Use the Skill in your agent](#use-the-skill-in-your-agent) · [Desktop quick start](#desktop-quick-start)
 
+![Export a session with its workspace, restore the bundle, and copy the resume command](docs/brand/threadtote-session-handoff-en.gif)
+
 ## CLI quick start
 
 Install the standalone CLI on an Apple Silicon Mac, then open the interactive menu:
@@ -44,8 +46,6 @@ Install ThreadTote on both computers and the agent you use on the new computer. 
 1. **Old computer · Export.** Select your session and its Git workspace in ThreadTote. Preview the contents and save the ZIP.
 2. **New computer · Import.** Open the ZIP in ThreadTote, choose a new folder, and preview and confirm the restore.
 3. **Pick up your session.** Copy the session’s resume command and run it in a terminal on the new computer. For Codex, click **Verify with Codex** first. Sign in to your agent if prompted.
-
-![Export a session with its workspace, restore the bundle, and copy the resume command](docs/brand/threadtote-session-handoff-en.gif)
 
 [macOS first launch](docs/user-guide.md#install)
 

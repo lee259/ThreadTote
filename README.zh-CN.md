@@ -10,6 +10,8 @@
 
 [CLI 快速上手](#cli-快速上手) · [在 Agent 中使用 Skill](#在-agent-中使用-skill) · [桌面端快速上手](#桌面端快速上手)
 
+![导出会话及其工作区，在新电脑恢复并复制续接命令](docs/brand/threadtote-session-handoff-zh.gif)
+
 ## CLI 快速上手
 
 在 Apple Silicon Mac 上安装独立 CLI，再打开交互式终端菜单。
@@ -44,8 +46,6 @@ Claude Code 把参数换成 `--agent claude-code`。在 Codex 里可以直接说
 1. **旧电脑导出。** 在 ThreadTote 里选中会话和对应的 Git 工作区，预览后保存 ZIP。
 2. **新电脑导入。** 用 ThreadTote 打开 ZIP，选一个新目录，预览后确认恢复。
 3. **接着上次的会话做。** 复制续用命令，到新电脑的终端运行。Codex 会话先点「用 Codex 验证」。按 Agent 的提示登录。
-
-![导出会话及其工作区，在新电脑恢复并复制续接命令](docs/brand/threadtote-session-handoff-zh.gif)
 
 [macOS 首次打开](docs/user-guide.zh-CN.md#macos-首次打开)
 
