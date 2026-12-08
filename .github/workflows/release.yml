@@ -1,0 +1,194 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.4.4). Defaults to v<package.json version>.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-macos:
+    name: Build macOS (arm64)
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: pnpm/action-setup@v4
+
+      - name: Install Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Read version
+        id: meta
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build macOS desktop package
+        env:
+          TAURI_UPDATER_PUBLIC_KEY: ${{ secrets.TAURI_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$TAURI_UPDATER_PUBLIC_KEY" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            pnpm build:desktop:release
+          else
+            echo "::notice::TAURI_UPDATER_PUBLIC_KEY / TAURI_SIGNING_PRIVATE_KEY not set; building unsigned macOS DMG without updater artifacts."
+            pnpm exec tauri build --bundles dmg --ci -- --locked
+            mkdir -p src-tauri/target/release/bundle/release-assets
+            cp "src-tauri/target/release/bundle/dmg/ThreadTote_${{ steps.meta.outputs.version }}_aarch64.dmg" \
+               "src-tauri/target/release/bundle/release-assets/ThreadTote-${{ steps.meta.outputs.version }}-macos-arm64.dmg"
+          fi
+
+      - name: Build macOS standalone CLI
+        run: |
+          cargo build --release --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli --bin threadtote
+          mkdir -p src-tauri/target/release/bundle/release-assets
+          tar -czf "src-tauri/target/release/bundle/release-assets/threadtote-${{ steps.meta.outputs.version }}-macos-arm64.tar.gz" \
+            -C src-tauri/target/release threadtote
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-macos
+          path: src-tauri/target/release/bundle/release-assets/*
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: pnpm/action-setup@v4
+
+      - name: Install Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Read version
+        id: meta
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Build Windows desktop installer
+        shell: pwsh
+        env:
+          TAURI_UPDATER_PUBLIC_KEY: ${{ secrets.TAURI_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ($env:TAURI_UPDATER_PUBLIC_KEY -and $env:TAURI_SIGNING_PRIVATE_KEY) {
+            pnpm build:desktop:release
+          } else {
+            Write-Host "::notice::TAURI_UPDATER_PUBLIC_KEY / TAURI_SIGNING_PRIVATE_KEY not set; building unsigned Windows NSIS installer without updater artifacts."
+            pnpm exec tauri build --bundles nsis --ci -- --locked
+            $out = "src-tauri/target/release/bundle/release-assets"
+            New-Item -ItemType Directory -Force -Path $out | Out-Null
+            Copy-Item "src-tauri/target/release/bundle/nsis/ThreadTote_${{ steps.meta.outputs.version }}_x64-setup.exe" `
+              "$out/ThreadTote-${{ steps.meta.outputs.version }}-windows-x64-setup.exe"
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-windows
+          path: src-tauri/target/release/bundle/release-assets/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [build-macos, build-windows]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-assets-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Resolve version and tag
+        id: meta
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v${VERSION}"
+          fi
+          if [ "$TAG" != "v${VERSION}" ]; then
+            echo "::error::Tag $TAG does not match package.json version v${VERSION}."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Generate updater manifest and checksums
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          if [ -f "release-assets/ThreadTote-${VERSION}-macos-arm64.app.tar.gz.sig" ] && \
+             [ -f "release-assets/ThreadTote-${VERSION}-windows-x64-setup.exe.sig" ]; then
+            pnpm build:desktop:manifest release-assets
+          else
+            echo "::notice::Updater signatures not present; skipping latest.json generation."
+          fi
+          (cd release-assets && sha256sum * > SHA256SUMS)
+          ls -la release-assets
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "ThreadTote ${VERSION}" \
+              --generate-notes
+          fi
