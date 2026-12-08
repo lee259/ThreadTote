@@ -9,7 +9,7 @@ import { useExportFlow } from "./export/useExportFlow";
 import { RestoreView } from "./restore/RestoreView";
 import { KeyModal } from "./security/KeyModal";
 import { useRestoreFlow } from "./restore/useRestoreFlow";
-import { SettingsModal } from "./settings/SettingsModal";
+import { SettingsView } from "./settings/SettingsView";
 import { SyncView } from "./sync/SyncView";
 import { useSyncFlow } from "./sync/useSyncFlow";
 import { UpdateControls } from "./updates/UpdateControls";
@@ -24,7 +24,7 @@ import {
   IconSettings,
 } from "./shared/icons";
 import { desktop } from "./tauri/native";
-import type { BundleDrag, MenuAction } from "./tauri/protocol";
+import type { AutoSyncConfig, BundleDrag, MenuAction } from "./tauri/protocol";
 
 const theme = createTheme({
   primaryColor: "blue",
@@ -43,7 +43,9 @@ export function App() {
   const { language, t, errorText } = useLanguage();
 
   const [view, setView] = useState<View>("export");
-  const [dialog, setDialog] = useState<"settings" | "settings-keys" | "receiving-keys">();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const [dialog, setDialog] = useState<"settings-keys" | "receiving-keys">();
   const update = useDesktopUpdate();
   const updateNotice = update.state.phase === "ready" && update.state.status?.status === "available"
     ? t("New version {0}", update.state.status.version)
@@ -55,6 +57,7 @@ export function App() {
   const [source, setSource] = useState<MigrationSource>({ identity: "" });
   const [incomingBundle, setIncomingBundle] = useState<{ path: string; target: "restore" | "sync" }>();
   const [codexBin, setCodexBin] = useState<string>();
+  const [autoSyncConfig, setAutoSyncConfig] = useState<AutoSyncConfig>();
   const [operation, setOperation] = useState<Operation>();
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const [toastPaused, setToastPaused] = useState(false);
@@ -115,8 +118,13 @@ export function App() {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && settingsOpen && !dialog && !disabled) {
+        event.preventDefault();
+        closeSettings();
+        return;
+      }
       if (!(event.metaKey || event.ctrlKey) || event.altKey || disabled) return;
-      if (dialog) return;
+      if (dialog || settingsOpen) return;
       const target = event.target as HTMLElement | null;
       const editing = target?.matches("input, textarea, select, [contenteditable='true']");
       if (event.key === "1") {
@@ -133,7 +141,7 @@ export function App() {
         setNotice(undefined);
       } else if (event.key === ",") {
         event.preventDefault();
-        setDialog("settings");
+        openSettings();
       } else if (event.key.toLowerCase() === "f" && view === "export" && !exportViewProps.exportPreview && !exportViewProps.savedPath) {
         const search = document.querySelector<HTMLInputElement>("#bundle-scope-search");
         if (search) {
@@ -149,7 +157,7 @@ export function App() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [disabled, dialog, view, exportViewProps]);
+  }, [disabled, dialog, settingsOpen, view, exportViewProps]);
 
   const reportHandoffError = useEffectEvent((error: unknown) => {
     setNotice({ text: errorText(String(error)), error: true });
@@ -193,10 +201,68 @@ export function App() {
     void desktop.syncMenuLanguage(language).catch(() => {});
   }, [language]);
 
+  useEffect(() => {
+    let active = true;
+    void desktop.getAutoSyncConfig().then(res => {
+      if (active) setAutoSyncConfig(res.config);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const reportAutoSyncConflict = useEffectEvent((count: number) => {
+    setNotice({
+      text: t("Auto-sync finished with {0} conflicts (local files preserved).", count),
+      error: true,
+    });
+  });
+
+  useEffect(() => {
+    if (!autoSyncConfig?.enabled) return;
+    const schedule = autoSyncConfig.schedule ?? { mode: "interval" as const, minutes: Math.max(1, autoSyncConfig.interval_minutes || 15) };
+    let running = false;
+    let lastMinuteKey = "";
+
+    const trigger = () => {
+      if (running || working.current) return;
+      running = true;
+      void desktop.runAutoSync("both").then(report => {
+        if (report.conflicts.length > 0) reportAutoSyncConflict(report.conflicts.length);
+      }).catch(() => {}).finally(() => {
+        running = false;
+      });
+    };
+
+    if (schedule.mode === "interval") {
+      const ms = Math.max(1, schedule.minutes) * 60_000;
+      const timer = window.setInterval(trigger, ms);
+      return () => window.clearInterval(timer);
+    }
+
+    const checkClock = () => {
+      const now = new Date();
+      const hour = now.getHours();
+      const minute = now.getMinutes();
+      const isoDay = now.getDay() === 0 ? 7 : now.getDay();
+      const minuteKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${hour}-${minute}`;
+      if (minuteKey === lastMinuteKey) return;
+
+      const due = (schedule.mode === "hourly" && minute === schedule.minute)
+        || (schedule.mode === "daily" && hour === schedule.hour && minute === schedule.minute)
+        || (schedule.mode === "weekly" && schedule.days.includes(isoDay) && hour === schedule.hour && minute === schedule.minute);
+      if (due) {
+        lastMinuteKey = minuteKey;
+        trigger();
+      }
+    };
+
+    const timer = window.setInterval(checkClock, 20_000);
+    return () => window.clearInterval(timer);
+  }, [autoSyncConfig]);
+
   const handleMenuAction = useEffectEvent((action: MenuAction) => {
     if (disabled) return;
     if (action === "settings") {
-      setDialog("settings");
+      openSettings();
       return;
     }
     if (action === "receiving-keys") {
@@ -204,7 +270,7 @@ export function App() {
       return;
     }
     if (action === "check-update") {
-      setDialog("settings");
+      openSettings();
       void update.check();
       return;
     }
@@ -350,8 +416,19 @@ export function App() {
   }
 
   function navigate(next: View) {
+    setSettingsOpen(false);
     setView(next);
     setNotice(undefined);
+  }
+
+  function openSettings() {
+    setSettingsOpen(true);
+    setDialog(undefined);
+  }
+
+  function closeSettings() {
+    setSettingsOpen(false);
+    window.setTimeout(() => settingsButtonRef.current?.focus(), 0);
   }
 
   const migrationControls = {
@@ -365,14 +442,16 @@ export function App() {
     <div className="sidebar-chrome">
       <div className="sidebar-brand-bar" data-tauri-drag-region>
         <button
+          ref={settingsButtonRef}
           type="button"
           className="nav-item migration-settings"
           aria-label={t("Settings")}
           title={t("Settings")}
-          aria-haspopup="dialog"
+          aria-pressed={settingsOpen}
+          data-active={settingsOpen || undefined}
           aria-describedby={updateNotice ? "update-notice" : undefined}
           disabled={disabled}
-          onClick={() => setDialog("settings")}
+          onClick={() => settingsOpen ? closeSettings() : openSettings()}
         >
           <IconSettings size={15} />
           {updateNotice && <span className="migration-update-dot" aria-hidden="true" />}
@@ -470,19 +549,19 @@ export function App() {
           }}
         />}
 
-        <SettingsModal
-          opened={dialog === "settings"}
-          onClose={() => setDialog(undefined)}
+        {settingsOpen && <SettingsView
+          onClose={closeSettings}
           onLanguageChange={() => setNotice(undefined)}
           onOpenKeys={() => setDialog("settings-keys")}
+          onAutoSyncConfigChange={setAutoSyncConfig}
           disabled={disabled}
           version={update.state.phase === "ready" && update.state.status && "current_version" in update.state.status ? update.state.status.current_version : undefined}
           updates={<UpdateControls disabled={disabled} work={work} update={update} />}
-        />
+        />}
 
         <KeyModal
           opened={dialog === "receiving-keys" || dialog === "settings-keys"}
-          onClose={() => setDialog(dialog === "settings-keys" ? "settings" : undefined)}
+          onClose={() => setDialog(undefined)}
           generatedRecipient={generatedRecipient}
           identityPath={generatedIdentity}
           disabled={disabled}

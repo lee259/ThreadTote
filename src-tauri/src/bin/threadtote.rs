@@ -1,6 +1,8 @@
 use clap::{Args, Parser, Subcommand};
-use serde_json::Value;
+use serde_json::{json, Value};
+use threadtote_desktop::auto_sync::{self, AutoSyncConfig, SyncDirection, SyncTransport};
 use threadtote_desktop::handoff;
+use threadtote_desktop::hooks::{self, HookContext, HookEvent};
 use threadtote_desktop::migration::{self, Roots, Selection};
 use threadtote_desktop::update;
 #[path = "threadtote/tui.rs"]
@@ -153,6 +155,98 @@ enum Action {
         #[arg(long)]
         codex_bin: Option<PathBuf>,
     },
+    /// Manage ThreadTote lifecycle hooks (pre/post export, restore, sync, on_conflict).
+    Hooks {
+        #[command(subcommand)]
+        command: HooksCommand,
+    },
+    /// Configure and run file-level incremental auto-sync via a private Git repo or shared folder.
+    AutoSync {
+        #[command(subcommand)]
+        command: AutoSyncCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum HooksCommand {
+    /// List configured lifecycle hooks and the config file path.
+    List,
+    /// Create a starter hooks.toml configuration file if it does not exist.
+    Init,
+    /// Dry-run a single hook by id and print its execution record.
+    Test { id: String },
+    /// Show recent hook execution logs.
+    Logs {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+}
+
+#[derive(Subcommand)]
+enum AutoSyncCommand {
+    /// Show the current auto-sync configuration and paths.
+    Status,
+    /// Configure private Git repository or shared folder auto-sync.
+    Init {
+        /// Transport backend: git or folder.
+        #[arg(long, default_value = "git")]
+        transport: String,
+        /// Private Git repository URL (required when --transport git).
+        #[arg(long)]
+        repo: Option<String>,
+        /// Git branch name for sync.
+        #[arg(long, default_value = "main")]
+        branch: String,
+        /// Shared folder path (required when --transport folder).
+        #[arg(long)]
+        folder: Option<PathBuf>,
+        /// Unique identifier for this device.
+        #[arg(long)]
+        device: Option<String>,
+        /// Optional age public key to encrypt each synced file.
+        #[arg(long)]
+        recipient: Option<String>,
+        /// Optional age private key path to decrypt remote files.
+        #[arg(long)]
+        identity: Option<PathBuf>,
+        /// Sync interval in minutes for background/desktop timers.
+        #[arg(long, default_value_t = 15)]
+        interval_minutes: u64,
+        /// Enable auto-sync immediately.
+        #[arg(long, default_value_t = true)]
+        enabled: bool,
+    },
+    /// Run an incremental file-level sync now.
+    Run {
+        #[arg(long, conflicts_with = "pull_only")]
+        push_only: bool,
+        #[arg(long, conflicts_with = "push_only")]
+        pull_only: bool,
+    },
+    /// Install or update a Claude Code hook that triggers ThreadTote sync.
+    InstallClaudeHook {
+        /// Path or command name for the threadtote CLI binary.
+        #[arg(long, default_value = "threadtote")]
+        bin: String,
+        /// Hook event name (e.g. Stop, SessionEnd).
+        #[arg(long, default_value = "Stop")]
+        event: String,
+        /// Custom shell command to inject into the hook.
+        #[arg(long)]
+        command: Option<String>,
+    },
+    /// Install or update a Codex hook (~/.codex/hooks.json) that triggers ThreadTote sync.
+    InstallCodexHook {
+        /// Path or command name for the threadtote CLI binary.
+        #[arg(long, default_value = "threadtote")]
+        bin: String,
+        /// Hook event name (e.g. Stop, SessionEnd).
+        #[arg(long, default_value = "Stop")]
+        event: String,
+        /// Custom shell command to inject into the hook.
+        #[arg(long)]
+        command: Option<String>,
+    },
 }
 
 #[derive(Args)]
@@ -213,8 +307,11 @@ impl From<Pick> for Selection {
 }
 
 fn run(cli: Cli) -> migration::Result<Option<Value>> {
+    let home_dir = || -> migration::Result<PathBuf> {
+        dirs::home_dir().ok_or_else(|| "Could not locate the home directory".into())
+    };
     let roots = || -> migration::Result<Roots> {
-        let home = dirs::home_dir().ok_or("Could not locate the home directory")?;
+        let home = home_dir()?;
         Ok(Roots::new(&home)
             .with_overrides(cli.codex_home.clone(), cli.skills_root.clone())
             .with_claude_home(cli.claude_home.clone()))
@@ -275,13 +372,30 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
             recipient,
             output,
             apply: Some(plan),
-        } => migration::export(
-            roots()?,
-            choose(selection),
-            recipient.as_deref(),
-            output.ok_or("Export path is required")?,
-            &plan,
-        ),
+        } => {
+            let output_path = output.ok_or("Export path is required")?;
+            let hooks_cfg = hooks::config_path(&home_dir()?);
+            let ctx = HookContext {
+                agent: Some(format!("{:?}", cli.agent).to_lowercase()),
+                bundle: Some(output_path.clone()),
+                plan_id: Some(plan.clone()),
+                ..Default::default()
+            };
+            hooks::run_hooks(&hooks_cfg, HookEvent::PreExport, &ctx)?;
+            let res = migration::export(
+                roots()?,
+                choose(selection),
+                recipient.as_deref(),
+                output_path,
+                &plan,
+            )?;
+            let post_ctx = HookContext {
+                detail: res.clone(),
+                ..ctx
+            };
+            let _ = hooks::run_hooks(&hooks_cfg, HookEvent::PostExport, &post_ctx);
+            Ok(res)
+        }
         Action::ExportSet {
             selection,
             apply,
@@ -354,6 +468,123 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
         Action::Verify { dest, codex_bin } => migration::verify_restored(dest, codex_bin),
         Action::VerifyMemories { dest, codex_bin } => {
             migration::verify_restored_memories(dest, codex_bin)
+        }
+        Action::Hooks { command } => {
+            let cfg_path = hooks::config_path(&home_dir()?);
+            match command {
+                HooksCommand::List => {
+                    let config = hooks::load_config(&cfg_path)?;
+                    Ok(json!({ "config_path": cfg_path, "hooks": config.hooks }))
+                }
+                HooksCommand::Init => {
+                    let created = hooks::init_sample_config(&cfg_path)?;
+                    Ok(json!({ "config_path": cfg_path, "created": created }))
+                }
+                HooksCommand::Test { id } => {
+                    let record = hooks::test_hook(&cfg_path, &id)?;
+                    Ok(serde_json::to_value(record)?)
+                }
+                HooksCommand::Logs { limit } => {
+                    let logs = hooks::recent_runs(&cfg_path, limit)?;
+                    Ok(json!({ "log_path": hooks::log_path(&cfg_path), "runs": logs }))
+                }
+            }
+        }
+        Action::AutoSync { command } => {
+            let home = home_dir()?;
+            match command {
+                AutoSyncCommand::Status => {
+                    let config = auto_sync::load_config(&home)?;
+                    Ok(json!({
+                        "config_path": auto_sync::config_path(&home),
+                        "config": config,
+                    }))
+                }
+                AutoSyncCommand::Init {
+                    transport,
+                    repo,
+                    branch,
+                    folder,
+                    device,
+                    recipient,
+                    identity,
+                    interval_minutes,
+                    enabled,
+                } => {
+                    let transport = match transport.to_ascii_lowercase().as_str() {
+                        "git" => SyncTransport::Git {
+                            repo_url: repo.ok_or("--repo is required when --transport git")?,
+                            branch,
+                            local_clone: auto_sync::default_clone_dir(&home),
+                        },
+                        "folder" => SyncTransport::Folder {
+                            path: folder.ok_or("--folder is required when --transport folder")?,
+                        },
+                        other => return Err(format!("Unsupported transport '{other}'. Use 'git' or 'folder'.").into()),
+                    };
+                    let config = AutoSyncConfig {
+                        enabled,
+                        transport,
+                        device_id: device.unwrap_or_else(auto_sync::default_device_id),
+                        agents: vec![migration::Agent::Codex, migration::Agent::ClaudeCode],
+                        recipient,
+                        identity,
+                        interval_minutes,
+                        schedule: Some(auto_sync::SyncSchedule::Interval {
+                            minutes: interval_minutes,
+                        }),
+                        auto_merge: true,
+                    };
+                    auto_sync::save_config(&home, &config)?;
+                    Ok(json!({
+                        "config_path": auto_sync::config_path(&home),
+                        "config": config,
+                    }))
+                }
+                AutoSyncCommand::Run {
+                    push_only,
+                    pull_only,
+                } => {
+                    let config = auto_sync::load_config(&home)?;
+                    let direction = if push_only {
+                        SyncDirection::Push
+                    } else if pull_only {
+                        SyncDirection::Pull
+                    } else {
+                        SyncDirection::Both
+                    };
+                    let report = auto_sync::run_auto_sync(&home, roots()?, &config, direction)?;
+                    Ok(serde_json::to_value(report)?)
+                }
+                AutoSyncCommand::InstallClaudeHook {
+                    bin,
+                    event,
+                    command,
+                } => {
+                    let claude_home = roots()?.claude_home().to_path_buf();
+                    let settings = auto_sync::install_claude_stop_hook(
+                        &claude_home,
+                        &bin,
+                        Some(&event),
+                        command.as_deref(),
+                    )?;
+                    Ok(json!({ "settings_path": settings, "event": event, "installed": true }))
+                }
+                AutoSyncCommand::InstallCodexHook {
+                    bin,
+                    event,
+                    command,
+                } => {
+                    let codex_home = roots()?.codex_home().to_path_buf();
+                    let hooks_path = auto_sync::install_codex_stop_hook(
+                        &codex_home,
+                        &bin,
+                        Some(&event),
+                        command.as_deref(),
+                    )?;
+                    Ok(json!({ "settings_path": hooks_path, "event": event, "installed": true }))
+                }
+            }
         }
     }
     .map(Some)

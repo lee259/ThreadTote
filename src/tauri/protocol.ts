@@ -235,6 +235,103 @@ export type MenuAction =
   | "rescan"
   | "find";
 
+export type HookEvent =
+  | "pre_export"
+  | "post_export"
+  | "pre_restore"
+  | "post_restore"
+  | "pre_sync"
+  | "post_sync"
+  | "on_conflict"
+  | "on_error";
+
+export interface HookRule {
+  id: string;
+  event: HookEvent;
+  command: string;
+  args: string[];
+  enabled: boolean;
+  blocking?: boolean | null;
+  timeout_secs: number;
+  agents: string[];
+  cwd?: string | null;
+}
+
+export interface HookRunRecord {
+  timestamp: number;
+  hook_id: string;
+  event: HookEvent;
+  blocking: boolean;
+  success: boolean;
+  exit_code?: number | null;
+  timed_out: boolean;
+  duration_ms: number;
+  stdout: string;
+  stderr: string;
+  error?: string | null;
+}
+
+export interface HooksConfigResponse {
+  config_path: string;
+  hooks: HookRule[];
+}
+
+export interface HookLogsResponse {
+  log_path: string;
+  runs: HookRunRecord[];
+}
+
+export type SyncTransport =
+  | { kind: "folder"; path: string }
+  | { kind: "git"; repo_url: string; branch: string; local_clone: string };
+
+export type SyncSchedule =
+  | { mode: "interval"; minutes: number }
+  | { mode: "hourly"; minute: number }
+  | { mode: "daily"; hour: number; minute: number }
+  | { mode: "weekly"; days: number[]; hour: number; minute: number };
+
+export interface AutoSyncConfig {
+  enabled: boolean;
+  transport: SyncTransport;
+  device_id: string;
+  agents: Agent[];
+  recipient?: string | null;
+  identity?: string | null;
+  interval_minutes: number;
+  schedule?: SyncSchedule | null;
+  auto_merge: boolean;
+}
+
+export interface AutoSyncConfigResponse {
+  config_path: string;
+  config: AutoSyncConfig;
+}
+
+export interface AutoSyncConflict {
+  device_id: string;
+  agent: Agent;
+  category: string;
+  relative_path: string;
+  reason: string;
+}
+
+export interface AutoSyncReport {
+  timestamp: number;
+  direction: "both" | "push" | "pull";
+  device_id: string;
+  pushed_added: number;
+  pushed_updated: number;
+  pushed_removed: number;
+  pushed_unchanged: number;
+  pulled_new: number;
+  pulled_updated: number;
+  pulled_skipped: number;
+  conflicts: AutoSyncConflict[];
+  backup_directory?: string | null;
+  hooks_ran: HookRunRecord[];
+}
+
 export interface Desktop {
   inventory(agent?: Agent): Promise<Inventory>;
   onBundleOpened(notify: () => void): Promise<() => void>;
@@ -263,4 +360,13 @@ export interface Desktop {
   checkReconnection(dest: string): Promise<ReconnectionCheck>;
   restoreHistory(dest: string): Promise<RestoreHistory>;
   rollbackSync(dest: string, operation: string, plan?: string): Promise<SyncRollback>;
+  getHooksConfig(): Promise<HooksConfigResponse>;
+  saveHooksConfig(hooks: HookRule[]): Promise<HooksConfigResponse>;
+  testHook(id: string): Promise<HookRunRecord>;
+  getHookLogs(limit?: number): Promise<HookLogsResponse>;
+  getAutoSyncConfig(): Promise<AutoSyncConfigResponse>;
+  saveAutoSyncConfig(config: AutoSyncConfig): Promise<AutoSyncConfigResponse>;
+  runAutoSync(direction?: "both" | "push" | "pull"): Promise<AutoSyncReport>;
+  installClaudeSyncHook(options?: { bin?: string; event?: string; command?: string }): Promise<{ settings_path: string; installed: boolean }>;
+  installCodexSyncHook(options?: { bin?: string; event?: string; command?: string }): Promise<{ settings_path: string; installed: boolean }>;
 }

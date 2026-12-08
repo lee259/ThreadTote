@@ -3,7 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, MenuAction, Pick, RestoreProgress, RestoreReport, SavedBundle, SessionVerification, SyncReport, UpdateDownloadProgress, UpdateStatus } from "./protocol";
+import type { AutoSyncConfig, AutoSyncConfigResponse, AutoSyncReport, HookLogsResponse, HookRule, HookRunRecord, HooksConfigResponse, ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, MenuAction, Pick, RestoreProgress, RestoreReport, SavedBundle, SessionVerification, SyncReport, UpdateDownloadProgress, UpdateStatus } from "./protocol";
 
 const t = (message: string) => translate(currentLanguage(), message);
 const pickers: Record<Pick, () => Promise<string | null>> = {
@@ -74,4 +74,13 @@ export const desktop: Desktop = {
   checkReconnection: dest => invoke<ReconnectionCheck>("check_reconnection", { dest }),
   restoreHistory: dest => invoke<RestoreHistory>("restore_history", { dest }),
   rollbackSync: (dest, operation, approvedPlan) => invoke<SyncRollback>("rollback_sync", { dest, operation, approvedPlan }),
+  getHooksConfig: () => invoke<HooksConfigResponse>("get_hooks_config"),
+  saveHooksConfig: hooks => invoke<HooksConfigResponse>("save_hooks_config", { config: { hooks } }),
+  testHook: id => invoke<HookRunRecord>("test_hook", { id }),
+  getHookLogs: limit => invoke<HookLogsResponse>("get_hook_logs", { limit }),
+  getAutoSyncConfig: () => invoke<AutoSyncConfigResponse>("get_auto_sync_config"),
+  saveAutoSyncConfig: config => invoke<AutoSyncConfigResponse>("save_auto_sync_config", { config }),
+  runAutoSync: direction => invoke<AutoSyncReport>("run_auto_sync", { direction }),
+  installClaudeSyncHook: options => invoke<{ settings_path: string; installed: boolean }>("install_claude_sync_hook", options ?? {}),
+  installCodexSyncHook: options => invoke<{ settings_path: string; installed: boolean }>("install_codex_sync_hook", options ?? {}),
 };

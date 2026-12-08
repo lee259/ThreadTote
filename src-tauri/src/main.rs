@@ -3,7 +3,7 @@
 mod desktop_menu;
 mod desktop_update;
 
-use threadtote_desktop::migration;
+use threadtote_desktop::{auto_sync, hooks, migration};
 use migration::{PreviewCategory, Roots, Selection};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -248,6 +248,119 @@ fn take_opened_bundle(pending: State<'_, PendingBundle>) -> Option<PathBuf> {
     pending.0.lock().ok()?.take()
 }
 
+#[tauri::command]
+async fn get_hooks_config(app: AppHandle) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let path = hooks::config_path(&home);
+    let config = hooks::load_config(&path)?;
+    Ok(serde_json::json!({ "config_path": path, "hooks": config.hooks }))
+}
+
+#[tauri::command]
+async fn save_hooks_config(app: AppHandle, config: hooks::HooksConfig) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let path = hooks::config_path(&home);
+    hooks::save_config(&path, &config)?;
+    Ok(serde_json::json!({ "config_path": path, "hooks": config.hooks }))
+}
+
+#[tauri::command]
+async fn test_hook(app: AppHandle, id: String) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let path = hooks::config_path(&home);
+    tauri::async_runtime::spawn_blocking(move || hooks::test_hook(&path, &id))
+        .await
+        .map_err(|error| error.to_string())?
+        .and_then(|record| serde_json::to_value(record).map_err(|error| error.to_string()))
+}
+
+#[tauri::command]
+async fn get_hook_logs(app: AppHandle, limit: Option<usize>) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let path = hooks::config_path(&home);
+    let runs = hooks::recent_runs(&path, limit.unwrap_or(20))?;
+    Ok(serde_json::json!({ "log_path": hooks::log_path(&path), "runs": runs }))
+}
+
+#[tauri::command]
+async fn get_auto_sync_config(app: AppHandle) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let config = auto_sync::load_config(&home)?;
+    Ok(serde_json::json!({
+        "config_path": auto_sync::config_path(&home),
+        "config": config,
+    }))
+}
+
+#[tauri::command]
+async fn save_auto_sync_config(
+    app: AppHandle,
+    config: auto_sync::AutoSyncConfig,
+) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    auto_sync::save_config(&home, &config)?;
+    let saved = auto_sync::load_config(&home)?;
+    Ok(serde_json::json!({
+        "config_path": auto_sync::config_path(&home),
+        "config": saved,
+    }))
+}
+
+#[tauri::command]
+async fn run_auto_sync(
+    app: AppHandle,
+    direction: Option<auto_sync::SyncDirection>,
+) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let roots = Roots::new(&home);
+    let dir = direction.unwrap_or(auto_sync::SyncDirection::Both);
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = auto_sync::load_config(&home)?;
+        let report = auto_sync::run_auto_sync(&home, roots, &config, dir)?;
+        serde_json::to_value(report).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn install_claude_sync_hook(
+    app: AppHandle,
+    bin: Option<String>,
+    event: Option<String>,
+    command: Option<String>,
+) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let claude_home = Roots::new(&home).claude_home().to_path_buf();
+    let bin = bin.unwrap_or_else(|| "threadtote".into());
+    let settings = auto_sync::install_claude_stop_hook(
+        &claude_home,
+        &bin,
+        event.as_deref(),
+        command.as_deref(),
+    )?;
+    Ok(serde_json::json!({ "settings_path": settings, "installed": true }))
+}
+
+#[tauri::command]
+async fn install_codex_sync_hook(
+    app: AppHandle,
+    bin: Option<String>,
+    event: Option<String>,
+    command: Option<String>,
+) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let codex_home = Roots::new(&home).codex_home().to_path_buf();
+    let bin = bin.unwrap_or_else(|| "threadtote".into());
+    let hooks_path = auto_sync::install_codex_stop_hook(
+        &codex_home,
+        &bin,
+        event.as_deref(),
+        command.as_deref(),
+    )?;
+    Ok(serde_json::json!({ "settings_path": hooks_path, "installed": true }))
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .menu(|app| desktop_menu::build_menu(app, desktop_menu::default_zh()))
@@ -279,6 +392,15 @@ fn main() {
             desktop_update::install_update,
             desktop_update::restart_after_update,
             take_opened_bundle,
+            get_hooks_config,
+            save_hooks_config,
+            test_hook,
+            get_hook_logs,
+            get_auto_sync_config,
+            save_auto_sync_config,
+            run_auto_sync,
+            install_claude_sync_hook,
+            install_codex_sync_hook,
             restore
         ])
         .build(tauri::generate_context!())

@@ -84,10 +84,10 @@ pub struct Selection {
 
 #[derive(Clone)]
 pub struct Roots {
-    codex: PathBuf,
-    skills: PathBuf,
-    claude: PathBuf,
-    claude_user_config: PathBuf,
+    pub(crate) codex: PathBuf,
+    pub(crate) skills: PathBuf,
+    pub(crate) claude: PathBuf,
+    pub(crate) claude_user_config: PathBuf,
 }
 
 impl Roots {
@@ -120,6 +120,14 @@ impl Roots {
             self.claude = home;
         }
         self
+    }
+
+    pub fn claude_home(&self) -> &Path {
+        &self.claude
+    }
+
+    pub fn codex_home(&self) -> &Path {
+        &self.codex
     }
 }
 

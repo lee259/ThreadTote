@@ -35,6 +35,15 @@ vi.mock("./tauri/native", () => ({
     checkReconnection: vi.fn(),
     restoreHistory: vi.fn(),
     rollbackSync: vi.fn(),
+    getHooksConfig: vi.fn(),
+    saveHooksConfig: vi.fn(),
+    testHook: vi.fn(),
+    getHookLogs: vi.fn(),
+    getAutoSyncConfig: vi.fn(),
+    saveAutoSyncConfig: vi.fn(),
+    runAutoSync: vi.fn(),
+    installClaudeSyncHook: vi.fn(),
+    installCodexSyncHook: vi.fn(),
   },
 }));
 const api = vi.mocked(desktop);
@@ -45,6 +54,22 @@ beforeEach(() => {
   api.onBundleDrag.mockResolvedValue(() => {});
   api.onMenuAction.mockResolvedValue(() => {});
   api.syncMenuLanguage.mockResolvedValue(undefined);
+  api.getHooksConfig.mockResolvedValue({ config_path: "/tmp/hooks.toml", hooks: [] });
+  api.saveHooksConfig.mockImplementation(async hooks => ({ config_path: "/tmp/hooks.toml", hooks }));
+  api.getHookLogs.mockResolvedValue({ log_path: "/tmp/hook-runs.jsonl", runs: [] });
+  api.getAutoSyncConfig.mockResolvedValue({
+    config_path: "/tmp/sync.toml",
+    config: {
+      enabled: false,
+      transport: { kind: "git", repo_url: "", branch: "main", local_clone: "/tmp/sync-repo" },
+      device_id: "test-mac",
+      agents: ["codex", "claude-code"],
+      recipient: null,
+      identity: null,
+      interval_minutes: 15,
+      auto_merge: true,
+    },
+  });
   api.takeOpenedBundle.mockResolvedValue(null);
   api.checkUpdate.mockResolvedValue({ status: "current", current_version: "0.3.0" });
   window.localStorage.clear();
@@ -1380,7 +1405,7 @@ describe("桌面迁移", () => {
     const settingsButton = screen.getByRole("button", { name: "设置" });
     expect(screen.queryByRole("button", { name: "接收密钥" })).toBeNull();
     await user.click(settingsButton);
-    const settings = await screen.findByRole("dialog", { name: "设置" });
+    const settings = await screen.findByRole("region", { name: "设置" });
     await user.click(within(settings).getByRole("button", { name: "接收密钥" }));
     const dialog = await screen.findByRole("dialog", { name: "加密接收设置" });
     await user.click(
@@ -1394,7 +1419,7 @@ describe("桌面迁移", () => {
     await user.click(within(dialog).getByRole("button", { name: "复制" }));
     await within(dialog).findByRole("button", { name: "已复制" });
     await user.keyboard("{Escape}");
-    await screen.findByRole("dialog", { name: "设置" });
+    await screen.findByRole("region", { name: "设置" });
   });
 
   it("切换搬出、搬入及同步时保持同一组主导航", async () => {
@@ -1444,11 +1469,11 @@ describe("桌面迁移", () => {
     expect(api.installUpdate).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "安装更新" })).toBeNull();
     await user.click(settingsButton);
-    const settings = within(await screen.findByRole("dialog", { name: "设置" }));
+    const settings = within(await screen.findByRole("region", { name: "设置" }));
     await user.click(settings.getByRole("button", { name: "安装更新" }));
     expect(api.installUpdate).toHaveBeenCalledWith("0.3.1", expect.any(Function));
     expect(settings.getByRole("progressbar", { name: "正在准备下载…" }).getAttribute("aria-valuenow")).toBeNull();
-    expect(settings.getByRole<HTMLButtonElement>("button", { name: "关闭设置" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "关闭设置" }).disabled).toBe(true);
 
     await act(async () => report({ phase: "downloading", percent: 45 }));
     expect(settings.getByRole("progressbar", { name: "正在下载更新…" }).getAttribute("aria-valuenow")).toBe("45");
@@ -1469,7 +1494,7 @@ describe("桌面迁移", () => {
 
     render(<DesktopApp />);
     await user.click(await screen.findByRole("button", { name: "设置" }));
-    const settings = within(await screen.findByRole("dialog", { name: "设置" }));
+    const settings = within(await screen.findByRole("region", { name: "设置" }));
     await user.click(await settings.findByRole("button", { name: "检查更新" }));
     await user.click(await settings.findByRole("button", { name: "安装更新" }));
     expect((await settings.findByRole("alert")).textContent).toBe("安装更新失败。Invalid signature");
@@ -1489,7 +1514,7 @@ describe("桌面迁移", () => {
     const settings = screen.getByRole("button", { name: "设置" });
     expect(screen.queryByRole("radio", { name: "深色" })).toBeNull();
     await user.click(settings);
-    const dialog = await screen.findByRole("dialog", { name: "设置" });
+    const dialog = await screen.findByRole("region", { name: "设置" });
     fireEvent.click(within(dialog).getByRole("radio", { name: "深色" }));
     expect(document.querySelector("[data-mantine-disable-transition]")).toBeNull();
     expect(
@@ -1503,8 +1528,8 @@ describe("桌面迁移", () => {
     await user.click(system);
     expect(system.checked).toBe(true);
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "设置" })).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(settings));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "设置" })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "设置" })));
   });
 
   it("导出完成后可复制路径，点击在本机搬入时自动带入刚导出的包", async () => {
@@ -1637,7 +1662,7 @@ it("uses English by default and persists the language chosen in Settings", async
   expect(screen.getByRole("tab", { name: "Workspaces" })).toBeTruthy();
   const codex = await screen.findByRole("checkbox", { name: "Include Codex in the bundle", checked: true });
   await user.click(screen.getByRole("button", { name: "Settings" }));
-  const settings = await screen.findByRole("dialog", { name: "Settings" });
+  const settings = await screen.findByRole("region", { name: "Settings" });
   await user.click(within(settings).getByRole("radio", { name: "简体中文" }));
   await user.click(screen.getByRole("button", { name: "关闭设置" }));
   await screen.findByRole("heading", { name: "导出" });
@@ -1650,7 +1675,7 @@ it("uses English by default and persists the language chosen in Settings", async
   render(<DesktopApp />);
   await screen.findByRole("heading", { name: "导出" });
   await user.click(screen.getByRole("button", { name: "设置" }));
-  const zhSettings = await screen.findByRole("dialog", { name: "设置" });
+  const zhSettings = await screen.findByRole("region", { name: "设置" });
   await user.click(within(zhSettings).getByRole("radio", { name: "English" }));
   await user.click(screen.getByRole("button", { name: "Close settings" }));
   await screen.findByRole("heading", { name: "Move out" });
@@ -1676,7 +1701,7 @@ it("handles native menu actions and syncs menu language", async () => {
   await act(async () => {
     dispatchMenu?.("settings");
   });
-  await screen.findByRole("dialog", { name: "设置" });
+  await screen.findByRole("region", { name: "设置" });
 
   await act(async () => {
     dispatchMenu?.("view-sync");
