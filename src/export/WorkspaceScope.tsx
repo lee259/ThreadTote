@@ -58,7 +58,7 @@ const CATEGORY_ICONS: Record<Exclude<CategoryKey, "sessions">, typeof IconFolder
 };
 
 export function WorkspaceScope(props: Pick<ExportViewProps,
-  "agentScopes" | "includedAgents" | "disabled" | "canExport" |
+  "agentScopes" | "includedAgents" | "disabled" | "scanning" | "canExport" |
   "onToggleAgent" | "onToggleFile" | "onBatchToggleFiles" | "onToggleWorkspace" | "missingBundleWorkspaces" | "exportHeading" |
   "scopeEditor" | "scopeScroll" | "onScopeEditorChange" | "onClearAgents" | "onSelectAllAgents" |
   "onWorkspacesChange" | "onDependenciesChange" | "onToggleDependency" | "onBatchToggleDependencies" | "onPickProject" | "onRemoveProject" |
@@ -72,7 +72,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
 }) {
   const { t, language } = useLanguage();
   const {
-    agentScopes, includedAgents, disabled, canExport, sourceBytes, bundleCount, bundleWorkspaceCount,
+    agentScopes, includedAgents, disabled, scanning, canExport, sourceBytes, bundleCount, bundleWorkspaceCount,
     incompleteSourceSize, missingBundleWorkspaces, scopeEditor, scopeScroll, onScopeEditorChange,
     exportHeading, onToggleAgent, onToggleWorkspace, onToggleFile, onBatchToggleFiles,
     onClearAgents, onSelectAllAgents, onWorkspacesChange, onDependenciesChange, onToggleDependency, onBatchToggleDependencies, onPickProject,
@@ -184,7 +184,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   }
 
   const activeTab = section;
-  const isInitialLoading = disabled && !agentScopes.some(scope => scope.inventory);
+  const showSkeleton = scanning;
   const visibleTabGroups = activeTab === "workspaces" ? workspaceGroups : globalGroups;
   const filteredAgentScopes = agentScopes.filter(scope => scope.inventory && (filter === "all" || scope.agent === filter));
   const depGroupSummaries = DEP_GROUPS.map(group => {
@@ -340,7 +340,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                     <img className={styles.agentLogo} width={16} height={16} src={agentLogos[scope.agent]} alt="" />
                     <span>{name}</span>
                     <span className={styles.agentCount}>
-                      {scope.inventory ? scope.count : "…"}
+                      {showSkeleton ? <span className={styles.skeletonCount} aria-hidden="true" /> : (scope.inventory ? scope.count : 0)}
                     </span>
                   </button>
                 </div>
@@ -362,7 +362,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
             </button>
           </div>
           <div className={styles.sidebarScroll}>
-            {isInitialLoading ? (
+            {showSkeleton ? (
               <div className={styles.sidebarSection} aria-hidden="true">
                 {["62%", "48%", "74%", "56%", "68%", "44%"].map((width, index) => (
                   <div key={index} className={styles.skeletonNavRow}>
@@ -419,7 +419,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
           <div className={styles.mainHeader} data-tauri-drag-region>
             <div className={styles.mainHeaderTop} data-tauri-drag-region>
               <div className={styles.mainTitleGroup}>
-                {isInitialLoading ? (
+                {showSkeleton ? (
                   <>
                     <div className={styles.skeletonTitle} aria-hidden="true" />
                     <div className={styles.skeletonSubtitle} aria-hidden="true" />
@@ -448,7 +448,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                 )}
               </div>
               <div className={styles.mainHeaderActions}>
-                {activeDepGroup ? (
+                {!showSkeleton && (activeDepGroup ? (
                   <>
                     <span className={`${stage.metadata} tabular`}>{t("{0} selected", visibleSelectedPluginCount)}</span>
                     {selectablePluginRows.length > 0 && (
@@ -482,11 +482,11 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                       </Button>
                     )}
                   </>
-                )}
+                ))}
                 {!showingOptions && searchControl}
               </div>
             </div>
-            {!showingCustomPanel && currentGroup?.workspace && (
+            {!showSkeleton && !showingCustomPanel && currentGroup?.workspace && (
               <div className={styles.workspaceBar}>
                 <Checkbox
                   size="xs"
@@ -500,7 +500,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                 <span className={stage.metadata}>{t("Includes the current commit and its reachable history.")}</span>
               </div>
             )}
-            {!showingCustomPanel && currentGroup && hasSectionPills && (
+            {!showSkeleton && !showingCustomPanel && currentGroup && hasSectionPills && (
               <div className={styles.sectionPills} role="group" aria-label={t("Scope groups")}>
                 <button
                   type="button"
@@ -529,7 +529,23 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
             )}
           </div>
 
-          {showingOptions ? (
+          {showSkeleton ? (
+            <div className={styles.mainScroll} role="status" aria-live="polite">
+              <VisuallyHidden>{t("Scanning local data…")}</VisuallyHidden>
+              <div className={styles.listCard} aria-hidden="true">
+                {["46%", "62%", "38%", "54%", "70%", "44%", "58%"].map((width, index) => (
+                  <div key={index} className={styles.skeletonRow}>
+                    <span className={styles.skeletonCheck} />
+                    <div className={styles.skeletonRowBody}>
+                      <span className={styles.skeletonBar} style={{ width }} />
+                      <span className={styles.skeletonBar} style={{ width: "26%", height: 10 }} />
+                    </div>
+                    <span className={styles.skeletonAction} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : showingOptions ? (
             <div className={styles.optionsScroll}>
               <ScopeOptionsPanel
                 scopes={filteredAgentScopes}
@@ -553,22 +569,6 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                 disabled={disabled}
                 onToggleDependency={onToggleDependency}
               />
-            </div>
-          ) : isInitialLoading ? (
-            <div className={styles.mainScroll} role="status" aria-live="polite">
-              <VisuallyHidden>{t("Scanning local data…")}</VisuallyHidden>
-              <div className={styles.listCard} aria-hidden="true">
-                {["46%", "62%", "38%", "54%", "70%", "44%", "58%"].map((width, index) => (
-                  <div key={index} className={styles.skeletonRow}>
-                    <span className={styles.skeletonCheck} />
-                    <div className={styles.skeletonRowBody}>
-                      <span className={styles.skeletonBar} style={{ width }} />
-                      <span className={styles.skeletonBar} style={{ width: "26%", height: 10 }} />
-                    </div>
-                    <span className={styles.skeletonAction} />
-                  </div>
-                ))}
-              </div>
             </div>
           ) : currentGroup ? (
             <div className={styles.mainScroll} ref={restoreScroll}
@@ -655,7 +655,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
           ) : (
             <div className={styles.emptyState}>
               <IconSearch size={22} />
-              <span>{t(disabled ? "Scanning local data…" : "No matching content")}</span>
+              <span>{t("No matching content")}</span>
             </div>
           )}
         </div>

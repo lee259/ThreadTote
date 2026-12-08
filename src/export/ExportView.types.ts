@@ -42,6 +42,7 @@ export interface ExportViewProps {
   savedBytes?: number;
   exportHeading: RefObject<HTMLHeadingElement | null>;
   disabled: boolean;
+  scanning: boolean;
   onToggleFile: (key: CategoryKey, file: string, checked: boolean, agent?: Agent) => void;
   onBatchToggleFiles: (items: ReadonlyArray<{ agent: Agent; category: CategoryKey; path: string }>, checked: boolean) => void;
   onClearAgents: (agents: Agent[]) => void;

@@ -75,6 +75,7 @@ export function useExportFlow({
   const [encrypt, setEncrypt] = useState(false);
   const [recipient, setRecipient] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "select" });
+  const [scanning, setScanning] = useState(true);
   const exportHeading = useRef<HTMLHeadingElement>(null);
   const draft = drafts[agent] ?? emptyDraft;
   const inventory = inventories[agent] ?? emptyInventory;
@@ -112,22 +113,27 @@ export function useExportFlow({
 
   function scan(initial = false) {
     return work(t("Scanning local data…"), async () => {
-      const results = await Promise.allSettled(exportAgents.map(source =>
-        source === "codex" ? desktop.inventory() : desktop.inventory(source),
-      ));
-      const next: Partial<Record<Agent, Inventory>> = {};
-      results.forEach((result, index) => {
-        if (result.status === "fulfilled") next[exportAgents[index]!] = result.value;
-      });
-      setInventories(next);
-      setPhase({ kind: "select" });
-      if (initial) {
-        const available = exportAgents.find(source => scopeFor(next[source] ?? emptyInventory, emptyDraft).count > 0);
-        if (available) setAgent(available);
-        else if (exportAgents.every(source => next[source])) onEmpty();
+      setScanning(true);
+      try {
+        const results = await Promise.allSettled(exportAgents.map(source =>
+          source === "codex" ? desktop.inventory() : desktop.inventory(source),
+        ));
+        const next: Partial<Record<Agent, Inventory>> = {};
+        results.forEach((result, index) => {
+          if (result.status === "fulfilled") next[exportAgents[index]!] = result.value;
+        });
+        setInventories(next);
+        setPhase({ kind: "select" });
+        if (initial) {
+          const available = exportAgents.find(source => scopeFor(next[source] ?? emptyInventory, emptyDraft).count > 0);
+          if (available) setAgent(available);
+          else if (exportAgents.every(source => next[source])) onEmpty();
+        }
+        const failure = results.find(result => result.status === "rejected");
+        if (failure) throw failure.reason;
+      } finally {
+        setScanning(false);
       }
-      const failure = results.find(result => result.status === "rejected");
-      if (failure) throw failure.reason;
     });
   }
 
@@ -306,6 +312,7 @@ export function useExportFlow({
     savedBytes: phase.kind === "saved" ? phase.bytes : undefined,
     exportHeading,
     disabled,
+    scanning,
     onToggleFile: toggleFile,
     onBatchToggleFiles: batchToggleFiles,
     onClearAgents: agents => {

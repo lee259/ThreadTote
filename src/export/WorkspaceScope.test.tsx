@@ -125,6 +125,7 @@ function Harness(overrides: {
           agentScopes={overrides.agentScopes ?? makeScopes()}
           includedAgents={["codex", "claude-code"]}
           disabled={false}
+          scanning={false}
           canExport
           bundleCount={8}
           bundleWorkspaceCount={2}

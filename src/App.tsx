@@ -96,19 +96,19 @@ export function App() {
     onEmpty: () => setView(previous => previous === "export" ? "restore" : previous),
   });
 
-  const exportInitialLoading = view === "export"
-    && disabled
-    && !exportViewProps.agentScopes.some(scope => scope.inventory);
+  const suppressFloatingStatus = (view === "export" && exportViewProps.scanning)
+    || (view === "restore" && Boolean(restore.viewProps.restoreOperation))
+    || settingsOpen;
   const [delayedBusy, setDelayedBusy] = useState<string>();
 
   useEffect(() => {
-    if (!busy || exportInitialLoading) {
+    if (!busy || suppressFloatingStatus) {
       setDelayedBusy(undefined);
       return;
     }
     const timer = window.setTimeout(() => setDelayedBusy(busy), 180);
     return () => window.clearTimeout(timer);
-  }, [busy, exportInitialLoading]);
+  }, [busy, suppressFloatingStatus]);
 
   useEffect(() => {
     if (!notice || notice.error || toastPaused) return;
@@ -478,7 +478,7 @@ export function App() {
   return (
     <div className="app-shell">
       <main className="app-main" aria-busy={Boolean(busy)}>
-        {delayedBusy && !(view === "restore" && restore.viewProps.restoreOperation) && (
+        {delayedBusy && !suppressFloatingStatus && (
           <div className="floating-status" role="status" aria-live="polite">
             <span className="spinner" aria-hidden="true" />
             <span>{delayedBusy}</span>

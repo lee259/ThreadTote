@@ -30,6 +30,7 @@ export function ExportView({
   savedBytes,
   exportHeading,
   disabled,
+  scanning,
   onToggleFile,
   onBatchToggleFiles,
   onClearAgents,
@@ -154,6 +155,7 @@ export function ExportView({
         scopeScroll={scopeScroll}
         onScopeEditorChange={onScopeEditorChange}
         disabled={disabled}
+        scanning={scanning}
         canExport={canExport}
         sourceBytes={sourceBytes}
         bundleCount={bundleCount}
