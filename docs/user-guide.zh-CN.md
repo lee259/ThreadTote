@@ -33,11 +33,11 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-桌面端和独立 CLI 可从 [v0.4.3 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.3) 下载，两者可以互读迁移包。
+桌面端和独立 CLI 可从 [v0.4.4 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.4) 下载，两者可以互读迁移包。
 
-- **macOS 桌面端**下载 `ThreadTote-0.4.3-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
-- **Windows 桌面端**运行 `ThreadTote-0.4.3-windows-x64-setup.exe`，安装到当前用户。
-- **macOS CLI** 下载 `threadtote-0.4.3-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`。也可以把 `threadtote` 移到 `PATH` 中使用。
+- **macOS 桌面端**下载 `ThreadTote-0.4.4-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
+- **Windows 桌面端**运行 `ThreadTote-0.4.4-windows-x64-setup.exe`，安装到当前用户。
+- **macOS CLI** 下载 `threadtote-0.4.4-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`。也可以把 `threadtote` 移到 `PATH` 中使用。
 
 下载安装包无需 Node.js 或 Rust。迁移 Git 项目时需要本机 Git。续接会话时，请在新设备安装对应的 Agent。Release 同时提供 `SHA256SUMS`，可用 `shasum -a 256` 计算下载文件的摘要，与清单核对。
 
