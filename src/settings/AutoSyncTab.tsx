@@ -1,4 +1,4 @@
-import { Button, NumberInput, SegmentedControl, Switch, TextInput } from "@mantine/core";
+import { Button, NativeSelect, NumberInput, SegmentedControl, Switch, TextInput } from "@mantine/core";
 import { useEffect, useEffectEvent, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { desktop } from "../tauri/native";
@@ -15,9 +15,15 @@ const WEEKDAYS = [
   { day: 7, label: "Sun" },
 ] as const;
 
-function pad2(value: number) {
-  return String(value).padStart(2, "0");
-}
+const HOURS = Array.from({ length: 24 }, (_, index) => ({
+  value: String(index),
+  label: `${String(index).padStart(2, "0")}`,
+}));
+
+const MINUTES = Array.from({ length: 60 }, (_, index) => ({
+  value: String(index),
+  label: `${String(index).padStart(2, "0")}`,
+}));
 
 function resolveSchedule(config: AutoSyncConfig): SyncSchedule {
   return config.schedule ?? { mode: "interval", minutes: Math.max(1, config.interval_minutes || 15) };
@@ -357,21 +363,42 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
                 />
               )}
               {(schedule.mode === "daily" || schedule.mode === "weekly") && (
-                <TextInput
-                  size="xs"
-                  type="time"
-                  label={t("Sync time")}
-                  disabled={controlsDisabled}
-                  value={`${pad2(schedule.hour)}:${pad2(schedule.minute)}`}
-                  onChange={event => {
-                    const [h, m] = event.currentTarget.value.split(":").map(Number);
-                    if (Number.isFinite(h) && Number.isFinite(m)) {
-                      updateSchedule(schedule.mode === "daily"
-                        ? { mode: "daily", hour: h!, minute: m! }
-                        : { ...schedule, hour: h!, minute: m! });
-                    }
-                  }}
-                />
+                <div>
+                  <span className={styles.fieldLabel}>{t("Sync time")}</span>
+                  <div className={styles.timePickerRow}>
+                    <NativeSelect
+                      size="xs"
+                      aria-label={t("Hour")}
+                      disabled={controlsDisabled}
+                      value={String(schedule.hour)}
+                      data={HOURS}
+                      onChange={event => {
+                        const hour = Number(event.currentTarget.value);
+                        if (Number.isFinite(hour)) {
+                          updateSchedule(schedule.mode === "daily"
+                            ? { mode: "daily", hour, minute: schedule.minute }
+                            : { ...schedule, hour });
+                        }
+                      }}
+                    />
+                    <span className={styles.timeSep} aria-hidden="true">:</span>
+                    <NativeSelect
+                      size="xs"
+                      aria-label={t("Minute")}
+                      disabled={controlsDisabled}
+                      value={String(schedule.minute)}
+                      data={MINUTES}
+                      onChange={event => {
+                        const minute = Number(event.currentTarget.value);
+                        if (Number.isFinite(minute)) {
+                          updateSchedule(schedule.mode === "daily"
+                            ? { mode: "daily", hour: schedule.hour, minute }
+                            : { ...schedule, minute });
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
               )}
             </div>
             {schedule.mode === "weekly" && (

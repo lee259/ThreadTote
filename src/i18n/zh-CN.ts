@@ -153,6 +153,8 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Weekly": "按周",
   "At minute": "每小时第几分",
   "Sync time": "同步时间",
+  "Hour": "小时",
+  "Minute": "分钟",
   "Weekdays": "星期",
   "Mon": "一",
   "Tue": "二",

@@ -301,6 +301,27 @@ export const inlineField = style({
   gap: 8,
 });
 
+export const fieldLabel = style({
+  display: "block",
+  marginBottom: 4,
+  fontSize: 12,
+  fontWeight: 500,
+  color: theme.text.primary,
+});
+
+export const timePickerRow = style({
+  display: "grid",
+  gridTemplateColumns: "1fr auto 1fr",
+  alignItems: "center",
+  gap: 6,
+});
+
+export const timeSep = style({
+  color: theme.text.muted,
+  fontWeight: 600,
+  fontSize: 12,
+});
+
 export const actionRow = style({
   display: "flex",
   flexWrap: "wrap",
