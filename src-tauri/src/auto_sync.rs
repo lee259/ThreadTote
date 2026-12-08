@@ -428,6 +428,7 @@ impl Drop for DirLock {
 
 fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
+        .args(["-c", "core.autocrlf=false"])
         .args(args)
         .current_dir(dir)
         .output()
@@ -451,7 +452,13 @@ fn prepare_git_workspace(repo_url: &str, branch: &str, local_clone: &Path) -> Re
                 .map_err(|error| format!("Could not create clone parent directory: {error}"))?;
         }
         let clone = Command::new("git")
-            .args(["clone", repo_url, &local_clone.to_string_lossy()])
+            .args([
+                "clone",
+                "-c",
+                "core.autocrlf=false",
+                repo_url,
+                &local_clone.to_string_lossy(),
+            ])
             .output()
             .map_err(|error| format!("Failed to clone sync repository: {error}"))?;
         if !clone.status.success() {
@@ -477,6 +484,7 @@ fn prepare_git_workspace(repo_url: &str, branch: &str, local_clone: &Path) -> Re
         return Ok(());
     }
 
+    let _ = run_git(local_clone, &["config", "core.autocrlf", "false"]);
     let _ = run_git(local_clone, &["remote", "set-url", "origin", repo_url]);
     let _ = run_git(local_clone, &["fetch", "origin"]);
     if run_git(
