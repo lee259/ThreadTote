@@ -48,10 +48,10 @@ export const sidebarSearch = style({
 });
 
 export const agentPanel = style({
-  padding: "6px 8px 8px",
+  padding: "12px 12px 12px",
   borderBottom: `1px solid ${theme.border.subtle}`,
   display: "grid",
-  gap: 4,
+  gap: 5,
   flexShrink: 0,
 });
 
@@ -60,9 +60,10 @@ export const agentPanelHead = style({
   alignItems: "center",
   justifyContent: "space-between",
   gap: 6,
-  padding: "0 4px 2px",
+  padding: "0 6px 2px",
   fontSize: 11,
   fontWeight: 600,
+  letterSpacing: "0.02em",
   color: theme.text.muted,
 });
 
@@ -75,17 +76,14 @@ export const agentPanelActions = style({
 export const agentRow = style({
   display: "flex",
   alignItems: "center",
-  gap: 6,
-  padding: "3px 6px",
-  border: "1px solid transparent",
+  gap: 8,
+  padding: "4px 8px",
   borderRadius: theme.radius.small,
-  transition: "background-color 110ms ease, border-color 110ms ease",
+  transition: "background-color 110ms ease",
   selectors: {
     "&:hover": { background: theme.surface.hover },
     '&[data-active="true"]': {
-      background: theme.surface.panel,
-      borderColor: theme.border.subtle,
-      boxShadow: "var(--shadow-card)",
+      background: "var(--bg-active-nav)",
     },
   },
 });
@@ -131,29 +129,24 @@ export const sidebarTabs = style({
   position: "relative",
   display: "grid",
   gridTemplateColumns: "1fr 1fr",
-  gap: 2,
-  margin: "10px 8px 6px",
-  padding: 2,
-  borderRadius: theme.radius.small,
-  background: theme.surface.hover,
-  border: `1px solid ${theme.border.subtle}`,
+  padding: "0 12px",
+  borderBottom: `1px solid ${theme.border.subtle}`,
   flexShrink: 0,
 });
 
 export const sidebarTabIndicator = style({
   position: "absolute",
-  top: 2,
-  bottom: 2,
-  left: 2,
-  width: "calc(50% - 3px)",
-  borderRadius: 4,
-  background: theme.surface.panel,
-  boxShadow: "var(--shadow-card)",
+  bottom: 0,
+  left: 20,
+  width: "calc(50% - 28px)",
+  height: 2,
+  borderRadius: 1,
+  background: theme.accent.base,
   transition: "transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)",
   pointerEvents: "none",
   selectors: {
     '&[data-tab="global"]': {
-      transform: "translateX(calc(100% + 2px))",
+      transform: "translateX(calc(100% + 16px))",
     },
   },
 });
@@ -161,12 +154,12 @@ export const sidebarTabIndicator = style({
 export const sidebarTab = style({
   position: "relative",
   zIndex: 1,
-  height: 26,
+  height: 34,
   padding: "0 6px",
   border: 0,
   borderRadius: 4,
   background: "transparent",
-  color: theme.text.secondary,
+  color: theme.text.muted,
   font: "inherit",
   fontSize: 12,
   fontWeight: 500,
@@ -192,7 +185,7 @@ export const sidebarScroll = style({
   flex: 1,
   minHeight: 0,
   overflowY: "auto",
-  padding: "4px 8px 10px",
+  padding: "8px 12px 12px",
   display: "flex",
   flexDirection: "column",
   gap: 10,
@@ -218,11 +211,23 @@ export const navCount = style({
   },
 });
 
+export const scopeMain = style({
+  flex: 1,
+  minHeight: 0,
+  minWidth: 0,
+  display: "flex",
+  flexDirection: "column",
+  background: theme.surface.panel,
+  overflow: "hidden",
+});
+
 export const mainPath = style({
   margin: "2px 0 0",
   fontSize: 11.5,
   color: theme.text.muted,
-  overflowWrap: "anywhere",
+  whiteSpace: "nowrap",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
 });
 
 export const mainSearch = style({
@@ -239,23 +244,32 @@ export const workspaceBar = style({
   justifyContent: "space-between",
   gap: 10,
   flexWrap: "wrap",
-  padding: "8px 10px",
+  padding: "6px 10px",
   borderRadius: theme.radius.small,
   background: theme.surface.subtle,
-  border: `1px solid ${theme.border.subtle}`,
 });
 
 export const mainScroll = style({
   flex: 1,
   minHeight: 0,
   overflowY: "auto",
-  padding: "14px 20px 20px",
+  padding: "0 0 16px",
   display: "flex",
   flexDirection: "column",
-  gap: 10,
+  scrollbarWidth: "thin",
+});
+
+export const optionsScroll = style({
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
+  padding: "20px 24px 28px",
+  display: "flex",
+  flexDirection: "column",
+  background: theme.surface.panel,
   scrollbarWidth: "thin",
   "@media": {
-    [windowWidth.compact]: { padding: "12px 16px 16px" },
+    [windowWidth.compact]: { padding: "14px 16px 20px" },
   },
 });
 
@@ -266,19 +280,19 @@ export const notice = style({
   flexWrap: "wrap",
   gap: 8,
   padding: "8px 12px",
-  margin: 0,
+  margin: "12px 20px 0",
   fontSize: 12,
   color: theme.warning.text,
   background: theme.warning.surface,
   borderRadius: theme.radius.small,
+  "@media": {
+    [windowWidth.compact]: { margin: "10px 16px 0" },
+  },
 });
 
 export const listCard = style({
   flexShrink: 0,
-  border: `1px solid ${theme.border.subtle}`,
-  borderRadius: theme.radius.medium,
   background: theme.surface.panel,
-  overflow: "hidden",
 });
 
 export const items = style({
@@ -291,11 +305,14 @@ export const itemRow = style({
   display: "flex",
   alignItems: "center",
   gap: 10,
-  padding: "8px 12px",
+  padding: "9px 20px",
+  borderBottom: `1px solid ${theme.border.subtle}`,
   transition: "background-color 100ms ease",
   selectors: {
-    "& + &": { borderTop: `1px solid ${theme.border.subtle}` },
     "&:hover": { background: theme.surface.subtle },
+  },
+  "@media": {
+    [windowWidth.compact]: { padding: "9px 16px" },
   },
 });
 
@@ -362,7 +379,14 @@ export const emptyState = style({
 
 export const optionsStack = style({
   display: "grid",
-  gap: 12,
+  gap: 22,
+  maxWidth: 680,
+  width: "100%",
+});
+
+export const optionsSection = style({
+  display: "grid",
+  gap: 8,
 });
 
 export const encryptBlock = style({
@@ -374,10 +398,10 @@ export const encryptBlock = style({
 export const optionsCard = style({
   display: "grid",
   gap: 12,
-  padding: 14,
+  padding: "14px 16px",
   border: `1px solid ${theme.border.subtle}`,
   borderRadius: theme.radius.medium,
-  background: theme.surface.panel,
+  background: theme.surface.subtle,
 });
 
 export const optionsCardHead = style({
@@ -385,14 +409,23 @@ export const optionsCardHead = style({
   alignItems: "center",
   justifyContent: "space-between",
   gap: 8,
+  paddingInline: 2,
 });
 
 export const optionsTitle = style({
   margin: 0,
-  fontSize: 13.5,
-  fontWeight: 650,
+  fontSize: 13,
+  fontWeight: 600,
   letterSpacing: "-0.01em",
   color: theme.text.primary,
+});
+
+export const optionsHint = style({
+  margin: 0,
+  paddingInlineStart: 24,
+  fontSize: 12,
+  lineHeight: 1.5,
+  color: theme.text.muted,
 });
 
 export const optionsProjectsDisclosure = style({
@@ -464,17 +497,18 @@ export const optionsList = style({
   padding: 0,
   listStyle: "none",
   display: "grid",
-  gap: 6,
+  borderTop: `1px solid ${theme.border.subtle}`,
 });
 
 export const optionsListItem = style({
   display: "flex",
   alignItems: "center",
   justifyContent: "space-between",
-  gap: 8,
-  padding: "6px 8px",
-  borderRadius: theme.radius.small,
-  background: theme.surface.subtle,
+  gap: 10,
+  padding: "7px 2px",
+  selectors: {
+    "& + &": { borderTop: `1px solid ${theme.border.subtle}` },
+  },
 });
 
 export const optionsPathCopy = style({

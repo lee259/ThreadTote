@@ -1396,27 +1396,33 @@ describe("桌面迁移", () => {
   it("切换搬出、搬入及同步时保持同一组主导航", async () => {
     const user = userEvent.setup();
     render(<DesktopApp />);
-    const nav = within(screen.getByRole("navigation", { name: "迁移方式" }));
-    const tabNames = () => nav.getAllByRole("button").map(button => button.textContent);
-    const moveIn = nav.getByRole("button", { name: "导入" });
+    const nav = () => within(screen.getByRole("navigation", { name: "迁移方式" }));
+    const tabNames = () => nav().getAllByRole("button").map(button => button.textContent);
+    const moveIn = () => nav().getByRole("button", { name: "导入" });
     expect(tabNames()).toEqual(["导出", "导入"]);
-    expect(moveIn.getAttribute("aria-pressed")).toBe("false");
+    expect(moveIn().getAttribute("aria-pressed")).toBe("false");
 
-    await user.click(moveIn);
+    await user.click(moveIn());
     const restore = within(await screen.findByRole("region", { name: "导入" }));
     expect(tabNames()).toEqual(["导出", "导入"]);
     const restoreTools = within(restore.getByRole("complementary", { name: "恢复工具" }));
-    expect(restoreTools.getByRole("button", { name: "打开已有恢复目录" })).toBeTruthy();
+    expect(restoreTools.getAllByRole("button").map(button => button.textContent)).toEqual([
+      "导入搬家包", "同步会话", "打开已有恢复目录",
+    ]);
     await user.click(restoreTools.getByRole("button", { name: "同步会话" }));
     await screen.findByRole("heading", { name: "同步会话" });
     expect(tabNames()).toEqual(["导出", "导入"]);
-    expect(moveIn.getAttribute("aria-pressed")).toBe("true");
+    expect(moveIn().getAttribute("aria-pressed")).toBe("true");
+    const syncTools = within(screen.getByRole("complementary", { name: "恢复工具" }));
+    expect(syncTools.getAllByRole("button").map(button => button.textContent)).toEqual([
+      "导入搬家包", "同步会话", "打开已有恢复目录",
+    ]);
 
-    await user.click(screen.getByRole("button", { name: "返回导入" }));
+    await user.click(syncTools.getByRole("button", { name: "导入搬家包" }));
     await screen.findByRole("heading", { name: "导入" });
-    await user.click(nav.getByRole("button", { name: "导出" }));
+    await user.click(nav().getByRole("button", { name: "导出" }));
     expect(tabNames()).toEqual(["导出", "导入"]);
-    expect(moveIn.getAttribute("aria-pressed")).toBe("false");
+    expect(moveIn().getAttribute("aria-pressed")).toBe("false");
   });
 
   it("在导航栏提醒新版，显示下载和安装进度，成功后才重启", async () => {

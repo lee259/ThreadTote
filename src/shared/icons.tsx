@@ -18,6 +18,8 @@ import {
   Moon,
   Package,
   Paperclip,
+  Plug,
+  Puzzle,
   RefreshCcw,
   RefreshCw,
   Search,
@@ -29,6 +31,7 @@ import {
   Trash2,
   TriangleAlert,
   Upload,
+  Webhook,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -65,6 +68,8 @@ export const IconMonitor = decorativeIcon(Monitor);
 export const IconMoon = decorativeIcon(Moon);
 export const IconPackage = decorativeIcon(Package);
 export const IconPaperclip = decorativeIcon(Paperclip);
+export const IconPlug = decorativeIcon(Plug);
+export const IconPuzzle = decorativeIcon(Puzzle);
 export const IconRefresh = decorativeIcon(RefreshCw);
 export const IconRestore = decorativeIcon(Download);
 export const IconSearch = decorativeIcon(Search);
@@ -75,3 +80,4 @@ export const IconSun = decorativeIcon(Sun);
 export const IconSync = decorativeIcon(RefreshCcw);
 export const IconTerminal = decorativeIcon(Terminal);
 export const IconTrash = decorativeIcon(Trash2);
+export const IconWebhook = decorativeIcon(Webhook);

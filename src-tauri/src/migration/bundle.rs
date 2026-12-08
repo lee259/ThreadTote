@@ -298,7 +298,7 @@ impl BundleReader {
                 ["knowledge", _, _] => {
                     manifest.format >= 3 && manifest.knowledge.contains_key(name)
                 }
-                ["reconnect", "dependencies.json"] => codex && manifest.format >= 3,
+                ["reconnect", "dependencies.json"] => manifest.format >= 3,
                 ["configuration", rest @ ..] if codex => {
                     manifest.format >= 3 && configuration::supported(rest)
                 }

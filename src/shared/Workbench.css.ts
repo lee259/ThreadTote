@@ -5,10 +5,10 @@ export const workbench = style({
   flex: 1,
   minHeight: 0,
   display: "grid",
-  gridTemplateColumns: "248px minmax(0, 1fr)",
+  gridTemplateColumns: "260px minmax(0, 1fr)",
   overflow: "hidden",
   "@media": {
-    [windowWidth.narrow]: { gridTemplateColumns: "212px minmax(0, 1fr)" },
+    [windowWidth.narrow]: { gridTemplateColumns: "228px minmax(0, 1fr)" },
     [windowWidth.compact]: {
       gridTemplateColumns: "minmax(0, 1fr)",
       gridTemplateRows: "auto minmax(0, 1fr)",
@@ -62,9 +62,9 @@ export const navButton = style({
   alignItems: "center",
   gap: 7,
   width: "100%",
-  minHeight: 30,
+  minHeight: 29,
   padding: "4px 8px",
-  border: "1px solid transparent",
+  border: 0,
   borderRadius: theme.radius.small,
   background: "transparent",
   color: theme.text.secondary,
@@ -73,7 +73,7 @@ export const navButton = style({
   fontWeight: 500,
   textAlign: "left",
   cursor: "pointer",
-  transition: "background-color 110ms ease, color 110ms ease, border-color 110ms ease",
+  transition: "background-color 110ms ease, color 110ms ease",
   selectors: {
     "&:hover:not(:disabled)": {
       background: theme.surface.hover,
@@ -81,11 +81,9 @@ export const navButton = style({
     },
     "&:disabled": { color: theme.text.muted, cursor: "not-allowed" },
     '&[data-active="true"]': {
-      background: theme.surface.panel,
-      borderColor: theme.border.subtle,
+      background: "var(--bg-active-nav)",
       color: theme.text.primary,
       fontWeight: 600,
-      boxShadow: "var(--shadow-card)",
     },
     "&:focus-visible": {
       outline: `2px solid ${theme.accent.base}`,
@@ -136,7 +134,7 @@ export const mainHeader = style({
 
 export const mainHeaderTop = style({
   display: "flex",
-  alignItems: "flex-start",
+  alignItems: "center",
   justifyContent: "space-between",
   gap: 12,
   flexWrap: "wrap",
@@ -149,9 +147,9 @@ export const mainTitleGroup = style({
 
 export const mainTitle = style({
   margin: 0,
-  fontSize: 14.5,
+  fontSize: 15.5,
   fontWeight: 650,
-  letterSpacing: "-0.015em",
+  letterSpacing: "-0.02em",
   color: theme.text.primary,
 });
 

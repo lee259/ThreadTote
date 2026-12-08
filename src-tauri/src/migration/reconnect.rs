@@ -33,6 +33,20 @@ pub struct Dependency {
     environment: Vec<String>,
 }
 
+impl Dependency {
+    pub(super) fn key(&self) -> String {
+        let kind = match self.kind {
+            Kind::Plugin => "plugin",
+            Kind::Mcp => "mcp",
+            Kind::Hook => "hook",
+        };
+        match &self.marketplace {
+            Some(market) => format!("{kind}/{name}@{market}", name = self.name),
+            None => format!("{kind}/{name}", name = self.name),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 enum Kind {
@@ -102,7 +116,9 @@ fn plugin_version(home: &Path, market: &str, plugin: &str) -> Option<String> {
         }
         let manifest = read(&entry.path(), ".codex-plugin/plugin.json").ok()??;
         let content: Value = serde_json::from_str(&manifest).ok()?;
-        let version = content["version"].as_str().filter(|version| semver::Version::parse(version).is_ok());
+        let version = content["version"]
+            .as_str()
+            .filter(|version| semver::Version::parse(version).is_ok());
         Some(version.unwrap_or(&name).to_owned())
     });
     let version = versions.next()?;
@@ -288,6 +304,246 @@ pub(super) fn inspect(home: &Path, projects: &[PathBuf]) -> Checklist {
     list
 }
 
+fn claude_marketplace_source(entry: &Value) -> Option<String> {
+    let source = entry.get("source")?;
+    if let Some(kind) = source.get("source").and_then(Value::as_str) {
+        if kind == "github" {
+            let repo = source.get("repo").and_then(Value::as_str)?;
+            return github_marketplace_source(&format!("https://github.com/{repo}"));
+        }
+        if kind == "git" {
+            return source
+                .get("url")
+                .and_then(Value::as_str)
+                .and_then(github_marketplace_source);
+        }
+    }
+    None
+}
+
+fn claude_mcp_entries(
+    servers: &serde_json::Map<String, Value>,
+    workspace: Option<usize>,
+    list: &mut Checklist,
+) {
+    for (name, server) in servers {
+        let Some(entry) = server.as_object() else {
+            continue;
+        };
+        if !identifier(name) {
+            continue;
+        }
+        let mut item = new(
+            Kind::Mcp,
+            name,
+            workspace,
+            entry
+                .get("disabled")
+                .and_then(Value::as_bool)
+                .map_or(true, |disabled| !disabled),
+        );
+        let transport_type = entry.get("type").and_then(Value::as_str);
+        item.transport =
+            if matches!(transport_type, Some("http" | "sse")) || entry.get("url").is_some() {
+                Some(Transport::Http)
+            } else if transport_type == Some("stdio") || entry.get("command").is_some() {
+                Some(Transport::Stdio)
+            } else {
+                None
+            };
+        let mut names = BTreeSet::new();
+        if let Some(env) = entry.get("env").and_then(Value::as_object) {
+            for key in env.keys() {
+                if identifier(key) {
+                    names.insert(key.to_owned());
+                }
+            }
+        }
+        item.environment = names.into_iter().collect();
+        list.entries.push(item);
+    }
+}
+
+fn inspect_claude_layer(
+    home: &Path,
+    user_config: Option<&Path>,
+    workspace: Option<usize>,
+    list: &mut Checklist,
+) {
+    let Ok(home) = home.canonicalize() else {
+        return;
+    };
+    let layer = workspace.map_or("user".to_owned(), |index| format!("workspace/{index}"));
+    let mut hook_events = BTreeSet::new();
+    let mut seen_plugins = BTreeSet::new();
+
+    let known_markets: serde_json::Map<String, Value> = if workspace.is_none() {
+        read(&home, "plugins/known_marketplaces.json")
+            .ok()
+            .flatten()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|val| val.as_object().cloned())
+            .unwrap_or_default()
+    } else {
+        serde_json::Map::new()
+    };
+
+    let installed_versions: std::collections::BTreeMap<String, Option<String>> =
+        if workspace.is_none() {
+            match read(&home, "plugins/installed_plugins.json").and_then(|text| {
+                text.map(|text| serde_json::from_str::<Value>(&text))
+                    .transpose()
+                    .map_err(Into::into)
+            }) {
+                Ok(Some(value)) => value
+                    .get("plugins")
+                    .and_then(Value::as_object)
+                    .map(|plugins| {
+                        plugins
+                            .iter()
+                            .map(|(id, entries)| {
+                                let version = entries
+                                    .as_array()
+                                    .and_then(|arr| arr.first())
+                                    .and_then(|entry| entry.get("version"))
+                                    .and_then(Value::as_str)
+                                    .filter(|v| *v == "local" || semver::Version::parse(v).is_ok())
+                                    .map(str::to_owned);
+                                (id.clone(), version)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                Ok(None) => Default::default(),
+                Err(_) => {
+                    list.unreadable
+                        .push(format!("{layer}/plugins/installed_plugins.json"));
+                    Default::default()
+                }
+            }
+        } else {
+            Default::default()
+        };
+
+    let push_plugin =
+        |id: &str, enabled: bool, list: &mut Checklist, seen: &mut BTreeSet<String>| {
+            let Some((plugin, market)) = id.split_once('@') else {
+                return;
+            };
+            if !identifier(plugin) || !identifier(market) || !seen.insert(id.to_owned()) {
+                return;
+            }
+            let mut item = new(Kind::Plugin, plugin, workspace, enabled);
+            item.marketplace = Some(market.to_owned());
+            item.marketplace_source = known_markets
+                .get(market)
+                .and_then(claude_marketplace_source);
+            if workspace.is_none() {
+                item.version = installed_versions.get(id).cloned().flatten();
+            }
+            list.entries.push(item);
+        };
+
+    match read(&home, "settings.json").and_then(|text| {
+        text.map(|text| serde_json::from_str::<Value>(&text))
+            .transpose()
+            .map_err(Into::into)
+    }) {
+        Ok(Some(settings)) => {
+            if let Some(enabled) = settings.get("enabledPlugins").and_then(Value::as_object) {
+                for (id, value) in enabled {
+                    push_plugin(id, value.as_bool().unwrap_or(true), list, &mut seen_plugins);
+                }
+            }
+            if let Some(hooks) = settings.get("hooks").and_then(Value::as_object) {
+                for (name, handlers) in hooks {
+                    if identifier(name)
+                        && handlers
+                            .as_array()
+                            .is_some_and(|handlers| !handlers.is_empty())
+                    {
+                        hook_events.insert(name.to_owned());
+                    }
+                }
+            }
+        }
+        Ok(None) => {}
+        Err(_) => list.unreadable.push(format!("{layer}/settings.json")),
+    }
+
+    if workspace.is_none() {
+        for id in installed_versions.keys() {
+            push_plugin(id, true, list, &mut seen_plugins);
+        }
+        if let Some(config_path) = user_config {
+            if let Ok(parent) = config_path
+                .parent()
+                .ok_or("")
+                .and_then(|p| p.canonicalize().map_err(|_| ""))
+            {
+                if let Some(file_name) = config_path.file_name().and_then(|n| n.to_str()) {
+                    match read(&parent, file_name).and_then(|text| {
+                        text.map(|text| serde_json::from_str::<Value>(&text))
+                            .transpose()
+                            .map_err(Into::into)
+                    }) {
+                        Ok(Some(config)) => {
+                            if let Some(servers) =
+                                config.get("mcpServers").and_then(Value::as_object)
+                            {
+                                claude_mcp_entries(servers, None, list);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(_) => list.unreadable.push("user/.claude.json".to_owned()),
+                    }
+                }
+            }
+        }
+    }
+
+    list.entries.extend(
+        hook_events
+            .into_iter()
+            .map(|event| new(Kind::Hook, &event, workspace, true)),
+    );
+}
+
+pub(super) fn inspect_claude(home: &Path, user_config: &Path, projects: &[PathBuf]) -> Checklist {
+    let mut list = Checklist::default();
+    inspect_claude_layer(home, Some(user_config), None, &mut list);
+    for (index, project) in projects.iter().enumerate() {
+        let root = project.join(".claude");
+        if root.canonicalize().is_ok_and(|path| path == root) {
+            inspect_claude_layer(&root, None, Some(index), &mut list);
+        }
+        if let Ok(project_root) = project.canonicalize() {
+            match read(&project_root, ".mcp.json").and_then(|text| {
+                text.map(|text| serde_json::from_str::<Value>(&text))
+                    .transpose()
+                    .map_err(Into::into)
+            }) {
+                Ok(Some(mcp)) => {
+                    if let Some(servers) = mcp.get("mcpServers").and_then(Value::as_object) {
+                        claude_mcp_entries(servers, Some(index), &mut list);
+                    }
+                }
+                Ok(None) => {}
+                Err(_) => list.unreadable.push(format!("workspace/{index}/.mcp.json")),
+            }
+        }
+    }
+    list.entries.sort_by(|a, b| {
+        (a.workspace, a.kind, &a.name, &a.marketplace).cmp(&(
+            b.workspace,
+            b.kind,
+            &b.name,
+            &b.marketplace,
+        ))
+    });
+    list
+}
+
 pub fn dependency_inventory(roots: super::Roots, projects: Vec<PathBuf>) -> Result<Value> {
     let projects = projects
         .into_iter()
@@ -316,8 +572,11 @@ pub(super) fn decode(reader: impl Read) -> Result<Checklist> {
     }) || list.unreadable.iter().any(|value| {
         let parts = value.split('/').collect::<Vec<_>>();
         match parts.as_slice() {
-            ["user", "config.toml" | "hooks.json"] => false,
-            ["workspace", index, "config.toml" | "hooks.json"] => index.parse::<usize>().is_err(),
+            ["user", "config.toml" | "hooks.json" | "settings.json" | ".claude.json"] => false,
+            ["user", "plugins", "installed_plugins.json"] => false,
+            ["workspace", index, "config.toml" | "hooks.json" | "settings.json" | ".mcp.json"] => {
+                index.parse::<usize>().is_err()
+            }
             _ => true,
         }
     }) {
@@ -333,22 +592,50 @@ pub fn check_reconnection(dest: PathBuf) -> Result<Value> {
         return Ok(serde_json::json!({"items": [], "unreadable": []}));
     };
     let expected = decode(File::open(checklist)?)?;
-    let home = dest.join("codex");
+    let is_claude = report["agent"].as_str() == Some("claude-code");
+    let home = dest.join(if is_claude { "claude" } else { "codex" });
     if home.canonicalize()? != home {
         return Err("Choose a restore folder created by ThreadTote".into());
     }
     let mut found = Checklist::default();
-    inspect_layer(&home, None, &mut found);
-    for (index, _) in report["workspaces"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        if let Ok(project) = super::restored_project_directory(&dest, index) {
-            let path = project.join(".codex");
-            if path.canonicalize().is_ok_and(|actual| actual == path) {
-                inspect_layer(&path, Some(index), &mut found);
+    if is_claude {
+        let user_config = home.join(".claude.json");
+        inspect_claude_layer(&home, Some(&user_config), None, &mut found);
+        for (index, _) in report["workspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            if let Ok(project) = super::restored_project_directory(&dest, index) {
+                let path = project.join(".claude");
+                if path.canonicalize().is_ok_and(|actual| actual == path) {
+                    inspect_claude_layer(&path, None, Some(index), &mut found);
+                }
+                if let Ok(Some(mcp)) = read(&project, ".mcp.json").and_then(|text| {
+                    text.map(|text| serde_json::from_str::<Value>(&text))
+                        .transpose()
+                        .map_err(Into::into)
+                }) {
+                    if let Some(servers) = mcp.get("mcpServers").and_then(Value::as_object) {
+                        claude_mcp_entries(servers, Some(index), &mut found);
+                    }
+                }
+            }
+        }
+    } else {
+        inspect_layer(&home, None, &mut found);
+        for (index, _) in report["workspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            if let Ok(project) = super::restored_project_directory(&dest, index) {
+                let path = project.join(".codex");
+                if path.canonicalize().is_ok_and(|actual| actual == path) {
+                    inspect_layer(&path, Some(index), &mut found);
+                }
             }
         }
     }
@@ -373,7 +660,95 @@ pub fn check_reconnection(dest: PathBuf) -> Result<Value> {
             serde_json::json!({"entry": entry, "status": status})
         })
         .collect::<Vec<_>>();
-    Ok(
-        serde_json::json!({"items": items, "unreadable": found.unreadable, "codex_home": path_name(&home)?}),
-    )
+    Ok(serde_json::json!({
+        "items": items,
+        "unreadable": found.unreadable,
+        "codex_home": path_name(&home)?,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inspects_claude_plugins_mcp_and_hooks_without_secret_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join(".claude");
+        fs::create_dir_all(claude.join("plugins")).unwrap();
+        fs::write(
+            claude.join("settings.json"),
+            serde_json::json!({
+                "enabledPlugins": {
+                    "figma@claude-plugins-official": true,
+                    "disabled-plug@custom-market": false
+                },
+                "hooks": {
+                    "PreToolUse": [{"matcher": "Bash", "hooks": []}]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            claude.join("plugins/installed_plugins.json"),
+            serde_json::json!({
+                "version": 2,
+                "plugins": {
+                    "figma@claude-plugins-official": [{"version": "1.2.3"}]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            claude.join("plugins/known_marketplaces.json"),
+            serde_json::json!({
+                "claude-plugins-official": {
+                    "source": {"source": "github", "repo": "anthropics/claude-plugins-official"}
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let user_config = dir.path().join(".claude.json");
+        fs::write(
+            &user_config,
+            serde_json::json!({
+                "mcpServers": {
+                    "github": {
+                        "type": "http",
+                        "url": "https://api.githubcopilot.com/mcp",
+                        "env": {"GITHUB_TOKEN": "ghp_super_secret"}
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let list = inspect_claude(&claude, &user_config, &[]);
+        let encoded = serde_json::to_string(&list).unwrap();
+        assert!(!encoded.contains("ghp_super_secret"));
+        let decoded = decode(encoded.as_bytes()).unwrap();
+        assert_eq!(decoded.entries.len(), 4);
+        assert!(decoded.entries.iter().any(|item| {
+            item.kind == Kind::Plugin
+                && item.name == "figma"
+                && item.marketplace.as_deref() == Some("claude-plugins-official")
+                && item.marketplace_source.as_deref()
+                    == Some("https://github.com/anthropics/claude-plugins-official")
+                && item.version.as_deref() == Some("1.2.3")
+                && item.enabled
+        }));
+        assert!(decoded.entries.iter().any(|item| {
+            item.kind == Kind::Mcp
+                && item.name == "github"
+                && item.environment == vec!["GITHUB_TOKEN".to_owned()]
+        }));
+        assert!(decoded
+            .entries
+            .iter()
+            .any(|item| item.kind == Kind::Hook && item.name == "PreToolUse"));
+    }
 }

@@ -1,7 +1,8 @@
 import { inlineNote, pill, surfaceIcon } from "../shared/appearance.css";
 import * as previewStyles from "./ExportPreviewPanel.css";
 import { Button } from "@mantine/core";
-import { type RefObject, useState } from "react";
+import { type ReactNode, type RefObject, useState } from "react";
+import * as workbench from "../shared/Workbench.css";
 import { agentName } from "../shared/agents";
 import { useLanguage } from "../i18n/i18n";
 import { DependencyPanel } from "../restore/DependencyPanel";
@@ -64,6 +65,7 @@ function PreviewFileGroup({
 }
 
 interface ExportPreviewPanelProps {
+  modeNav?: ReactNode;
   plan: ExportPreview;
   heading: RefObject<HTMLHeadingElement | null>;
   count: number;
@@ -78,13 +80,16 @@ interface ExportPreviewPanelProps {
 }
 
 export function ExportPreviewPanel({
-  plan, heading, count, source, encrypt, recipient, includesMemories,
+  modeNav, plan, heading, count, source, encrypt, recipient, includesMemories,
   disabled, onIncludeProject, onBackToSelect, onSave,
 }: ExportPreviewPanelProps) {
   const { t } = useLanguage();
   return (
     <section className="view-shell" aria-label={t("Export preview")}>
-      <div className={previewStyles.exportReview}>
+      <div className={workbench.workbench}>
+        <div className={workbench.sidebar}>{modeNav}</div>
+        <div className={workbench.main}>
+          <div className={previewStyles.exportReview}>
         <div className={previewStyles.reviewBanner}>
           <span className={surfaceIcon({ shape: "route", tone: "neutral" })}>
             {encrypt ? <IconLock size={17} /> : <IconPackage size={17} />}
@@ -113,6 +118,8 @@ export function ExportPreviewPanel({
           )) : (
             <ProviderExportDetails plan={plan} disabled={disabled} onIncludeProject={path => onIncludeProject(path, source)} />
           )}
+          </div>
+          </div>
         </div>
       </div>
 
@@ -147,7 +154,7 @@ function ProviderExportDetails({ plan, disabled, onIncludeProject }: {
   )));
   return (
     <>
-      {plan.dependencies && <DependencyPanel checklist={plan.dependencies} disabled={disabled} />}
+      {plan.dependencies && <DependencyPanel agent={plan.agent} checklist={plan.dependencies} disabled={disabled} />}
       {archiveOnly.length > 0 && (
         <div className={previewStyles.reviewAttention}>
           <div className={inlineNote({ tone: "warning" })}>

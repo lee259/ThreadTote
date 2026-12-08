@@ -17,6 +17,7 @@ export interface Inventory {
   session_dates?: Record<string, string | null>;
   session_titles?: Record<string, string>;
   session_activity_ms?: Record<string, number>;
+  dependencies?: DependencyChecklist;
 }
 
 export interface Selection {
@@ -29,6 +30,7 @@ export interface Selection {
   project?: string;
   projectFiles: string[];
   includeDependencies?: boolean;
+  dependencies?: string[];
   workspaces?: string[];
   knowledge?: string[];
   configuration?: string[];

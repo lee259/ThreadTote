@@ -28,7 +28,7 @@ export const sidebarContent = style({
   gap: 12,
   minHeight: 0,
   overflowY: "auto",
-  padding: "12px 8px",
+  padding: "12px 12px",
   "@media": {
     [windowWidth.compact]: { padding: "6px 12px", gap: 4 },
   },

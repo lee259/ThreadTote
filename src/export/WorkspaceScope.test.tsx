@@ -54,6 +54,7 @@ function makeScopes(): AgentScopeSummary[] {
       count: 7,
       includeWorkspaces: true,
       includeDependencies: false,
+      selectedDependencies: [],
       knowledge: [],
       extras: "",
     },
@@ -89,6 +90,7 @@ function makeScopes(): AgentScopeSummary[] {
       count: 1,
       includeWorkspaces: true,
       includeDependencies: false,
+      selectedDependencies: [],
       knowledge: [],
       extras: "",
     },
@@ -96,11 +98,15 @@ function makeScopes(): AgentScopeSummary[] {
 }
 
 function Harness(overrides: {
+  agentScopes?: AgentScopeSummary[];
   onToggleAgent?: ReturnType<typeof vi.fn>;
   onToggleFile?: ReturnType<typeof vi.fn>;
   onBatchToggleFiles?: ReturnType<typeof vi.fn>;
   onClearAgents?: ReturnType<typeof vi.fn>;
   onSelectAllAgents?: ReturnType<typeof vi.fn>;
+  onDependenciesChange?: ReturnType<typeof vi.fn>;
+  onToggleDependency?: ReturnType<typeof vi.fn>;
+  onBatchToggleDependencies?: ReturnType<typeof vi.fn>;
   onPreviewItem?: ReturnType<typeof vi.fn>;
   onPreview?: ReturnType<typeof vi.fn>;
 } = {}) {
@@ -116,7 +122,7 @@ function Harness(overrides: {
       <LanguageProvider>
         <LanguageToggle />
         <WorkspaceScope
-          agentScopes={makeScopes()}
+          agentScopes={overrides.agentScopes ?? makeScopes()}
           includedAgents={["codex", "claude-code"]}
           disabled={false}
           canExport
@@ -136,7 +142,9 @@ function Harness(overrides: {
           onClearAgents={overrides.onClearAgents ?? vi.fn()}
           onSelectAllAgents={overrides.onSelectAllAgents ?? vi.fn()}
           onWorkspacesChange={vi.fn()}
-          onDependenciesChange={vi.fn()}
+          onDependenciesChange={overrides.onDependenciesChange ?? vi.fn()}
+          onToggleDependency={overrides.onToggleDependency ?? vi.fn()}
+          onBatchToggleDependencies={overrides.onBatchToggleDependencies ?? vi.fn()}
           onPickProject={vi.fn()}
           onRemoveProject={vi.fn()}
           onPickKnowledge={vi.fn()}
@@ -284,5 +292,51 @@ describe("WorkspaceScope", () => {
     expect(screen.getByRole("tab", { name: "Workspaces" })).toBeTruthy();
     expect(screen.getByPlaceholderText("Search workspaces and content")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Preview export" })).toBeTruthy();
+  });
+
+  it("shows detected plugins, MCP servers, and hooks under Global and toggles individual items", async () => {
+    const user = userEvent.setup();
+    const onToggleDependency = vi.fn();
+    const scopes = makeScopes();
+    scopes[1]!.inventory!.dependencies = {
+      unreadable: [],
+      entries: [
+        {
+          kind: "plugin",
+          name: "figma",
+          workspace: null,
+          enabled: true,
+          marketplace: "claude-plugins-official",
+          marketplace_source: "https://github.com/anthropics/claude-plugins-official",
+          version: "1.2.3",
+          transport: null,
+          environment: [],
+        },
+        {
+          kind: "mcp",
+          name: "github",
+          workspace: null,
+          enabled: true,
+          marketplace: null,
+          version: null,
+          transport: "http",
+          environment: ["GITHUB_TOKEN"],
+        },
+      ],
+    };
+
+    render(<Harness agentScopes={scopes} onToggleDependency={onToggleDependency} />);
+
+    await user.click(screen.getByRole("tab", { name: "全局与选项" }));
+    await user.click(screen.getByRole("button", { name: /^插件/ }));
+
+    expect(screen.getByText("figma@claude-plugins-official")).toBeTruthy();
+    await user.click(screen.getByRole("checkbox", { name: "figma@claude-plugins-official" }));
+    expect(onToggleDependency).toHaveBeenCalledWith("plugin/figma@claude-plugins-official", true, "claude-code");
+
+    await user.click(screen.getByRole("button", { name: /^MCP 服务/ }));
+    expect(screen.getByText("github")).toBeTruthy();
+    await user.click(screen.getByRole("checkbox", { name: "github" }));
+    expect(onToggleDependency).toHaveBeenCalledWith("mcp/github", true, "claude-code");
   });
 });

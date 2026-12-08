@@ -5,7 +5,7 @@ import { CopyCommand, MemoryPanel, SessionVerificationPanel, VerificationList } 
 import { DependencyPanel } from "./DependencyPanel";
 import { useLanguage } from "../i18n/i18n";
 import { Button, Progress } from "@mantine/core";
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { ProviderRestoreList } from "./ProviderRestoreList";
 import { RestoreSetup } from "./RestoreSetup";
 import * as stage from "../shared/MigrationStage.css";
@@ -20,11 +20,13 @@ import {
   IconFolder,
   IconInfo,
   IconRefresh,
+  IconRestore,
   IconSync,
 } from "../shared/icons";
 import type { ReconnectionCheck, ConfigurationAction, ConfigurationPlan, MemoryVerification, RestoreProgress, RestoreReport, SessionVerification } from "../tauri/protocol";
 
 export interface RestoreViewProps {
+  modeNav?: ReactNode;
   paths: { bundle: string; identity: string; destination: string; project: string };
   bundleEncrypted: boolean;
   dragging: boolean;
@@ -63,6 +65,7 @@ export interface RestoreViewProps {
 }
 
 export function RestoreView({
+  modeNav,
   paths,
   bundleEncrypted,
   dragging,
@@ -119,8 +122,9 @@ export function RestoreView({
   return (
     <section className="view-shell" aria-label={t("Restore bundle")}>
       <div className={workbench.workbench}>
-        <aside className={workbench.sidebar} aria-label={t(restorePreview ? "Restore folder" : "Restore tools")}>
-          <div className={styles.sidebarContent}>
+        <div className={workbench.sidebar}>
+          {modeNav}
+          <aside className={styles.sidebarContent} aria-label={t(restorePreview ? "Restore folder" : "Restore tools")}>
             {report && (
               <dl className={styles.previewRoute}>
                 {paths.bundle && (
@@ -139,22 +143,26 @@ export function RestoreView({
               <div>
                 <div className={workbench.sectionLabel}>{t("Restore tools")}</div>
                 <div className={styles.secondaryActions}>
-                  <button type="button" className={workbench.navButton} disabled={disabled} onClick={onOpenRestoreFolder}>
-                    <IconFolder size={14} className={workbench.navIcon} />
-                    <span className={styles.sidebarActionLabel}>{t("Open existing restore folder")}</span>
+                  <button type="button" className={workbench.navButton} data-active="true" aria-current="page" disabled={disabled}>
+                    <IconRestore size={14} className={workbench.navIcon} />
+                    <span className={styles.sidebarActionLabel}>{t("Import bundle")}</span>
                   </button>
                   <button type="button" className={workbench.navButton} disabled={disabled} onClick={onOpenSync}>
                     <IconSync size={14} className={workbench.navIcon} />
                     <span className={styles.sidebarActionLabel}>{t("Sync sessions")}</span>
                   </button>
+                  <button type="button" className={workbench.navButton} disabled={disabled} onClick={onOpenRestoreFolder}>
+                    <IconFolder size={14} className={workbench.navIcon} />
+                    <span className={styles.sidebarActionLabel}>{t("Open existing restore folder")}</span>
+                  </button>
                 </div>
               </div>
             )}
-          </div>
-        </aside>
+          </aside>
+        </div>
         <div className={workbench.main}>
-          <header className={workbench.mainHeader}>
-            <div className={workbench.mainHeaderTop}>
+          <header className={workbench.mainHeader} data-tauri-drag-region>
+            <div className={workbench.mainHeaderTop} data-tauri-drag-region>
               <div className="stage-title-group">
                 {restorePreview ? (
                   <>
@@ -226,7 +234,7 @@ export function RestoreView({
                       values={restorePreview.workspaces.map(workspace => `${workspace.source} → ${workspace.destination}`)} />
                   )}
                   <ReferenceList references={restorePreview.references ?? []} onRelink={onRelink} disabled={disabled} />
-                  {restorePreview.dependencies && <DependencyPanel checklist={restorePreview.dependencies} disabled={disabled} />}
+                  {restorePreview.dependencies && <DependencyPanel agent={restorePreview.agent} checklist={restorePreview.dependencies} disabled={disabled} />}
                   <MemoryPanel stores={restorePreview.memory_stores ?? []} disabled={disabled} />
                   {restorePreview.selected_files.length > 0 ? (
                     <details className={stage.detail}>
@@ -321,7 +329,7 @@ export function RestoreView({
                     <details className={stage.detail}>
                       <summary className={stage.disclosure}><IconChevronRight size={14} className={stage.disclosureIcon} />{t("Advanced restore details")}</summary>
                       <div className={styles.advancedContent}>
-                        {restored.dependencies && <DependencyPanel checklist={restored.dependencies} check={reconnection} onCheck={onCheckReconnection} disabled={disabled} />}
+                        {restored.dependencies && <DependencyPanel agent={restored.agent} checklist={restored.dependencies} check={reconnection} onCheck={onCheckReconnection} disabled={disabled} />}
                         <ReferenceList references={restored.references ?? []} disabled={disabled} />
                         <ConfigurationPanel files={restored.configuration ?? []} plan={configuration}
                           onPlan={onConfiguration} disabled={disabled} />

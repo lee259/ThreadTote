@@ -206,6 +206,7 @@ impl From<Pick> for Selection {
             knowledge: pick.knowledge,
             configuration: pick.configuration,
             include_dependencies: pick.include_dependencies,
+            dependencies: None,
             project_files: pick.project_files,
         }
     }

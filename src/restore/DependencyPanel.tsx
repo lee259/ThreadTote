@@ -1,7 +1,8 @@
 import * as styles from "./RestoreView.css";
 import { Button } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
-import type { DependencyChecklist, ReconnectionCheck } from "../tauri/protocol";
+import { agentName } from "../shared/agents";
+import type { Agent, DependencyChecklist, ReconnectionCheck } from "../tauri/protocol";
 
 const STATUS = {
   disabled_at_source: "Disabled on source",
@@ -12,21 +13,28 @@ const STATUS = {
   needs_setup: "Needs setup",
 } as const;
 
-export function DependencyPanel({ checklist, check, onCheck, disabled }: {
+export function DependencyPanel({ agent, checklist, check, onCheck, disabled }: {
+  agent?: Agent;
   checklist: DependencyChecklist;
   check?: ReconnectionCheck;
   onCheck?: () => void;
   disabled: boolean;
 }) {
   const { t } = useLanguage();
+  const isClaude = agent === "claude-code";
+  const label = isClaude ? t("{0} reconnect checklist", agentName("claude-code")) : t("Codex reconnect checklist");
   const entries = check?.items ?? checklist.entries.map(entry => ({ entry, status: "" }));
   const unreadable = [...new Set([...checklist.unreadable, ...(check?.unreadable ?? [])])];
   return (
-    <section className="verify-panel" aria-label={t("Codex reconnect checklist")}>
+    <section className="verify-panel" aria-label={label}>
       <div className={styles.verifyPanelHead}>
         <div>
-          <h3>{t("Codex reconnect checklist")}</h3>
-          <p className="view-subtitle">{t("Use the isolated Codex home to reinstall plugins, reconnect MCP, and review hooks.")}</p>
+          <h3>{label}</h3>
+          <p className="view-subtitle">
+            {isClaude
+              ? t("Use the isolated Claude Code profile to reinstall plugins, reconnect MCP, and review hooks.")
+              : t("Use the isolated Codex home to reinstall plugins, reconnect MCP, and review hooks.")}
+          </p>
         </div>
         {onCheck && <Button size="xs" variant="default" disabled={disabled} onClick={onCheck}>{t("Check destination configuration")}</Button>}
       </div>
@@ -36,7 +44,9 @@ export function DependencyPanel({ checklist, check, onCheck, disabled }: {
             <strong>{entry.kind === "plugin" ? t("Plugin") : entry.kind === "hook" ? t("Hook") : "MCP"} · {entry.name}
               {entry.marketplace && `@${entry.marketplace}`}{entry.version && ` · ${entry.version}`}</strong>
             <div className="view-subtitle">
-              {entry.workspace == null ? t("Codex user configuration") : t("Workspace {0}", entry.workspace + 1)}
+              {entry.workspace == null
+                ? (isClaude ? t("Claude Code user configuration") : t("Codex user configuration"))
+                : t("Workspace {0}", entry.workspace + 1)}
               {entry.transport && ` · ${entry.transport}`}
               {" · "}{status in STATUS ? t(STATUS[status as keyof typeof STATUS]) : t(entry.kind === "hook" ? "Declared on source" : entry.enabled ? "Enabled on source" : "Disabled on source")}
             </div>
@@ -45,7 +55,9 @@ export function DependencyPanel({ checklist, check, onCheck, disabled }: {
             )}
             {!!entry.environment.length && <div className="view-subtitle item-preview-path">{t("Environment variables: {0}", entry.environment.join(", "))}</div>}
             {onCheck && entry.enabled && (!status || status === "needs_setup") && <div className="view-subtitle">{t({
-              plugin: "Install it from the indicated marketplace in Codex.",
+              plugin: isClaude
+                ? "Install it from the indicated marketplace in Claude Code."
+                : "Install it from the indicated marketplace in Codex.",
               mcp: "Add the server from a trusted configuration and sign in if required.",
               hook: "Restore the trusted script and review this event with /hooks before enabling it.",
             }[entry.kind])}</div>}

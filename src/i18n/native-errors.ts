@@ -1,4 +1,5 @@
 export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
+  "Claude Code attachments are not supported": "Claude Code 附件暂不支持打包。",
   "Claude Code attachments and dependency checklists are not supported": "Claude Code 附件和依赖清单暂不支持打包。",
   "Invalid Claude Code settings object": "Claude Code 用户设置必须是有效的 JSON 对象。",
   "Only Claude Code user settings.json is supported": "目前支持 Claude Code 用户级 settings.json。",
@@ -129,5 +130,7 @@ export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
   "The private key does not match or the bundle is damaged": "私钥不匹配，或者搬家包已损坏",
   "This bundle is encrypted. Provide the receiving private key.": "此搬家包已加密，请提供接收设备的私钥",
   "Choose a new folder for the restore": "请选择新的恢复目录",
-  "The destination already exists. Choose a new folder.": "目标目录已存在，请选择新目录"
+  "The destination already exists. Choose a new folder.": "目标目录已存在，请选择新目录",
+  "No such file or directory (os error 2)": "找不到该文件或目录，可能已被移动或删除。",
+  "Permission denied (os error 13)": "没有权限访问该文件或目录。"
 };

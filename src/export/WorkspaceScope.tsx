@@ -5,14 +5,15 @@ import { agentLogos, agentName } from "../shared/agents";
 import { formatSize, pathName } from "../shared/format";
 import {
   IconArrowRight, IconBrain, IconFileText, IconFolder, IconLock, IconMessage,
-  IconPaperclip, IconRefresh, IconSearch, IconSettings, IconSliders, IconSparkles,
+  IconPaperclip, IconPlug, IconPuzzle, IconRefresh, IconSearch, IconSettings, IconSliders, IconSparkles, IconWebhook,
 } from "../shared/icons";
-import type { Agent } from "../tauri/protocol";
+import type { Agent, Dependency } from "../tauri/protocol";
 import type { ExportViewProps } from "./ExportView.types";
 import type { PreviewItem } from "./ItemPreviewModal";
 import { CATEGORIES, type CategoryKey } from "./selection";
 import { buildScopeGroups, type ScopeItem, type WorkspaceGroup } from "./scopeGroups";
 import { BundleTotals, type BundleTotalsProps } from "./BundleTotals";
+import { buildPluginRows, PluginsScopePanel } from "./PluginsScopePanel";
 import { ScopeOptionsPanel } from "./ScopeOptionsPanel";
 import * as stage from "../shared/MigrationStage.css";
 import * as styles from "./WorkspaceScope.css";
@@ -29,6 +30,11 @@ type SidebarGroup = {
 };
 
 const OPTIONS_KEY = "global:options";
+const DEP_GROUPS: readonly { key: string; kind: Dependency["kind"]; label: string; icon: typeof IconPlug }[] = [
+  { key: "global:dep:plugin", kind: "plugin", label: "Plugins", icon: IconPuzzle },
+  { key: "global:dep:mcp", kind: "mcp", label: "MCP servers", icon: IconPlug },
+  { key: "global:dep:hook", kind: "hook", label: "Hooks", icon: IconWebhook },
+];
 const CATEGORY_ICONS: Record<Exclude<CategoryKey, "sessions">, typeof IconFolder> = {
   skills: IconSparkles,
   artifacts: IconPaperclip,
@@ -41,12 +47,13 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   "agentScopes" | "includedAgents" | "disabled" | "canExport" |
   "onToggleAgent" | "onToggleFile" | "onBatchToggleFiles" | "onToggleWorkspace" | "missingBundleWorkspaces" | "exportHeading" |
   "scopeEditor" | "scopeScroll" | "onScopeEditorChange" | "onClearAgents" | "onSelectAllAgents" |
-  "onWorkspacesChange" | "onDependenciesChange" | "onPickProject" | "onRemoveProject" |
+  "onWorkspacesChange" | "onDependenciesChange" | "onToggleDependency" | "onBatchToggleDependencies" | "onPickProject" | "onRemoveProject" |
   "onPickKnowledge" | "onRemoveKnowledge" | "onExtrasChange" | "onScan" | "onPreview"
 > & BundleTotalsProps & {
   encrypted: boolean;
   needsKey: boolean;
   encryption: ReactNode;
+  modeNav?: ReactNode;
   onPreviewItem: (item: PreviewItem, agent: Agent) => void;
 }) {
   const { t, language } = useLanguage();
@@ -54,9 +61,9 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
     agentScopes, includedAgents, disabled, canExport, sourceBytes, bundleCount, bundleWorkspaceCount,
     incompleteSourceSize, missingBundleWorkspaces, scopeEditor, scopeScroll, onScopeEditorChange,
     exportHeading, onToggleAgent, onToggleWorkspace, onToggleFile, onBatchToggleFiles,
-    onClearAgents, onSelectAllAgents, onWorkspacesChange, onDependenciesChange, onPickProject,
+    onClearAgents, onSelectAllAgents, onWorkspacesChange, onDependenciesChange, onToggleDependency, onBatchToggleDependencies, onPickProject,
     onRemoveProject, onPickKnowledge, onRemoveKnowledge, onExtrasChange, onScan, onPreview,
-    encrypted, needsKey, encryption, onPreviewItem,
+    encrypted, needsKey, encryption, modeNav, onPreviewItem,
   } = props;
   const { filter, query, section, activeGroup } = scopeEditor;
   const searchInput = useRef<HTMLInputElement>(null);
@@ -121,10 +128,22 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
 
   const activeTab = section;
   const visibleTabGroups = activeTab === "workspaces" ? workspaceGroups : globalGroups;
-  const showingOptions = activeTab === "global" && activeGroup === OPTIONS_KEY;
-  const currentGroup = showingOptions ? undefined : (visibleTabGroups.find(group => group.key === activeGroup) ?? visibleTabGroups[0]);
-
   const filteredAgentScopes = agentScopes.filter(scope => scope.inventory && (filter === "all" || scope.agent === filter));
+  const depGroupSummaries = DEP_GROUPS.map(group => {
+    const { rows, unreadable } = buildPluginRows(filteredAgentScopes, includedAgents, query, group.kind);
+    const total = buildPluginRows(filteredAgentScopes, includedAgents, "", group.kind).rows.length;
+    const selectedTotal = buildPluginRows(filteredAgentScopes, includedAgents, "", group.kind).rows.filter(row => row.included).length;
+    return { ...group, rows, unreadable, total, selectedTotal };
+  }).filter(group => group.total > 0);
+
+  const showingOptions = activeTab === "global" && activeGroup === OPTIONS_KEY;
+  const activeDepGroup = activeTab === "global" ? depGroupSummaries.find(group => group.key === activeGroup) : undefined;
+  const showingCustomPanel = showingOptions || Boolean(activeDepGroup);
+  const currentGroup = showingCustomPanel ? undefined : (visibleTabGroups.find(group => group.key === activeGroup) ?? visibleTabGroups[0]);
+
+  const selectablePluginRows = (activeDepGroup?.rows ?? []).filter(row => row.agentActive);
+  const visibleSelectedPluginCount = selectablePluginRows.filter(row => row.included).length;
+  const allVisiblePluginsSelected = selectablePluginRows.length > 0 && visibleSelectedPluginCount === selectablePluginRows.length;
   const filteredActiveAgents = filteredAgentScopes.map(scope => scope.agent).filter(active);
   const filteredSelectedTotal = filteredAgentScopes.filter(scope => active(scope.agent)).reduce((sum, scope) => sum + scope.count, 0);
   const excludedVisibleAgents = filteredAgentScopes.filter(scope => !active(scope.agent)).map(scope => scope.agent);
@@ -208,6 +227,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
 
       <div className={styles.workbench}>
         <aside className={styles.sidebar} aria-label={t("Scope groups")}>
+          {modeNav}
           <div className={styles.agentPanel} role="group" aria-label={t("Bundle scope")}>
             <div className={styles.agentPanelHead}>
               <span>{t("Bundle scope")}</span>
@@ -279,6 +299,27 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
             ) : (
               <div className={styles.sidebarSection}>
                 {globalGroups.map(renderNavGroup)}
+                {depGroupSummaries.map(group => {
+                  const isCurrent = activeDepGroup?.key === group.key;
+                  const partial = group.selectedTotal > 0 && group.selectedTotal < group.total;
+                  const DepIcon = group.icon;
+                  return (
+                    <button
+                      key={group.key}
+                      type="button"
+                      className={styles.navButton}
+                      data-active={isCurrent || undefined}
+                      aria-current={isCurrent ? "page" : undefined}
+                      onClick={() => selectGroup(group.key)}
+                    >
+                      <DepIcon size={14} className={styles.navIcon} />
+                      <span className={styles.navLabel}>{t(group.label)}</span>
+                      <span className={styles.navCount} data-partial={partial || undefined}>
+                        {partial ? `${group.selectedTotal}/${group.total}` : group.selectedTotal}
+                      </span>
+                    </button>
+                  );
+                })}
                 <button
                   type="button"
                   className={styles.navButton}
@@ -294,23 +335,52 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
           </div>
         </aside>
 
-        <div className={styles.main}>
-          <div className={styles.mainHeader}>
-            <div className={styles.mainHeaderTop}>
+        <div className={styles.scopeMain}>
+          <div className={styles.mainHeader} data-tauri-drag-region>
+            <div className={styles.mainHeaderTop} data-tauri-drag-region>
               <div className={styles.mainTitleGroup}>
                 <h2 className={styles.mainTitle}>
-                  {showingOptions ? t("Options & extra files") : currentGroup?.label ?? t("No matching content")}
+                  {showingOptions ? t("Options & extra files")
+                    : activeDepGroup ? t(activeDepGroup.label)
+                      : currentGroup?.label ?? t("No matching content")}
                 </h2>
-                {!showingOptions && currentGroup?.sublabel && (
+                {activeDepGroup && (
+                  <p className="view-subtitle">
+                    {t("Exports a sanitized list of plugins, MCP servers, and hooks without secrets so you can reinstall and authorize them on the new computer.")}
+                  </p>
+                )}
+                {!showingCustomPanel && currentGroup?.sublabel && (
                   <p className={`${styles.mainPath} mono`} title={currentGroup.sublabel}>{currentGroup.sublabel}</p>
                 )}
               </div>
               <div className={styles.mainHeaderActions}>
-                {!showingOptions && currentGroup && (
+                {activeDepGroup ? (
+                  <>
+                    <span className={`${stage.metadata} tabular`}>{t("{0} selected", visibleSelectedPluginCount)}</span>
+                    {selectablePluginRows.length > 0 && (
+                      <Button size="compact-xs" variant="subtle" color="gray" disabled={disabled}
+                        onClick={() => {
+                          const byAgent = new Map<Agent, string[]>();
+                          for (const row of selectablePluginRows) {
+                            const list = byAgent.get(row.agent) ?? [];
+                            list.push(row.key);
+                            byAgent.set(row.agent, list);
+                          }
+                          for (const [sourceAgent, keys] of byAgent) {
+                            onBatchToggleDependencies(keys, !allVisiblePluginsSelected, sourceAgent);
+                          }
+                        }}>
+                        {term
+                          ? (allVisiblePluginsSelected ? t("Clear group matches") : t("Select group matches"))
+                          : (allVisiblePluginsSelected ? t("Clear group") : t("Select group"))}
+                      </Button>
+                    )}
+                  </>
+                ) : !showingCustomPanel && currentGroup && (
                   <>
                     <span className={`${stage.metadata} tabular`}>{t("{0} selected", currentSelectedCount)}</span>
                     {currentSelectable.length > 0 && (
-                      <Button size="compact-xs" variant="default" disabled={disabled}
+                      <Button size="compact-xs" variant="subtle" color="gray" disabled={disabled}
                         onClick={() => onBatchToggleFiles(currentSelectable, !allCurrentSelected)}>
                         {term
                           ? (allCurrentSelected ? t("Clear group matches") : t("Select group matches"))
@@ -319,10 +389,10 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                     )}
                   </>
                 )}
-                {searchControl}
+                {!showingOptions && searchControl}
               </div>
             </div>
-            {!showingOptions && currentGroup?.workspace && (
+            {!showingCustomPanel && currentGroup?.workspace && (
               <div className={styles.workspaceBar}>
                 <Checkbox
                   size="xs"
@@ -339,7 +409,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
           </div>
 
           {showingOptions ? (
-            <div className={styles.mainScroll}>
+            <div className={styles.optionsScroll}>
               <ScopeOptionsPanel
                 scopes={filteredAgentScopes}
                 encryption={encryption}
@@ -351,6 +421,16 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                 onPickKnowledge={onPickKnowledge}
                 onRemoveKnowledge={onRemoveKnowledge}
                 onExtrasChange={onExtrasChange}
+              />
+            </div>
+          ) : activeDepGroup ? (
+            <div className={styles.mainScroll}>
+              <PluginsScopePanel
+                rows={activeDepGroup.rows}
+                unreadable={activeDepGroup.unreadable}
+                filter={filter}
+                disabled={disabled}
+                onToggleDependency={onToggleDependency}
               />
             </div>
           ) : currentGroup ? (

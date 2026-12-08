@@ -17,6 +17,7 @@ export interface AgentScopeSummary {
   count: number;
   includeWorkspaces: boolean;
   includeDependencies: boolean;
+  selectedDependencies: string[];
   knowledge: string[];
   extras: string;
 }
@@ -54,6 +55,8 @@ export interface ExportViewProps {
   onExtrasChange: (value: string, source?: Agent) => void;
   onEncryptChange: (checked: boolean) => void;
   onDependenciesChange: (checked: boolean, source?: Agent) => void;
+  onToggleDependency: (key: string, checked: boolean, source: Agent) => void;
+  onBatchToggleDependencies: (keys: string[], checked: boolean, source: Agent) => void;
   onRecipientChange: (value: string) => void;
   onScan: () => void;
   onWorkspacesChange: (checked: boolean, source?: Agent) => void;

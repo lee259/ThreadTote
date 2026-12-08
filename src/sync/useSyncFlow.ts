@@ -11,7 +11,7 @@ const defaultOptions: SyncOptions = { mergeConfiguration: false };
 type SyncPhase =
   | { status: "editing" }
   | { status: "preview"; report: SyncReport; request: SyncRequest }
-  | { status: "complete"; report: SyncReport; historyError?: string }
+  | { status: "complete"; report: SyncReport }
   | { status: "failed"; message: string };
 
 const editing: SyncPhase = { status: "editing" };
@@ -32,7 +32,7 @@ function requestSync(request: SyncRequest, approval?: { plan: string; codexBin?:
 }
 
 type SyncFlowProps = Omit<SyncViewProps,
-  "disabled" | "dragging" | "onPickBundle" | "onPickIdentity" | "onPickCodex" | "onOpenKeyModal" | "onBackToRestore"
+  "modeNav" | "disabled" | "dragging" | "onPickBundle" | "onPickIdentity" | "onPickCodex" | "onOpenKeyModal" | "onBackToRestore" | "onOpenRestoreFolder"
 >;
 
 export function useSyncFlow({ source, work, codexBin }: {
@@ -51,13 +51,13 @@ export function useSyncFlow({ source, work, codexBin }: {
   const [options, setOptions] = useState(defaultOptions);
   const [savedPhase, setSavedPhase] = useState<{ source: MigrationSource; phase: SyncPhase }>();
   const [history, setHistory] = useState<RestoreHistory>();
+  const [historyError, setHistoryError] = useState<string>();
   const [rollback, setRollback] = useState<SyncRollback>();
 
   const phase = savedPhase?.source === source ? savedPhase.phase : editing;
   const preview = phase.status === "preview" ? phase.report : undefined;
   const result = phase.status === "complete" ? phase.report : undefined;
   const error = phase.status === "failed" ? phase.message : undefined;
-  const historyError = phase.status === "complete" ? phase.historyError : undefined;
   const workspaces = loadedDestination?.path === destination ? loadedDestination.workspaces : undefined;
 
   const destinationLoaded = loadedDestination?.path === destination;
@@ -88,6 +88,7 @@ export function useSyncFlow({ source, work, codexBin }: {
       setLoadedDestination(undefined);
       setOptions(defaultOptions);
       setHistory(undefined);
+      setHistoryError(undefined);
       setRollback(undefined);
     }
     setPhase(editing);
@@ -126,11 +127,9 @@ export function useSyncFlow({ source, work, codexBin }: {
       setPhase(editing);
     },
     onHistory: () => void work(t("Reading restore history…"), async () => {
+      setHistoryError(undefined);
       setHistory(await desktop.restoreHistory(destination));
-      if (phase.status === "complete" && historyError) {
-        setPhase({ status: "complete", report: phase.report });
-      }
-    }),
+    }, { onError: message => setHistoryError(message) }),
     onRollback: (operation, plan) => void work(t("Checking sync rollback…"), async () => {
       setRollback(undefined);
       setRollback(await desktop.rollbackSync(destination, operation, plan));
@@ -163,9 +162,10 @@ export function useSyncFlow({ source, work, codexBin }: {
         setRollback(undefined);
         if (!history) return;
         try {
+          setHistoryError(undefined);
           setHistory(await desktop.restoreHistory(phase.request.destination));
         } catch (error) {
-          setPhase({ status: "complete", report, historyError: errorText(error instanceof Error ? error.message : String(error)) });
+          setHistoryError(errorText(error instanceof Error ? error.message : String(error)));
         }
       }, { onError: fail });
     },

@@ -29,8 +29,8 @@ mod session_verification;
 mod workspace;
 
 pub use bundle::{bundle_encrypted, generate_key};
-pub use bundle_set::{export_set, preview_export_set};
 use bundle::{export_entry, export_recipient, Entry, Manifest, VerifiedBundle};
+pub use bundle_set::{export_set, preview_export_set};
 pub use configuration::{manage as manage_configuration, ConfigurationAction};
 pub use continuation::restored_project_directory;
 pub use history::{restore_history, rollback_sync};
@@ -77,6 +77,8 @@ pub struct Selection {
     pub configuration: Vec<String>,
     #[serde(default)]
     pub include_dependencies: bool,
+    #[serde(default)]
+    pub dependencies: Option<Vec<String>>,
     pub project_files: Vec<String>,
 }
 
@@ -297,9 +299,8 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         if let Some(modified) = session_modified(&file) {
             activity.insert(session, modified);
         }
-        let project = session_meta(&file)
-            .ok()
-            .map(|(id, cwd)| {
+        let project =
+            session_meta(&file).ok().map(|(id, cwd)| {
                 if let Some(title) = titles.get(&id) {
                     session_titles.insert(session, title);
                 }
@@ -351,6 +352,7 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         "configuration": configuration::inventory(&roots.codex)?,
         "artifacts": discover(&roots.codex, &ARTIFACT_ROOTS, false)?,
         "guidance": if roots.codex.join("AGENTS.md").is_file() { vec!["AGENTS.md"] } else { vec![] },
+        "dependencies": reconnect::inspect(&roots.codex, &[]),
     }))
 }
 
@@ -483,16 +485,18 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
     let (home, skill_root) = match chosen.agent {
         Agent::Codex => (roots.codex, roots.skills),
         Agent::ClaudeCode => {
-            if !chosen.artifacts.is_empty() || chosen.include_dependencies {
-                return Err(
-                    "Claude Code attachments and dependency checklists are not supported".into(),
-                );
+            if !chosen.artifacts.is_empty() {
+                return Err("Claude Code attachments are not supported".into());
             }
             let skills = roots.claude.join("skills");
             (roots.claude, skills)
         }
     };
-    let codex = if home.is_dir() { home.canonicalize()? } else { home };
+    let codex = if home.is_dir() {
+        home.canonicalize()?
+    } else {
+        home
+    };
     let mut projects = Vec::new();
     for path in chosen.project.into_iter().chain(chosen.workspaces) {
         let path = path.canonicalize()?;
@@ -544,11 +548,23 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
         configuration::collect(&codex, chosen.configuration, cache.path(), &mut files)?;
     }
     if chosen.guidance {
-        let (target, name) = if is_claude { ("claude/CLAUDE.md", "CLAUDE.md") } else { ("codex/AGENTS.md", "AGENTS.md") };
+        let (target, name) = if is_claude {
+            ("claude/CLAUDE.md", "CLAUDE.md")
+        } else {
+            ("codex/AGENTS.md", "AGENTS.md")
+        };
         files.insert(target.into(), disk_file(&codex, name)?);
     }
     if chosen.include_dependencies {
-        let list = reconnect::inspect(&codex, &projects);
+        let mut list = if is_claude {
+            reconnect::inspect_claude(&codex, &roots.claude_user_config, &projects)
+        } else {
+            reconnect::inspect(&codex, &projects)
+        };
+        if let Some(allowed) = chosen.dependencies {
+            let allowed: BTreeSet<String> = allowed.into_iter().collect();
+            list.entries.retain(|entry| allowed.contains(&entry.key()));
+        }
         let file = cache.path().join("dependencies.json");
         fs::write(&file, serde_json::to_vec_pretty(&list)?)?;
         files.insert(reconnect::FILE.into(), file);
@@ -635,7 +651,11 @@ pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) 
     let mut entries = BTreeMap::new();
     let mut sessions = Vec::new();
     for (name, file) in &selected.files {
-        let relative = if selected.agent == Agent::Codex { name.strip_prefix("original/") } else { None };
+        let relative = if selected.agent == Agent::Codex {
+            name.strip_prefix("original/")
+        } else {
+            None
+        };
         let mut metadata = Vec::new();
         let entry = export_entry(
             file,
@@ -778,9 +798,8 @@ pub fn export(
         additional: workspaces,
         ..
     } = snapshot_projects(&mut selected, &cache, true)?;
-    let contains_claude_library = |name: &String| {
-        parts(name).is_ok_and(|path| claude_profile::bundle_library_file(&path))
-    };
+    let contains_claude_library =
+        |name: &String| parts(name).is_ok_and(|path| claude_profile::bundle_library_file(&path));
     let format = match selected.agent {
         Agent::ClaudeCode if selected.files.contains_key(claude_profile::STAGED_MCP) => 6,
         Agent::ClaudeCode if selected.files.keys().any(contains_claude_library) => 5,
@@ -895,7 +914,9 @@ fn rebase_source_path(value: &str, old: &str, new: &Path, source_os: &str) -> Op
     fn macos_private_alias(path: &str) -> &str {
         if let Some(alias) = path.strip_prefix("/private") {
             if matches!(
-                alias.strip_prefix('/').and_then(|path| path.split('/').next()),
+                alias
+                    .strip_prefix('/')
+                    .and_then(|path| path.split('/').next()),
                 Some("tmp" | "var" | "etc")
             ) {
                 return alias;
@@ -1099,7 +1120,8 @@ pub fn load_restore_report(dest: &Path) -> Result<Value> {
             fields.remove("continue_command");
         }
     } else {
-        report["continue_command"] = json!(continuation::codex_command(&codex_home, cwd, None, None)?);
+        report["continue_command"] =
+            json!(continuation::codex_command(&codex_home, cwd, None, None)?);
     }
     memory::refresh_launch_commands(&mut report, &dest, cwd)?;
     Ok(report)
@@ -1295,13 +1317,18 @@ fn restore_member(
         return Err("Attachment relinking is currently available for Codex bundles".into());
     }
     if let Some(linked) = linked {
-        let primary = manifest.project.as_ref()
+        let primary = manifest
+            .project
+            .as_ref()
             .ok_or("The bundle has no primary Git workspace to link")?;
         if linked.head != primary.head {
-            return Err("The existing checkout must be at the same commit as the bundled workspace.".into());
+            return Err(
+                "The existing checkout must be at the same commit as the bundled workspace.".into(),
+            );
         }
     }
-    let projects = continuation::project_paths(&manifest, dest, linked.map(|item| item.path.as_path()));
+    let projects =
+        continuation::project_paths(&manifest, dest, linked.map(|item| item.path.as_path()));
     let claude_profile = if is_claude {
         Some(claude_profile::plan(
             &mut archive,
@@ -1335,13 +1362,18 @@ fn restore_member(
             workspace_stage.as_deref(),
         )?;
         let (mapped, archived) = claude::session_status(&claude_sessions);
-        (mapped.into_iter().map(str::to_owned).collect(), archived.into_iter().map(str::to_owned).collect())
+        (
+            mapped.into_iter().map(str::to_owned).collect(),
+            archived.into_iter().map(str::to_owned).collect(),
+        )
     } else {
         continuation::bundle_sessions(&mut archive, &manifest, dest, &projects)?
     };
     let codex_home = dest.join("codex");
     let project_directory = manifest.project.as_ref().map(|_| {
-        linked.map(|item| item.path.clone()).unwrap_or_else(|| dest.join("project"))
+        linked
+            .map(|item| item.path.clone())
+            .unwrap_or_else(|| dest.join("project"))
     });
     let memory_stores = memory::bundle_report(
         &mut archive,
@@ -1351,7 +1383,9 @@ fn restore_member(
         stage.is_some(),
     )?;
     let references = references::Targets::new(&manifest, dest, relinks);
-    let reference_plan = if is_claude { Vec::new() } else {
+    let reference_plan = if is_claude {
+        Vec::new()
+    } else {
         references.report(&mut archive, &manifest, &native_candidates)?
     };
     let configuration = manifest
@@ -1422,21 +1456,38 @@ fn restore_member(
         let cwd = project_directory.as_deref().unwrap_or(dest);
         if is_claude {
             let stage_root = stage.path().canonicalize()?;
-            claude::restore(&stage_root, dest, &manifest, &projects, &mut claude_sessions)?;
+            claude::restore(
+                &stage_root,
+                dest,
+                &manifest,
+                &projects,
+                &mut claude_sessions,
+            )?;
             if let Some(profile) = &claude_profile {
                 profile.restore(&stage_root, dest)?;
             }
             let (mapped, archived) = claude::session_status(&claude_sessions);
             report["native_candidates"] = json!(mapped);
             report["archive_only"] = json!(archived);
-            report["session_status"] = json!(if !mapped.is_empty() { "resume_command_ready" }
-                else if !archived.is_empty() { "archive_only" } else { "no_sessions" });
-            report["next_step"] = json!(if !mapped.is_empty() { "resume_in_claude_code" }
-                else if project_directory.is_some() { "open_restored_project" } else { "review_restored_files" });
+            report["session_status"] = json!(if !mapped.is_empty() {
+                "resume_command_ready"
+            } else if !archived.is_empty() {
+                "archive_only"
+            } else {
+                "no_sessions"
+            });
+            report["next_step"] = json!(if !mapped.is_empty() {
+                "resume_in_claude_code"
+            } else if project_directory.is_some() {
+                "open_restored_project"
+            } else {
+                "review_restored_files"
+            });
             report["claude_sessions"] = json!(claude_sessions);
             report["continue_command"] = json!(claude::command(&dest.join("claude"), cwd, None)?);
         } else {
-            report["continue_command"] = json!(continuation::codex_command(&codex_home, cwd, None, None)?);
+            report["continue_command"] =
+                json!(continuation::codex_command(&codex_home, cwd, None, None)?);
             fs::create_dir_all(stage.path().join("codex"))?;
             restore_sessions(stage.path(), dest, &manifest, &references, &projects)?;
             references.restore_documents(stage.path(), &manifest)?;
@@ -1655,7 +1706,10 @@ mod tests {
             ),
         )?;
         let scanned = inventory(inventory_roots())?;
-        assert_eq!(scanned["session_titles"][&rollout], "Audit project dependencies");
+        assert_eq!(
+            scanned["session_titles"][&rollout],
+            "Audit project dependencies"
+        );
         assert!(scanned["session_activity_ms"][&rollout].as_u64().is_some());
         assert_eq!(
             scanned["session_projects"][0]["project"],

@@ -41,6 +41,7 @@ function makeScope(overrides: Partial<AgentScopeSummary> = {}): AgentScopeSummar
     count: 5,
     includeWorkspaces: true,
     includeDependencies: false,
+    selectedDependencies: [],
     knowledge: [],
     extras: "",
     ...overrides,

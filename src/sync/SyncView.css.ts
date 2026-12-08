@@ -1,6 +1,49 @@
 import { globalStyle, style } from "@vanilla-extract/css";
 import { theme, windowWidth } from "../shared/theme.css";
 
+export const sidebarContent = style({
+  display: "grid",
+  alignContent: "start",
+  gap: 12,
+  minHeight: 0,
+  overflowY: "auto",
+  padding: "12px 12px",
+  "@media": {
+    [windowWidth.compact]: { padding: "6px 12px", gap: 4 },
+  },
+});
+
+export const sidebarNav = style({
+  display: "grid",
+  gap: 2,
+  "@media": {
+    [windowWidth.compact]: { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" },
+  },
+});
+
+export const sidebarActionLabel = style({
+  minWidth: 0,
+  overflowWrap: "anywhere",
+});
+
+export const body = style({
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
+  scrollbarWidth: "thin",
+});
+
+export const content = style({
+  display: "grid",
+  alignContent: "start",
+  gap: 12,
+  maxWidth: 760,
+  padding: "16px 20px 20px",
+  "@media": {
+    [windowWidth.compact]: { padding: "12px 16px 16px" },
+  },
+});
+
 export const syncOptionsStrip = style({
   display: "flex",
   flexDirection: "column",
@@ -8,7 +51,7 @@ export const syncOptionsStrip = style({
   padding: "10px 14px",
   border: `1px solid ${theme.border.subtle}`,
   borderRadius: theme.radius.medium,
-  background: theme.surface.subtle,
+  background: theme.surface.panel,
 });
 
 export const syncStageSummary = style({

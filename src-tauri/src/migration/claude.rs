@@ -185,6 +185,7 @@ pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
         "guidance": if home.join("CLAUDE.md").is_file() { vec!["CLAUDE.md"] } else { vec![] },
         "memories": memories.keys().collect::<Vec<_>>(), "memory_sizes": memories,
         "configuration": settings, "artifacts": [],
+        "dependencies": super::reconnect::inspect_claude(home, user_config, &[]),
     }))
 }
 

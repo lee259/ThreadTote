@@ -24,7 +24,6 @@ import {
 import { desktop } from "./tauri/native";
 import type { BundleDrag } from "./tauri/protocol";
 
-const brandMark = new URL("../docs/brand/threadtote-mark.png", import.meta.url).href;
 const RestoreView = lazy(() => import("./restore/RestoreView").then(module => ({ default: module.RestoreView })));
 const SyncView = lazy(() => import("./sync/SyncView").then(module => ({ default: module.SyncView })));
 
@@ -257,34 +256,44 @@ export function App() {
     onPickCodex: () => void pickCodexCli(),
     onOpenKeyModal: () => setDialog("receiving-keys"),
   };
+  const modeNav = (
+    <div className="sidebar-chrome">
+      <div className="sidebar-brand-bar" data-tauri-drag-region>
+        <button
+          type="button"
+          className="nav-item migration-settings"
+          aria-label={t("Settings")}
+          title={t("Settings")}
+          aria-haspopup="dialog"
+          aria-describedby={updateNotice ? "update-notice" : undefined}
+          disabled={disabled}
+          onClick={() => setDialog("settings")}
+        >
+          <IconSettings size={15} />
+          {updateNotice && <span className="migration-update-dot" aria-hidden="true" />}
+        </button>
+        {updateNotice && <VisuallyHidden id="update-notice" role="status">{updateNotice}</VisuallyHidden>}
+      </div>
+      <div className="sidebar-mode-nav">
+        <nav className="migration-tabs" data-mode={view === "export" ? "export" : "import"} aria-label={t("Migration modes")}>
+          <button type="button" className="nav-item" aria-pressed={view === "export"}
+            data-active={view === "export" || undefined} disabled={disabled} onClick={() => navigate("export")}>
+            <IconExport size={13} />
+            {t("Export")}
+          </button>
+          <button type="button" className="nav-item" aria-pressed={view === "restore" || view === "sync"}
+            data-active={view === "restore" || view === "sync" || undefined} disabled={disabled} onClick={() => navigate("restore")}>
+            <IconRestore size={13} />
+            {t("Import")}
+          </button>
+        </nav>
+      </div>
+    </div>
+  );
+
   return (
     <div className="app-shell">
       <main className="app-main" aria-busy={Boolean(busy)}>
-        <header className="migration-nav" data-tauri-drag-region>
-          <span className="migration-brand" data-tauri-drag-region>
-            <img src={brandMark} alt="" width={20} height={20} />
-            <span>ThreadTote</span>
-          </span>
-          <nav className="migration-tabs" data-mode={view === "export" ? "export" : "import"} aria-label={t("Migration modes")}>
-            <button type="button" className="nav-item" aria-pressed={view === "export"}
-              data-active={view === "export" || undefined} disabled={disabled} onClick={() => navigate("export")}>
-              <IconExport size={15} />
-              {t("Export")}
-            </button>
-            <button type="button" className="nav-item" aria-pressed={view === "restore" || view === "sync"}
-              data-active={view === "restore" || view === "sync" || undefined} disabled={disabled} onClick={() => navigate("restore")}>
-              <IconRestore size={15} />
-              {t("Import")}
-            </button>
-          </nav>
-          <button type="button" className="nav-item migration-settings" aria-haspopup="dialog"
-            aria-describedby={updateNotice ? "update-notice" : undefined} disabled={disabled} onClick={() => setDialog("settings")}>
-            <IconSettings size={16} />
-            {t("Settings")}
-            {updateNotice && <span className="migration-update-dot" aria-hidden="true" />}
-          </button>
-          {updateNotice && <VisuallyHidden id="update-notice" role="status">{updateNotice}</VisuallyHidden>}
-        </header>
         {busy && !(view === "restore" && restore.viewProps.restoreOperation) && (
           <div className="floating-status" role="status" aria-live="polite">
             <span className="spinner" aria-hidden="true" />
@@ -326,6 +335,7 @@ export function App() {
         <Suspense fallback={<p className="floating-status" role="status">{t("Loading workspace…")}</p>}>
           {view === "export" && <ExportView
             {...exportViewProps}
+            modeNav={modeNav}
             onRestore={bundlePath => {
               if (!bundlePath) {
                 navigate("restore");
@@ -338,6 +348,7 @@ export function App() {
             }}
           />}
           {view === "restore" && <RestoreView {...restore.viewProps} {...migrationControls}
+            modeNav={modeNav}
             dragging={draggingBundle}
             onOpenSync={() => navigate("sync")}
             onRestoreAnother={() => {
@@ -346,8 +357,13 @@ export function App() {
             }}
           />}
           {view === "sync" && <SyncView {...sync.viewProps} {...migrationControls}
+            modeNav={modeNav}
             dragging={draggingBundle}
             onBackToRestore={() => navigate("restore")}
+            onOpenRestoreFolder={() => {
+              navigate("restore");
+              restore.viewProps.onOpenRestoreFolder();
+            }}
           />}
         </Suspense>
 
@@ -357,6 +373,7 @@ export function App() {
           onLanguageChange={() => setNotice(undefined)}
           onOpenKeys={() => setDialog("settings-keys")}
           disabled={disabled}
+          version={update.state.phase === "ready" && update.state.status && "current_version" in update.state.status ? update.state.status.current_version : undefined}
           updates={<UpdateControls disabled={disabled} work={work} update={update} />}
         />
 

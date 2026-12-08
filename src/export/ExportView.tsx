@@ -5,7 +5,7 @@ import { WorkspaceScope } from "./WorkspaceScope";
 import { ExportPreviewPanel } from "./ExportPreviewPanel";
 import { useLanguage } from "../i18n/i18n";
 import { Checkbox, TextInput } from "@mantine/core";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { ItemPreviewModal, type PreviewItem } from "./ItemPreviewModal";
 import { isValidRecipient } from "./selection";
 import type { Agent, ItemPreview } from "../tauri/protocol";
@@ -43,6 +43,8 @@ export function ExportView({
   onExtrasChange,
   onEncryptChange,
   onDependenciesChange,
+  onToggleDependency,
+  onBatchToggleDependencies,
   onRecipientChange,
   onScan,
   onWorkspacesChange,
@@ -51,7 +53,9 @@ export function ExportView({
   onPreview,
   onBackToSelect,
   onSave,
+  modeNav,
 }: ExportViewProps & {
+  modeNav?: ReactNode;
   onRestore: (bundlePath?: string) => void;
 }) {
   const { t } = useLanguage();
@@ -110,6 +114,7 @@ export function ExportView({
   if (savedPath) {
     return (
       <SavedBundlePanel
+        modeNav={modeNav}
         disabled={disabled}
         savedPath={savedPath}
         savedBytes={savedBytes}
@@ -123,6 +128,7 @@ export function ExportView({
   if (exportPreview) {
     return (
       <ExportPreviewPanel
+        modeNav={modeNav}
         plan={exportPreview.plan}
         heading={exportHeading}
         count={bundleCount}
@@ -141,6 +147,7 @@ export function ExportView({
   return (
     <>
       <WorkspaceScope
+        modeNav={modeNav}
         agentScopes={agentScopes}
         includedAgents={includedAgents}
         scopeEditor={scopeEditor}
@@ -165,6 +172,8 @@ export function ExportView({
         onSelectAllAgents={onSelectAllAgents}
         onWorkspacesChange={onWorkspacesChange}
         onDependenciesChange={onDependenciesChange}
+        onToggleDependency={onToggleDependency}
+        onBatchToggleDependencies={onBatchToggleDependencies}
         onPickProject={onPickProject}
         onRemoveProject={onRemoveProject}
         onPickKnowledge={onPickKnowledge}
