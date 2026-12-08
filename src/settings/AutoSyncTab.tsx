@@ -1,5 +1,5 @@
 import { Button, NumberInput, SegmentedControl, Switch, TextInput } from "@mantine/core";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { desktop } from "../tauri/native";
 import type { AutoSyncConfig, AutoSyncReport, SyncSchedule } from "../tauri/protocol";
@@ -37,15 +37,19 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   const [agentHookEvent, setAgentHookEvent] = useState("Stop");
   const [agentHookCommand, setAgentHookCommand] = useState("threadtote auto-sync run --push-only >/dev/null 2>&1 &");
 
+  const reportLoadError = useEffectEvent((error: unknown) => {
+    setStatus({ text: errorText(String(error)), error: true });
+  });
+
   useEffect(() => {
     let active = true;
     void desktop.getAutoSyncConfig().then(res => {
       if (active) setConfig(res.config);
     }).catch(error => {
-      if (active) setStatus({ text: errorText(String(error)), error: true });
+      if (active) reportLoadError(error);
     });
     return () => { active = false; };
-  }, [errorText]);
+  }, []);
 
   if (!config) {
     return <p className={styles.desc}>{status?.text ?? t("Loading workspace…")}</p>;
@@ -185,7 +189,10 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
               size="xs"
               checked={config.enabled}
               disabled={controlsDisabled}
-              onChange={event => setConfig(prev => prev ? { ...prev, enabled: event.currentTarget.checked } : prev)}
+              onChange={event => {
+                const enabled = event.currentTarget.checked;
+                setConfig(prev => prev ? { ...prev, enabled } : prev);
+              }}
             />
           </div>
 

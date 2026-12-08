@@ -1749,3 +1749,25 @@ it("selects plugins, MCP servers, and hooks by default and toggles them with cle
   expect(screen.getByRole("button", { name: /^MCP 服务 1$/ })).toBeTruthy();
   expect(screen.getByRole("button", { name: /^Hooks 1$/ })).toBeTruthy();
 });
+
+it("toggles auto-sync controls without crashing or resetting state", async () => {
+  const user = userEvent.setup();
+  api.saveAutoSyncConfig.mockImplementation(async config => ({ config_path: "/tmp/sync.toml", config }));
+
+  render(<DesktopApp />);
+  await waitForExportReady();
+  await user.click(screen.getByRole("button", { name: "设置" }));
+  await user.click(screen.getByRole("button", { name: "自动同步" }));
+
+  const enableSwitch = await screen.findByRole("switch");
+  expect(enableSwitch).toHaveProperty("checked", false);
+  await user.click(enableSwitch);
+  expect(enableSwitch).toHaveProperty("checked", true);
+
+  await user.click(screen.getByRole("radio", { name: "每天" }));
+  await user.click(screen.getByRole("button", { name: "保存设置" }));
+  expect(api.saveAutoSyncConfig).toHaveBeenCalledWith(expect.objectContaining({
+    enabled: true,
+    schedule: { mode: "daily", hour: 18, minute: 30 },
+  }));
+});

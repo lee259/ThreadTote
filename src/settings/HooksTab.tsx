@@ -1,5 +1,5 @@
 import { Button, NativeSelect, Switch, TextInput } from "@mantine/core";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { desktop } from "../tauri/native";
 import type { HookEvent, HookRule, HookRunRecord } from "../tauri/protocol";
@@ -39,13 +39,15 @@ export function HooksTab({ disabled }: { disabled: boolean }) {
     setLogs(recent.runs);
   }
 
-  useEffect(() => {
-    let active = true;
+  const loadInitial = useEffectEvent(() => {
     void refresh().catch(error => {
-      if (active) setStatus({ text: errorText(String(error)), error: true });
+      setStatus({ text: errorText(String(error)), error: true });
     });
-    return () => { active = false; };
-  }, [errorText]);
+  });
+
+  useEffect(() => {
+    loadInitial();
+  }, []);
 
   async function persist(next: HookRule[]) {
     setBusy(true);
@@ -130,7 +132,10 @@ export function HooksTab({ disabled }: { disabled: boolean }) {
                     size="xs"
                     checked={rule.enabled}
                     disabled={controlsDisabled}
-                    onChange={event => void persist(hooks.map(item => item.id === rule.id ? { ...item, enabled: event.currentTarget.checked } : item))}
+                    onChange={event => {
+                      const enabled = event.currentTarget.checked;
+                      void persist(hooks.map(item => item.id === rule.id ? { ...item, enabled } : item));
+                    }}
                   />
                   <Button size="compact-xs" variant="subtle" color="gray" disabled={controlsDisabled} onClick={() => void runTest(rule.id)}>
                     {t("Test")}
