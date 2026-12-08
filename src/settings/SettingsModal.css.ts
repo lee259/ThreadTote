@@ -1,10 +1,10 @@
 import { globalStyle, style } from "@vanilla-extract/css";
-import { theme } from "../shared/theme.css";
+import { theme, windowWidth } from "../shared/theme.css";
 
 export const overlay = style({
   position: "fixed",
   inset: 0,
-  zIndex: 200,
+  zIndex: 180,
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
@@ -12,6 +12,9 @@ export const overlay = style({
   background: "color-mix(in srgb, var(--mantine-color-black) 42%, transparent)",
   backdropFilter: "blur(6px)",
   WebkitBackdropFilter: "blur(6px)",
+  "@media": {
+    [windowWidth.compact]: { padding: 12 },
+  },
 });
 
 export const panel = style({
@@ -24,6 +27,12 @@ export const panel = style({
   background: theme.surface.panel,
   border: `1px solid ${theme.border.strong}`,
   boxShadow: "var(--mantine-shadow-xl)",
+  "@media": {
+    [windowWidth.compact]: {
+      width: "calc(100vw - 24px)",
+      height: "calc(100vh - 24px)",
+    },
+  },
 });
 
 export const sidebar = style({
@@ -35,6 +44,9 @@ export const sidebar = style({
   borderRight: `1px solid ${theme.border.subtle}`,
   padding: "14px 10px",
   gap: 14,
+  "@media": {
+    [windowWidth.compact]: { width: 168, padding: "12px 8px" },
+  },
 });
 
 export const navGroup = style({
@@ -130,6 +142,9 @@ export const body = style({
   overflowY: "auto",
   padding: "24px 36px 36px",
   scrollbarWidth: "thin",
+  "@media": {
+    [windowWidth.compact]: { padding: "16px 20px 28px" },
+  },
 });
 
 export const container = style({
@@ -275,6 +290,9 @@ export const fieldGrid = style({
   display: "grid",
   gridTemplateColumns: "1fr 1fr",
   gap: 10,
+  "@media": {
+    [windowWidth.compact]: { gridTemplateColumns: "1fr" },
+  },
 });
 
 export const inlineField = style({

@@ -36,6 +36,8 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   const [lastReport, setLastReport] = useState<AutoSyncReport>();
   const [agentHookEvent, setAgentHookEvent] = useState("Stop");
   const [agentHookCommand, setAgentHookCommand] = useState("threadtote auto-sync run --push-only >/dev/null 2>&1 &");
+  const [gitMemory, setGitMemory] = useState({ repo_url: "", branch: "main", local_clone: "" });
+  const [folderMemory, setFolderMemory] = useState("");
 
   const reportLoadError = useEffectEvent((error: unknown) => {
     setStatus({ text: errorText(String(error)), error: true });
@@ -44,7 +46,17 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   useEffect(() => {
     let active = true;
     void desktop.getAutoSyncConfig().then(res => {
-      if (active) setConfig(res.config);
+      if (!active) return;
+      setConfig(res.config);
+      if (res.config.transport.kind === "git") {
+        setGitMemory({
+          repo_url: res.config.transport.repo_url,
+          branch: res.config.transport.branch || "main",
+          local_clone: res.config.transport.local_clone,
+        });
+      } else {
+        setFolderMemory(res.config.transport.path);
+      }
     }).catch(error => {
       if (active) reportLoadError(error);
     });
@@ -80,14 +92,24 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   }
 
   function setTransportKind(kind: string) {
+    if (!config || config.transport.kind === kind) return;
+    if (config.transport.kind === "git") {
+      setGitMemory({
+        repo_url: config.transport.repo_url,
+        branch: config.transport.branch || "main",
+        local_clone: config.transport.local_clone,
+      });
+    } else {
+      setFolderMemory(config.transport.path);
+    }
     setConfig(prev => {
       if (!prev || prev.transport.kind === kind) return prev;
       if (kind === "folder") {
-        return { ...prev, transport: { kind: "folder", path: "" } };
+        return { ...prev, transport: { kind: "folder", path: folderMemory } };
       }
       return {
         ...prev,
-        transport: { kind: "git", repo_url: "", branch: "main", local_clone: "" },
+        transport: { kind: "git", ...gitMemory },
       };
     });
   }

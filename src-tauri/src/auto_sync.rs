@@ -295,6 +295,11 @@ pub fn save_config(home: &Path, config: &AutoSyncConfig) -> Result<(), String> {
     }
     let mut normalized = config.clone();
     normalized.device_id = device;
+    if let SyncTransport::Git { local_clone, .. } = &mut normalized.transport {
+        if local_clone.as_os_str().is_empty() {
+            *local_clone = default_clone_dir(home);
+        }
+    }
     if let Some(SyncSchedule::Interval { minutes }) = normalized.schedule {
         normalized.interval_minutes = minutes;
     } else if normalized.interval_minutes == 0 {

@@ -44,7 +44,17 @@ export function SettingsView({
   const { language, setLanguage, t } = useLanguage();
   const { colorScheme, setColorScheme } = useMantineColorScheme({ keepTransitions: true });
   const [section, setSection] = useState<SettingsSection>("general");
+  const [visited, setVisited] = useState<Record<SettingsSection, boolean>>({
+    general: true,
+    "auto-sync": false,
+    hooks: false,
+  });
   const transitionDuration = useReducedMotion() ? 0 : undefined;
+
+  function openSection(next: SettingsSection) {
+    setSection(next);
+    setVisited(prev => prev[next] ? prev : { ...prev, [next]: true });
+  }
   const displayVersion = version ?? pkg.version;
 
   const appearances = [
@@ -74,7 +84,7 @@ export function SettingsView({
               className={styles.navBtn}
               data-active={section === "general" || undefined}
               aria-current={section === "general" ? "page" : undefined}
-              onClick={() => setSection("general")}
+              onClick={() => openSection("general")}
             >
               <IconSettings size={15} className={styles.navIcon} />
               <span>{t("General")}</span>
@@ -87,7 +97,7 @@ export function SettingsView({
               className={styles.navBtn}
               data-active={section === "auto-sync" || undefined}
               aria-current={section === "auto-sync" ? "page" : undefined}
-              onClick={() => setSection("auto-sync")}
+              onClick={() => openSection("auto-sync")}
             >
               <IconSync size={15} className={styles.navIcon} />
               <span>{t("Auto-sync")}</span>
@@ -97,7 +107,7 @@ export function SettingsView({
               className={styles.navBtn}
               data-active={section === "hooks" || undefined}
               aria-current={section === "hooks" ? "page" : undefined}
-              onClick={() => setSection("hooks")}
+              onClick={() => openSection("hooks")}
             >
               <IconWebhook size={15} className={styles.navIcon} />
               <span>{t("Lifecycle hooks")}</span>
@@ -215,8 +225,16 @@ export function SettingsView({
                   </div>
                 </>
               )}
-              {section === "auto-sync" && <AutoSyncTab disabled={disabled} onConfigSaved={onAutoSyncConfigChange} />}
-              {section === "hooks" && <HooksTab disabled={disabled} />}
+              {visited["auto-sync"] && (
+                <div hidden={section !== "auto-sync"} style={{ display: section === "auto-sync" ? "contents" : "none" }}>
+                  <AutoSyncTab disabled={disabled} onConfigSaved={onAutoSyncConfigChange} />
+                </div>
+              )}
+              {visited.hooks && (
+                <div hidden={section !== "hooks"} style={{ display: section === "hooks" ? "contents" : "none" }}>
+                  <HooksTab disabled={disabled} />
+                </div>
+              )}
             </div>
           </div>
         </section>
