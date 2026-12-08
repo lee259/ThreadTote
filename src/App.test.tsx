@@ -1455,7 +1455,7 @@ describe("桌面迁移", () => {
     api.checkUpdate.mockRejectedValueOnce("offline")
       .mockResolvedValue({ status: "available", version: "0.3.1" });
     api.installUpdate.mockRejectedValueOnce("Could not install the update. Invalid signature").mockResolvedValueOnce(undefined);
-    api.restartAfterUpdate.mockRejectedValueOnce("Could not restart").mockResolvedValueOnce(undefined);
+    api.restartAfterUpdate.mockRejectedValueOnce("Could not restart ThreadTote. LaunchServices refused the request.").mockResolvedValueOnce(undefined);
 
     render(<DesktopApp />);
     await user.click(await screen.findByRole("button", { name: "设置" }));
@@ -1466,6 +1466,7 @@ describe("桌面迁移", () => {
     expect(api.restartAfterUpdate).not.toHaveBeenCalled();
     await user.click(settings.getByRole("button", { name: "安装更新" }));
     await settings.findByText("更新已安装，重启后生效。");
+    expect(settings.getByRole("alert").textContent).toBe("无法重启 ThreadTote。LaunchServices refused the request.");
     await user.click(settings.getByRole("button", { name: "重启 ThreadTote" }));
     expect(api.installUpdate).toHaveBeenCalledTimes(2);
     expect(api.restartAfterUpdate).toHaveBeenCalledTimes(2);

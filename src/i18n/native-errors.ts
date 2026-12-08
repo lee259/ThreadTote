@@ -41,6 +41,8 @@ export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
   "Choose a regular migration bundle file.": "请选择一个常规搬家包文件。",
   "Could not check for updates. {0}": "检查更新失败。{0}",
   "Could not install the update. {0}": "安装更新失败。{0}",
+  "Could not restart ThreadTote. {0}": "无法重启 ThreadTote。{0}",
+  "Could not locate the updated ThreadTote app.": "找不到更新后的 ThreadTote 应用。",
   "An update is already in progress.": "更新正在进行中。",
   "Restart ThreadTote to finish updating.": "请重启 ThreadTote 完成更新。",
   "No update is ready to activate.": "没有待生效的更新。",

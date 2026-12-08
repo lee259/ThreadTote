@@ -1,4 +1,6 @@
 use serde::Serialize;
+#[cfg(target_os = "macos")]
+use tauri::Manager;
 use tauri::{async_runtime::Mutex, ipc::Channel, AppHandle, State};
 use tauri_plugin_updater::{Updater, UpdaterExt};
 
@@ -119,8 +121,71 @@ pub async fn restart_after_update(
     app: AppHandle,
     installation: State<'_, Installation>,
 ) -> Result<(), String> {
-    if !*installation.0.lock().await {
+    let installed = installation.0.lock().await;
+    if !*installed {
         return Err("No update is ready to activate.".into());
     }
-    app.restart()
+
+    #[cfg(target_os = "macos")]
+    {
+        let env = app.env();
+        tauri::async_runtime::spawn_blocking(move || reopen_macos_app(&env))
+            .await
+            .map_err(|error| format!("Could not restart ThreadTote. {error}"))??;
+        let mut installed = installed;
+        *installed = false;
+        app.exit(0);
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        drop(installed);
+        app.restart()
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn reopen_macos_app(env: &tauri::Env) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{self, Command, Stdio};
+
+    let binary = tauri::process::current_binary(env)
+        .map_err(|error| format!("Could not restart ThreadTote. {error}"))?;
+    let bundle = binary
+        .ancestors()
+        .nth(3)
+        .filter(|path| {
+            path.extension().is_some_and(|extension| extension == "app")
+                && binary
+                    .strip_prefix(path)
+                    .is_ok_and(|relative| relative.starts_with("Contents/MacOS"))
+        })
+        .ok_or("Could not locate the updated ThreadTote app.")?;
+    // Wait until the old instance releases the foreground before asking
+    // LaunchServices to open the updated bundle.
+    const RELAUNCH: &str = r#"
+        attempts=0
+        while kill -0 "$1" 2>/dev/null; do
+            [ "$attempts" -lt 100 ] || exit 1
+            attempts=$((attempts + 1))
+            /bin/sleep 0.1
+        done
+        shift
+        bundle=$1
+        shift
+        exec /usr/bin/open -n "$bundle" --args "$@"
+    "#;
+    Command::new("/bin/sh")
+        .args(["-c", RELAUNCH, "threadtote-relaunch"])
+        .arg(process::id().to_string())
+        .arg(bundle)
+        .args(env.args_os.iter().skip(1))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map_err(|error| format!("Could not restart ThreadTote. {error}"))?;
+    Ok(())
 }
