@@ -1,5 +1,5 @@
 import { ActionIcon, Button, Checkbox, CloseButton, TextInput, VisuallyHidden } from "@mantine/core";
-import { type ReactNode, useCallback, useMemo, useRef } from "react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { agentLogos, agentName } from "../shared/agents";
 import { formatSize, pathName } from "../shared/format";
@@ -11,7 +11,7 @@ import type { Agent, Dependency } from "../tauri/protocol";
 import type { ExportViewProps } from "./ExportView.types";
 import type { PreviewItem } from "./ItemPreviewModal";
 import { CATEGORIES, type CategoryKey } from "./selection";
-import { buildScopeGroups, type ScopeItem, type WorkspaceGroup } from "./scopeGroups";
+import { buildItemSections, buildScopeGroups, type ScopeItem, type WorkspaceGroup } from "./scopeGroups";
 import { BundleTotals, type BundleTotalsProps } from "./BundleTotals";
 import { buildPluginRows, PluginsScopePanel } from "./PluginsScopePanel";
 import { ScopeOptionsPanel } from "./ScopeOptionsPanel";
@@ -30,18 +30,25 @@ type SidebarGroup = {
   agents: Agent[];
 };
 
-const CONFIG_SUBGROUPS: readonly { key: string; label: string; icon: typeof IconFolder; match: (path: string) => boolean }[] = [
-  { key: "global:configuration:agents", label: "Subagents", icon: IconBot, match: path => path.startsWith("agents/") },
-  { key: "global:configuration:commands", label: "Slash commands", icon: IconCommand, match: path => path.startsWith("commands/") || path.startsWith("prompts/") },
-  { key: "global:configuration:rules", label: "Rules", icon: IconShieldCheck, match: path => path.startsWith("rules/") },
+const CONFIG_SUBGROUPS: readonly { key: string; label: string; description: string; icon: typeof IconFolder; match: (path: string) => boolean }[] = [
+  { key: "global:configuration:agents", label: "Subagents", description: "Custom subagent definitions (agents/).", icon: IconBot, match: path => path.startsWith("agents/") },
+  { key: "global:configuration:commands", label: "Slash commands", description: "Custom slash commands and prompt templates (commands/ and prompts/).", icon: IconCommand, match: path => path.startsWith("commands/") || path.startsWith("prompts/") },
+  { key: "global:configuration:rules", label: "Rules", description: "Global rule files (rules/).", icon: IconShieldCheck, match: path => path.startsWith("rules/") },
 ];
 
 const OPTIONS_KEY = "global:options";
-const DEP_GROUPS: readonly { key: string; kind: Dependency["kind"]; label: string; icon: typeof IconPlug }[] = [
-  { key: "global:dep:plugin", kind: "plugin", label: "Plugins", icon: IconPuzzle },
-  { key: "global:dep:mcp", kind: "mcp", label: "MCP servers", icon: IconPlug },
-  { key: "global:dep:hook", kind: "hook", label: "Hooks", icon: IconWebhook },
+const DEP_GROUPS: readonly { key: string; kind: Dependency["kind"]; label: string; description: string; icon: typeof IconPlug }[] = [
+  { key: "global:dep:plugin", kind: "plugin", label: "Plugins", description: "Sanitized plugin list without secrets for reinstalling on the new computer.", icon: IconPuzzle },
+  { key: "global:dep:mcp", kind: "mcp", label: "MCP servers", description: "Sanitized MCP server list without tokens for reconnecting on the new computer.", icon: IconPlug },
+  { key: "global:dep:hook", kind: "hook", label: "Hooks", description: "Sanitized hook list without executable scripts or secrets.", icon: IconWebhook },
 ];
+const CATEGORY_DESCRIPTIONS: Record<Exclude<CategoryKey, "sessions">, string> = {
+  skills: "Reusable custom skills shared across workspaces.",
+  artifacts: "Global plans, paste cache, and generated files not tied to one workspace.",
+  guidance: "Global user-level instructions (AGENTS.md and CLAUDE.md).",
+  memories: "Global cross-workspace memory stores and summaries.",
+  configuration: "Sanitized portable configuration files without local secrets.",
+};
 const CATEGORY_ICONS: Record<Exclude<CategoryKey, "sessions">, typeof IconFolder> = {
   skills: IconSparkles,
   artifacts: IconPaperclip,
@@ -73,6 +80,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
     encrypted, needsKey, encryption, modeNav, onPreviewItem,
   } = props;
   const { filter, query, section, activeGroup } = scopeEditor;
+  const [sectionFilters, setSectionFilters] = useState<Record<string, string>>({});
   const searchInput = useRef<HTMLInputElement>(null);
   const restoreScroll = useCallback((element: HTMLDivElement | null) => {
     if (element) element.scrollTop = scopeScroll.current;
@@ -112,6 +120,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
       key: "unlinked",
       tab: "workspaces",
       label: t("Sessions outside Git workspaces"),
+      sublabel: t("Sessions not linked to a local Git repository."),
       items: filteredUnlinked,
       agents: [],
     });
@@ -141,6 +150,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
           tab: "global",
           category,
           label: t(label),
+          sublabel: t(CATEGORY_DESCRIPTIONS[category]),
           items: remaining,
           agents: [],
         });
@@ -154,6 +164,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
             category,
             icon: subgroup.icon,
             label: t(subgroup.label),
+            sublabel: t(subgroup.description),
             items,
             agents: [],
           });
@@ -166,12 +177,14 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
       tab: "global",
       category,
       label: t(label),
+      sublabel: t(CATEGORY_DESCRIPTIONS[category]),
       items: files,
       agents: [],
     });
   }
 
   const activeTab = section;
+  const isInitialLoading = disabled && !agentScopes.some(scope => scope.inventory);
   const visibleTabGroups = activeTab === "workspaces" ? workspaceGroups : globalGroups;
   const filteredAgentScopes = agentScopes.filter(scope => scope.inventory && (filter === "all" || scope.agent === filter));
   const depGroupSummaries = DEP_GROUPS.map(group => {
@@ -236,7 +249,18 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
     );
   }
 
-  const currentSelectable = currentGroup ? currentGroup.items.filter(item => active(item.agent)) : [];
+  const currentSections = currentGroup ? buildItemSections(currentGroup, t) : [];
+  const hasSectionPills = currentSections.length > 1;
+  const rawSectionFilter = currentGroup ? sectionFilters[currentGroup.key] : undefined;
+  const activeSectionKey = hasSectionPills && currentSections.some(item => item.key === rawSectionFilter)
+    ? rawSectionFilter!
+    : "all";
+  const displayedItems = currentGroup
+    ? (activeSectionKey === "all"
+      ? currentGroup.items
+      : currentSections.find(item => item.key === activeSectionKey)?.items ?? currentGroup.items)
+    : [];
+  const currentSelectable = displayedItems.filter(item => active(item.agent));
   const currentSelectedCount = currentSelectable.filter(item => item.selected).length;
   const allCurrentSelected = currentSelectable.length > 0 && currentSelectedCount === currentSelectable.length;
   const currentEnabledAgents = currentGroup ? currentGroup.agents.filter(active) : [];
@@ -338,7 +362,17 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
             </button>
           </div>
           <div className={styles.sidebarScroll}>
-            {activeTab === "workspaces" ? (
+            {isInitialLoading ? (
+              <div className={styles.sidebarSection} aria-hidden="true">
+                {["62%", "48%", "74%", "56%", "68%", "44%"].map((width, index) => (
+                  <div key={index} className={styles.skeletonNavRow}>
+                    <span className={styles.skeletonIcon} />
+                    <span className={styles.skeletonBar} style={{ width }} />
+                    <span className={styles.skeletonCount} />
+                  </div>
+                ))}
+              </div>
+            ) : activeTab === "workspaces" ? (
               <div className={styles.sidebarSection}>
                 {workspaceGroups.map(renderNavGroup)}
               </div>
@@ -385,18 +419,32 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
           <div className={styles.mainHeader} data-tauri-drag-region>
             <div className={styles.mainHeaderTop} data-tauri-drag-region>
               <div className={styles.mainTitleGroup}>
-                <h2 className={styles.mainTitle}>
-                  {showingOptions ? t("Options & extra files")
-                    : activeDepGroup ? t(activeDepGroup.label)
-                      : currentGroup?.label ?? t("No matching content")}
-                </h2>
-                {activeDepGroup && (
-                  <p className="view-subtitle">
-                    {t("Exports a sanitized list of plugins, MCP servers, and hooks without secrets so you can reinstall and authorize them on the new computer.")}
-                  </p>
-                )}
-                {!showingCustomPanel && currentGroup?.sublabel && (
-                  <p className={`${styles.mainPath} mono`} title={currentGroup.sublabel}>{currentGroup.sublabel}</p>
+                {isInitialLoading ? (
+                  <>
+                    <div className={styles.skeletonTitle} aria-hidden="true" />
+                    <div className={styles.skeletonSubtitle} aria-hidden="true" />
+                  </>
+                ) : (
+                  <>
+                    <h2 className={styles.mainTitle}>
+                      {showingOptions ? t("Options & extra files")
+                        : activeDepGroup ? t(activeDepGroup.label)
+                          : currentGroup?.label ?? t("No matching content")}
+                    </h2>
+                    {showingOptions && (
+                      <p className={styles.mainPath}>
+                        {t("Configure workspace inclusion, extra files, and bundle encryption.")}
+                      </p>
+                    )}
+                    {activeDepGroup && (
+                      <p className={styles.mainPath}>
+                        {t(activeDepGroup.description)}
+                      </p>
+                    )}
+                    {!showingCustomPanel && currentGroup?.sublabel && (
+                      <p className={currentGroup.workspace ? `${styles.mainPath} mono` : styles.mainPath} title={currentGroup.sublabel}>{currentGroup.sublabel}</p>
+                    )}
+                  </>
                 )}
               </div>
               <div className={styles.mainHeaderActions}>
@@ -452,6 +500,33 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                 <span className={stage.metadata}>{t("Includes the current commit and its reachable history.")}</span>
               </div>
             )}
+            {!showingCustomPanel && currentGroup && hasSectionPills && (
+              <div className={styles.sectionPills} role="group" aria-label={t("Scope groups")}>
+                <button
+                  type="button"
+                  className={styles.sectionPill}
+                  data-active={activeSectionKey === "all" || undefined}
+                  aria-pressed={activeSectionKey === "all"}
+                  onClick={() => setSectionFilters(prev => ({ ...prev, [currentGroup.key]: "all" }))}
+                >
+                  <span>{t("All")}</span>
+                  <span className={styles.sectionPillCount}>{currentGroup.items.length}</span>
+                </button>
+                {currentSections.map(itemSection => (
+                  <button
+                    key={itemSection.key}
+                    type="button"
+                    className={styles.sectionPill}
+                    data-active={activeSectionKey === itemSection.key || undefined}
+                    aria-pressed={activeSectionKey === itemSection.key}
+                    onClick={() => setSectionFilters(prev => ({ ...prev, [currentGroup.key]: itemSection.key }))}
+                  >
+                    <span>{itemSection.label}</span>
+                    <span className={styles.sectionPillCount}>{itemSection.items.length}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {showingOptions ? (
@@ -479,6 +554,22 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                 onToggleDependency={onToggleDependency}
               />
             </div>
+          ) : isInitialLoading ? (
+            <div className={styles.mainScroll} role="status" aria-live="polite">
+              <VisuallyHidden>{t("Scanning local data…")}</VisuallyHidden>
+              <div className={styles.listCard} aria-hidden="true">
+                {["46%", "62%", "38%", "54%", "70%", "44%", "58%"].map((width, index) => (
+                  <div key={index} className={styles.skeletonRow}>
+                    <span className={styles.skeletonCheck} />
+                    <div className={styles.skeletonRowBody}>
+                      <span className={styles.skeletonBar} style={{ width }} />
+                      <span className={styles.skeletonBar} style={{ width: "26%", height: 10 }} />
+                    </div>
+                    <span className={styles.skeletonAction} />
+                  </div>
+                ))}
+              </div>
+            </div>
           ) : currentGroup ? (
             <div className={styles.mainScroll} ref={restoreScroll}
               onScroll={event => { scopeScroll.current = event.currentTarget.scrollTop; }}>
@@ -500,10 +591,10 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                 </p>
               )}
 
-              {currentGroup.items.length > 0 ? (
+              {displayedItems.length > 0 ? (
                 <div className={styles.listCard}>
                   <ul className={styles.items}>
-                    {currentGroup.items.map(item => {
+                    {displayedItems.map(item => {
                       const isChecked = item.selected && active(item.agent);
                       const activityLabel = item.activityMs !== undefined
                         ? new Date(item.activityMs).toLocaleString(language, { dateStyle: "short", timeStyle: "short" })
@@ -523,6 +614,11 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                                 <span className={styles.itemMeta}>
                                   {filter === "all" && <span>{agentName(item.agent)}</span>}
                                   {activityLabel && <span className="tabular">{activityLabel}</span>}
+                                  {item.linkedSessionTitle && (
+                                    <span className={styles.linkedSession} title={item.linkedSessionTitle}>
+                                      {t("Linked to: {0}", item.linkedSessionTitle)}
+                                    </span>
+                                  )}
                                   {!activityLabel && item.path !== item.title && (
                                     <span className={`${styles.itemSubpath} mono`}>{item.path}</span>
                                   )}

@@ -286,6 +286,7 @@ pub fn inventory(roots: Roots) -> Result<Value> {
     let mut session_sizes = BTreeMap::new();
     let mut session_titles = BTreeMap::new();
     let mut activity = BTreeMap::new();
+    let mut session_by_id = BTreeMap::<String, (String, Option<String>)>::new();
     let source_codex = roots
         .codex
         .canonicalize()
@@ -307,10 +308,15 @@ pub fn inventory(roots: Roots) -> Result<Value> {
                 let git_root = project_for_cwd
                     .entry(cwd.clone())
                     .or_insert_with(|| continuation::git_root(&cwd));
+                let within_codex_home = source_codex.as_deref()
+                    .is_some_and(|root| rebase_path(&cwd, root, Path::new("codex")).is_some());
+                let git_root_str = (!within_codex_home)
+                    .then(|| git_root.as_ref().and_then(|root| path_name(root).ok()))
+                    .flatten();
+                session_by_id.insert(id.clone(), (session.clone(), git_root_str));
                 locations.insert(session, json!({
                     "git_root": git_root,
-                    "within_codex_home": source_codex.as_deref()
-                        .is_some_and(|root| rebase_path(&cwd, root, Path::new("codex")).is_some()),
+                    "within_codex_home": within_codex_home,
                 }));
                 let assignment = &state["thread-project-assignments"][&id];
                 if assignment["projectKind"] == "local" {
@@ -337,6 +343,20 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         .map(|(project, sessions)| json!({ "project": project, "sessions": sessions }))
         .collect::<Vec<_>>();
     let (memories, memory_sizes) = memory::inventory(&roots.codex)?;
+    let mut memory_workspaces = BTreeMap::<String, String>::new();
+    let mut memory_sessions = BTreeMap::<String, Vec<String>>::new();
+    for memory_path in &memories {
+        if let Some((session_path, git_root)) = session_by_id
+            .iter()
+            .find(|(id, _)| memory_path.contains(id.as_str()))
+            .map(|(_, entry)| entry)
+        {
+            memory_sessions.insert(memory_path.clone(), vec![session_path.clone()]);
+            if let Some(root) = git_root {
+                memory_workspaces.insert(memory_path.clone(), root.clone());
+            }
+        }
+    }
     Ok(json!({
         "agent": Agent::Codex,
         "skills": skills,
@@ -349,6 +369,8 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         "session_activity_ms": activity,
         "memories": memories,
         "memory_sizes": memory_sizes,
+        "memory_workspaces": memory_workspaces,
+        "memory_sessions": memory_sessions,
         "configuration": configuration::inventory(&roots.codex)?,
         "artifacts": discover(&roots.codex, &ARTIFACT_ROOTS, false)?,
         "guidance": if roots.codex.join("AGENTS.md").is_file() { vec!["AGENTS.md"] } else { vec![] },

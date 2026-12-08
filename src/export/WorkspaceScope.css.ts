@@ -1,4 +1,4 @@
-import { style } from "@vanilla-extract/css";
+import { keyframes, style } from "@vanilla-extract/css";
 import { theme, windowWidth } from "../shared/theme.css";
 
 export {
@@ -294,6 +294,144 @@ export const listCard = style({
   flexShrink: 0,
   background: theme.surface.panel,
 });
+
+export const sectionPills = style({
+  display: "flex",
+  alignItems: "center",
+  gap: 6,
+  flexWrap: "wrap",
+});
+
+export const sectionPill = style({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 5,
+  padding: "3px 9px",
+  border: `1px solid ${theme.border.subtle}`,
+  borderRadius: 999,
+  background: "transparent",
+  color: theme.text.secondary,
+  fontSize: 11.5,
+  fontWeight: 500,
+  lineHeight: 1.4,
+  cursor: "pointer",
+  transition: "background-color 100ms ease, border-color 100ms ease, color 100ms ease",
+  ":hover": {
+    background: theme.surface.hover,
+    color: theme.text.primary,
+  },
+  ":focus-visible": {
+    outline: `2px solid ${theme.accent.base}`,
+    outlineOffset: 1,
+  },
+  selectors: {
+    "&[data-active='true']": {
+      background: theme.accent.surface,
+      borderColor: theme.accent.surface,
+      color: theme.accent.text,
+      fontWeight: 600,
+    },
+  },
+});
+
+export const sectionPillCount = style({
+  fontSize: 11,
+  color: "inherit",
+  fontVariantNumeric: "tabular-nums",
+});
+
+export const linkedSession = style({
+  maxWidth: 220,
+  overflow: "hidden",
+  whiteSpace: "nowrap",
+  textOverflow: "ellipsis",
+  color: theme.text.muted,
+});
+
+const skeletonShimmer = keyframes({
+  "0%, 100%": { opacity: 0.48 },
+  "50%": { opacity: 0.92 },
+});
+
+const skeletonBase = style({
+  background: theme.surface.subtle,
+  borderRadius: theme.radius.small,
+  animation: `${skeletonShimmer} 1.4s ease-in-out infinite`,
+  "@media": {
+    "(prefers-reduced-motion: reduce)": {
+      animation: "none",
+      opacity: 0.72,
+    },
+  },
+});
+
+export const skeletonNavRow = style({
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+  height: 30,
+  padding: "0 8px",
+});
+
+export const skeletonIcon = style([skeletonBase, {
+  width: 14,
+  height: 14,
+  flexShrink: 0,
+}]);
+
+export const skeletonBar = style([skeletonBase, {
+  height: 12,
+}]);
+
+export const skeletonCount = style([skeletonBase, {
+  width: 22,
+  height: 11,
+  marginLeft: "auto",
+  flexShrink: 0,
+}]);
+
+export const skeletonTitle = style([skeletonBase, {
+  width: 164,
+  height: 18,
+}]);
+
+export const skeletonSubtitle = style([skeletonBase, {
+  width: 260,
+  maxWidth: "70%",
+  height: 12,
+  marginTop: 6,
+}]);
+
+export const skeletonRow = style({
+  display: "flex",
+  alignItems: "center",
+  gap: 10,
+  padding: "11px 20px",
+  borderBottom: `1px solid ${theme.border.subtle}`,
+  "@media": {
+    [windowWidth.compact]: { padding: "10px 16px" },
+  },
+});
+
+export const skeletonCheck = style([skeletonBase, {
+  width: 16,
+  height: 16,
+  flexShrink: 0,
+}]);
+
+export const skeletonRowBody = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: 6,
+  flex: 1,
+  minWidth: 0,
+});
+
+export const skeletonAction = style([skeletonBase, {
+  width: 40,
+  height: 20,
+  flexShrink: 0,
+}]);
 
 export const items = style({
   padding: 0,

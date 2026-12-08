@@ -3,12 +3,14 @@ import "./mantine.css";
 import "./app.css";
 import "./shared/flow.css";
 import { MantineProvider, VisuallyHidden, createTheme } from "@mantine/core";
-import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ExportView } from "./export/ExportView";
 import { useExportFlow } from "./export/useExportFlow";
+import { RestoreView } from "./restore/RestoreView";
 import { KeyModal } from "./security/KeyModal";
 import { useRestoreFlow } from "./restore/useRestoreFlow";
 import { SettingsModal } from "./settings/SettingsModal";
+import { SyncView } from "./sync/SyncView";
 import { useSyncFlow } from "./sync/useSyncFlow";
 import { UpdateControls } from "./updates/UpdateControls";
 import { useDesktopUpdate } from "./updates/useDesktopUpdate";
@@ -23,9 +25,6 @@ import {
 } from "./shared/icons";
 import { desktop } from "./tauri/native";
 import type { BundleDrag, MenuAction } from "./tauri/protocol";
-
-const RestoreView = lazy(() => import("./restore/RestoreView").then(module => ({ default: module.RestoreView })));
-const SyncView = lazy(() => import("./sync/SyncView").then(module => ({ default: module.SyncView })));
 
 const theme = createTheme({
   primaryColor: "blue",
@@ -93,6 +92,20 @@ export function App() {
     work,
     onEmpty: () => setView(previous => previous === "export" ? "restore" : previous),
   });
+
+  const exportInitialLoading = view === "export"
+    && disabled
+    && !exportViewProps.agentScopes.some(scope => scope.inventory);
+  const [delayedBusy, setDelayedBusy] = useState<string>();
+
+  useEffect(() => {
+    if (!busy || exportInitialLoading) {
+      setDelayedBusy(undefined);
+      return;
+    }
+    const timer = window.setTimeout(() => setDelayedBusy(busy), 180);
+    return () => window.clearTimeout(timer);
+  }, [busy, exportInitialLoading]);
 
   useEffect(() => {
     if (!notice || notice.error || toastPaused) return;
@@ -386,10 +399,10 @@ export function App() {
   return (
     <div className="app-shell">
       <main className="app-main" aria-busy={Boolean(busy)}>
-        {busy && !(view === "restore" && restore.viewProps.restoreOperation) && (
+        {delayedBusy && !(view === "restore" && restore.viewProps.restoreOperation) && (
           <div className="floating-status" role="status" aria-live="polite">
             <span className="spinner" aria-hidden="true" />
-            <span>{busy}</span>
+            <span>{delayedBusy}</span>
           </div>
         )}
 
@@ -424,40 +437,38 @@ export function App() {
           </div>
         )}
 
-        <Suspense fallback={<p className="floating-status" role="status">{t("Loading workspace…")}</p>}>
-          {view === "export" && <ExportView
-            {...exportViewProps}
-            modeNav={modeNav}
-            onRestore={bundlePath => {
-              if (!bundlePath) {
-                navigate("restore");
-                return;
-              }
-              void work(t("Checking the bundle…"), async () => {
-                await changeBundle(bundlePath);
-                setView("restore");
-              });
-            }}
-          />}
-          {view === "restore" && <RestoreView {...restore.viewProps} {...migrationControls}
-            modeNav={modeNav}
-            dragging={draggingBundle}
-            onOpenSync={() => navigate("sync")}
-            onRestoreAnother={() => {
-              restore.resetInputs();
-              setSource({ identity: "" });
-            }}
-          />}
-          {view === "sync" && <SyncView {...sync.viewProps} {...migrationControls}
-            modeNav={modeNav}
-            dragging={draggingBundle}
-            onBackToRestore={() => navigate("restore")}
-            onOpenRestoreFolder={() => {
+        {view === "export" && <ExportView
+          {...exportViewProps}
+          modeNav={modeNav}
+          onRestore={bundlePath => {
+            if (!bundlePath) {
               navigate("restore");
-              restore.viewProps.onOpenRestoreFolder();
-            }}
-          />}
-        </Suspense>
+              return;
+            }
+            void work(t("Checking the bundle…"), async () => {
+              await changeBundle(bundlePath);
+              setView("restore");
+            });
+          }}
+        />}
+        {view === "restore" && <RestoreView {...restore.viewProps} {...migrationControls}
+          modeNav={modeNav}
+          dragging={draggingBundle}
+          onOpenSync={() => navigate("sync")}
+          onRestoreAnother={() => {
+            restore.resetInputs();
+            setSource({ identity: "" });
+          }}
+        />}
+        {view === "sync" && <SyncView {...sync.viewProps} {...migrationControls}
+          modeNav={modeNav}
+          dragging={draggingBundle}
+          onBackToRestore={() => navigate("restore")}
+          onOpenRestoreFolder={() => {
+            navigate("restore");
+            restore.viewProps.onOpenRestoreFolder();
+          }}
+        />}
 
         <SettingsModal
           opened={dialog === "settings"}

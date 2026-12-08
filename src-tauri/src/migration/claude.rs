@@ -36,15 +36,23 @@ struct Metadata {
     cwd: String,
     timestamp: Option<String>,
     text: Option<String>,
+    slug: Option<String>,
 }
 
 fn metadata(source: impl Read, name: &str, find_text: bool) -> Result<Metadata> {
     let id = session_id(name)?.to_string();
-    let mut first = None;
+    let mut first: Option<Metadata> = None;
+    let mut found_slug: Option<String> = None;
     let mut reader = BufReader::new(source.take(SCAN_LIMIT));
     let mut line = Vec::new();
     while reader.read_until(b'\n', &mut line)? != 0 {
         if let Ok(row) = serde_json::from_slice::<Value>(&line) {
+            if found_slug.is_none() {
+                found_slug = row["slug"]
+                    .as_str()
+                    .filter(|slug| !slug.trim().is_empty())
+                    .map(str::to_owned);
+            }
             if row["sessionId"].as_str() == Some(&id)
                 && matches!(row["type"].as_str(), Some("user" | "assistant"))
                 && row["isSidechain"] != true
@@ -59,12 +67,14 @@ fn metadata(source: impl Read, name: &str, find_text: bool) -> Result<Metadata> 
                             cwd: cwd.into(),
                             timestamp,
                             text: None,
+                            slug: found_slug,
                         });
                     }
                     first.get_or_insert_with(|| Metadata {
                         cwd: cwd.into(),
                         timestamp,
                         text: None,
+                        slug: found_slug.clone(),
                     });
                     if row["type"] == "user" && row["isMeta"] != true {
                         let content = &row["message"]["content"];
@@ -78,6 +88,9 @@ fn metadata(source: impl Read, name: &str, find_text: bool) -> Result<Metadata> 
                         if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
                             let mut found = first.take().unwrap();
                             found.text = Some(text.chars().take(4_000).collect());
+                            if found.slug.is_none() {
+                                found.slug = found_slug;
+                            }
                             return Ok(found);
                         }
                     }
@@ -86,7 +99,14 @@ fn metadata(source: impl Read, name: &str, find_text: bool) -> Result<Metadata> 
         }
         line.clear();
     }
-    first.ok_or_else(|| "No readable Claude Code message with a working directory was found".into())
+    first
+        .map(|mut item| {
+            if item.slug.is_none() {
+                item.slug = found_slug;
+            }
+            item
+        })
+        .ok_or_else(|| "No readable Claude Code message with a working directory was found".into())
 }
 
 pub(super) fn session_meta(file: &Path, name: &str) -> Result<(String, String)> {
@@ -113,6 +133,10 @@ pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
     let mut dates = BTreeMap::new();
     let mut titles = BTreeMap::new();
     let mut activity = BTreeMap::new();
+    let mut folder_workspaces = BTreeMap::<String, String>::new();
+    let mut folder_sessions = BTreeMap::<String, Vec<String>>::new();
+    let mut slug_sessions = BTreeMap::<String, Vec<String>>::new();
+    let mut slug_workspaces = BTreeMap::<String, String>::new();
     if home.is_dir() {
         let home = home.canonicalize()?;
         let projects = home.join("projects");
@@ -122,6 +146,7 @@ pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
                 if !folder.file_type()?.is_dir() {
                     continue;
                 }
+                let folder_key = folder.file_name().to_string_lossy().into_owned();
                 for file in fs::read_dir(folder.path())? {
                     let file = file?;
                     if !file.file_type()?.is_file() {
@@ -141,11 +166,23 @@ pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
                     let git_root = roots
                         .entry(cwd.clone())
                         .or_insert_with(|| continuation::git_root(&cwd));
-                    let group = git_root
-                        .as_deref()
-                        .map(path_name)
-                        .transpose()?
-                        .unwrap_or(cwd);
+                    let git_root_str = git_root.as_deref().map(path_name).transpose()?;
+                    let group = git_root_str.clone().unwrap_or(cwd);
+                    if let Some(root_str) = git_root_str.as_ref() {
+                        folder_workspaces
+                            .entry(folder_key.clone())
+                            .or_insert_with(|| root_str.clone());
+                    }
+                    folder_sessions
+                        .entry(folder_key.clone())
+                        .or_default()
+                        .push(name.clone());
+                    if let Some(slug) = data.slug {
+                        slug_sessions.entry(slug.clone()).or_default().push(name.clone());
+                        if let Some(root_str) = git_root_str.as_ref() {
+                            slug_workspaces.entry(slug).or_insert_with(|| root_str.clone());
+                        }
+                    }
                     groups.entry(group).or_default().push(name.clone());
                     locations.insert(
                         name.clone(),
@@ -175,6 +212,40 @@ pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
         })
         .collect::<Vec<_>>();
     let (memories, settings) = super::claude_profile::inventory(home, user_config)?;
+    let artifacts = super::discover(home, &ARTIFACT_ROOTS, false)?;
+    let mut memory_workspaces = BTreeMap::<String, String>::new();
+    let mut memory_sessions = BTreeMap::<String, Vec<String>>::new();
+    for memory_path in memories.keys() {
+        if let Ok(segments) = parts(memory_path) {
+            if let ["projects", folder_key, "memory", ..] = segments.as_slice() {
+                if let Some(root) = folder_workspaces.get(*folder_key) {
+                    memory_workspaces.insert(memory_path.clone(), root.clone());
+                }
+                if let Some(linked) = folder_sessions.get(*folder_key) {
+                    let mut linked = linked.clone();
+                    linked.sort();
+                    memory_sessions.insert(memory_path.clone(), linked);
+                }
+            }
+        }
+    }
+    let mut artifact_sessions = BTreeMap::<String, Vec<String>>::new();
+    let mut artifact_workspaces = BTreeMap::<String, String>::new();
+    for artifact_path in &artifacts {
+        if let Some(slug) = artifact_path
+            .strip_prefix("plans/")
+            .and_then(|rest| rest.strip_suffix(".md"))
+        {
+            if let Some(linked) = slug_sessions.get(slug) {
+                let mut linked = linked.clone();
+                linked.sort();
+                artifact_sessions.insert(artifact_path.clone(), linked);
+            }
+            if let Some(root) = slug_workspaces.get(slug) {
+                artifact_workspaces.insert(artifact_path.clone(), root.clone());
+            }
+        }
+    }
     Ok(json!({
         "agent": "claude-code", "sessions": sessions, "session_projects": session_projects,
         "session_root": home.join("projects"),
@@ -185,7 +256,9 @@ pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
         "skills": super::available_skills(&home.join("skills"))?,
         "guidance": if home.join("CLAUDE.md").is_file() { vec!["CLAUDE.md"] } else { vec![] },
         "memories": memories.keys().collect::<Vec<_>>(), "memory_sizes": memories,
-        "configuration": settings, "artifacts": super::discover(home, &ARTIFACT_ROOTS, false)?,
+        "memory_workspaces": memory_workspaces, "memory_sessions": memory_sessions,
+        "configuration": settings, "artifacts": artifacts,
+        "artifact_sessions": artifact_sessions, "artifact_workspaces": artifact_workspaces,
         "dependencies": super::reconnect::inspect_claude(home, user_config, &[]),
     }))
 }
@@ -538,5 +611,75 @@ mod tests {
         assert!(allowed(&["claude", "plans", "launch-plan.md"]));
         assert!(allowed(&["claude", "paste-cache", "snippet.txt"]));
         assert!(!allowed(&["claude", "plans"]));
+    }
+
+    #[test]
+    fn links_claude_plans_and_memories_to_sessions_and_workspaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join(".claude");
+        let repo = dir.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let status = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let commit = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "init",
+                "-q",
+            ])
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        assert!(commit.success());
+
+        let project_dir = claude.join("projects/-repo");
+        fs::create_dir_all(project_dir.join("memory")).unwrap();
+        fs::create_dir_all(claude.join("plans")).unwrap();
+        let session_id = "11111111-1111-4111-8111-111111111111";
+        let session_line = serde_json::json!({
+            "sessionId": session_id,
+            "type": "user",
+            "slug": "launch-plan",
+            "cwd": repo.to_string_lossy(),
+            "timestamp": "2026-04-01T10:00:00Z",
+            "message": { "content": "Ship v0.4.6" }
+        });
+        fs::write(
+            project_dir.join(format!("{session_id}.jsonl")),
+            format!("{session_line}\n"),
+        )
+        .unwrap();
+        fs::write(project_dir.join("memory/MEMORY.md"), "# Memory\n").unwrap();
+        fs::write(claude.join("plans/launch-plan.md"), "# Plan\n").unwrap();
+
+        let inv = inventory(&claude, &dir.path().join(".claude.json")).unwrap();
+        let session_rel = format!("projects/-repo/{session_id}.jsonl");
+        let repo_str = repo.canonicalize().unwrap().to_string_lossy().into_owned();
+        assert_eq!(
+            inv["memory_workspaces"]["projects/-repo/memory/MEMORY.md"].as_str(),
+            Some(repo_str.as_str())
+        );
+        assert_eq!(
+            inv["memory_sessions"]["projects/-repo/memory/MEMORY.md"][0].as_str(),
+            Some(session_rel.as_str())
+        );
+        assert_eq!(
+            inv["artifact_sessions"]["plans/launch-plan.md"][0].as_str(),
+            Some(session_rel.as_str())
+        );
+        assert_eq!(
+            inv["artifact_workspaces"]["plans/launch-plan.md"].as_str(),
+            Some(repo_str.as_str())
+        );
     }
 }

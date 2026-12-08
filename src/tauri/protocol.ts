@@ -10,6 +10,10 @@ export interface Inventory {
   memories: string[];
   configuration: string[];
   memory_sizes?: Record<string, number>;
+  memory_workspaces?: Record<string, string>;
+  memory_sessions?: Record<string, string[]>;
+  artifact_workspaces?: Record<string, string>;
+  artifact_sessions?: Record<string, string[]>;
   session_sizes?: Record<string, number>;
   workspace_object_sizes?: Record<string, number>;
   session_projects: { project: string | null; sessions: string[] }[];

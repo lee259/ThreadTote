@@ -360,4 +360,40 @@ describe("WorkspaceScope", () => {
     expect(screen.getByText("prompts/ship.md")).toBeTruthy();
     expect(screen.getByText("commands/deploy.md")).toBeTruthy();
   });
+
+  it("groups linked memories and plans under workspaces and organizes global artifacts by folder", async () => {
+    const user = userEvent.setup();
+    const onBatchToggleFiles = vi.fn();
+    const scopes = makeScopes();
+    scopes[1]!.inventory!.memories = ["projects/-repo/memory/MEMORY.md"];
+    scopes[1]!.selected.memories = ["projects/-repo/memory/MEMORY.md"];
+    scopes[1]!.inventory!.memory_workspaces = { "projects/-repo/memory/MEMORY.md": "/work/alpha-app" };
+    scopes[1]!.inventory!.memory_sessions = { "projects/-repo/memory/MEMORY.md": ["projects/beta/chat.jsonl"] };
+    scopes[1]!.inventory!.artifacts = ["plans/ship.md", "paste-cache/a1.txt", "paste-cache/a2.txt"];
+    scopes[1]!.selected.artifacts = ["plans/ship.md", "paste-cache/a1.txt", "paste-cache/a2.txt"];
+    scopes[1]!.inventory!.artifact_workspaces = { "plans/ship.md": "/work/alpha-app" };
+    scopes[1]!.inventory!.artifact_sessions = { "plans/ship.md": ["projects/beta/chat.jsonl"] };
+
+    render(<Harness agentScopes={scopes} onBatchToggleFiles={onBatchToggleFiles} />);
+
+    // Workspace alpha-app shows filter pills for Sessions, Workspace memories, and Linked plans & files
+    expect(screen.getByRole("button", { name: /^项目记忆 1$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^关联计划与附件 1$/ })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /^项目记忆 1$/ }));
+    expect(screen.getByText("MEMORY.md")).toBeTruthy();
+    expect(screen.getAllByText(/关联会话：/).length).toBeGreaterThan(0);
+
+    // Unlinked paste-cache remains under Global -> Files & outputs with folder filter pills
+    await user.click(screen.getByRole("tab", { name: "全局与选项" }));
+    await user.click(screen.getByRole("button", { name: /^附件和生成物 3$/ }));
+    await user.click(screen.getByRole("button", { name: /^剪贴板缓存 2$/ }));
+    await user.click(screen.getByRole("button", { name: "取消本组" }));
+    expect(onBatchToggleFiles).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ path: "paste-cache/a1.txt", category: "artifacts" }),
+        expect.objectContaining({ path: "paste-cache/a2.txt", category: "artifacts" }),
+      ]),
+      false,
+    );
+  });
 });
