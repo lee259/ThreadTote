@@ -3,7 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, Pick, RestoreReport, SavedBundle, SessionVerification, SyncReport, UpdateDownloadProgress, UpdateStatus } from "./protocol";
+import type { ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, Pick, RestoreProgress, RestoreReport, SavedBundle, SessionVerification, SyncReport, UpdateDownloadProgress, UpdateStatus } from "./protocol";
 
 const t = (message: string) => translate(currentLanguage(), message);
 const pickers: Record<Pick, () => Promise<string | null>> = {
@@ -58,7 +58,10 @@ export const desktop: Desktop = {
     const identity = await save({ title: t("Save the receiving private key"), defaultPath: "threadtote.key" });
     return identity ? invoke<{ identity: string; recipient: string }>("generate_key", { identity }) : null;
   },
-  restore: (bundle, identity, dest, approvedPlan, relinks, existingProject) => invoke<RestoreReport>("restore", { bundle, identity, dest, approvedPlan, relinks, existingProject }),
+  restore(bundle, identity, dest, approvedPlan, relinks, existingProject, onProgress) {
+    const progress = onProgress && new Channel<RestoreProgress>(onProgress);
+    return invoke<RestoreReport>("restore", { bundle, identity, dest, approvedPlan, relinks, existingProject, progress });
+  },
   openRestoredProject: (dest, index) => invoke<void>("open_restored_project", { dest, index }),
   loadRestoreReport: dest => invoke<RestoreReport>("load_restore_report", { dest }),
   manageConfiguration: (dest, action, approvedPlan) => invoke<ConfigurationPlan>("manage_configuration", { dest, action, approvedPlan }),

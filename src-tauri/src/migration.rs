@@ -684,19 +684,41 @@ pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) 
 }
 
 fn hash_copy(from: &mut impl Read, to: &mut impl Write) -> Result<(String, u64)> {
+    hash_copy_with_buffer(from, to, &mut vec![0; 128 * 1024], |_| {})
+}
+
+fn hash_copy_with_buffer(
+    from: &mut impl Read,
+    to: &mut impl Write,
+    buffer: &mut [u8],
+    mut on_bytes: impl FnMut(u64),
+) -> Result<(String, u64)> {
     let mut hash = Sha256::new();
-    let mut buffer = vec![0; 128 * 1024];
     let mut total = 0;
     loop {
-        let len = from.read(&mut buffer)?;
+        let len = from.read(buffer)?;
         if len == 0 {
             break;
         }
         hash.update(&buffer[..len]);
         to.write_all(&buffer[..len])?;
         total += len as u64;
+        on_bytes(len as u64);
     }
     Ok((format!("{:x}", hash.finalize()), total))
+}
+
+fn report_bytes(total: u64, mut on_percent: impl FnMut(u8)) -> impl FnMut(u64) {
+    let mut processed = 0u64;
+    let mut last = None;
+    move |bytes| {
+        processed = processed.saturating_add(bytes).min(total);
+        let percent = ((u128::from(processed) * 100) / u128::from(total.max(1))) as u8;
+        if last != Some(percent) {
+            on_percent(percent);
+            last = Some(percent);
+        }
+    }
 }
 
 fn parent(path: &Path) -> &Path {
@@ -1112,6 +1134,36 @@ pub fn restore_with_relinks(
     relinks: BTreeMap<String, PathBuf>,
     existing_project: Option<PathBuf>,
 ) -> Result<Value> {
+    restore_with_progress(
+        bundle,
+        key,
+        dest,
+        approved_plan,
+        relinks,
+        existing_project,
+        |_| {},
+    )
+}
+
+#[derive(Serialize)]
+#[serde(tag = "phase", rename_all = "snake_case")]
+pub enum RestoreProgress {
+    Reading { percent: u8 },
+    Opening,
+    Checking { agent: Agent, percent: u8 },
+    Workspace { agent: Agent },
+    Finishing,
+}
+
+pub fn restore_with_progress(
+    bundle: PathBuf,
+    key: Option<PathBuf>,
+    dest: PathBuf,
+    approved_plan: Option<&str>,
+    relinks: BTreeMap<String, PathBuf>,
+    existing_project: Option<PathBuf>,
+    mut progress: impl FnMut(RestoreProgress),
+) -> Result<Value> {
     let relinks = references::resolve_relinks(&relinks)?;
     let leaf = dest
         .file_name()
@@ -1122,22 +1174,45 @@ pub fn restore_with_relinks(
         return Err("The destination already exists. Choose a new folder.".into());
     }
     let bundle = bundle.canonicalize()?;
+    let mut source = fs::File::open(&bundle)?;
     let mut snapshot = tempfile()?;
-    let (digest, _) = hash_copy(&mut fs::File::open(&bundle)?, &mut snapshot)?;
+    let (digest, _) = {
+        let mut report = report_bytes(source.metadata()?.len(), |percent| {
+            progress(RestoreProgress::Reading { percent })
+        });
+        report(0);
+        hash_copy_with_buffer(&mut source, &mut snapshot, &mut vec![0; 128 * 1024], report)?
+    };
     snapshot.rewind()?;
+    progress(RestoreProgress::Opening);
     let mut reader = bundle::open(snapshot, key)?;
     if let Some(providers) = bundle_set::providers(&mut reader)? {
         if !relinks.is_empty() || existing_project.is_some() {
             return Err("Restore a combined bundle into a new folder without checkout links or attachment replacements.".into());
         }
-        return bundle_set::restore(reader, providers, dest, &bundle, &digest, approved_plan);
+        return bundle_set::restore(
+            reader,
+            providers,
+            dest,
+            &bundle,
+            &digest,
+            approved_plan,
+            &mut progress,
+        );
     }
     let linked = existing_project
         .as_deref()
         .map(|path| linked_project::inspect(path, &dest))
         .transpose()?;
     let plan_id = if let Some(project) = &linked {
-        plan_id(json!(["restore-linked-v1", bundle, dest, digest, relinks, project]))?
+        plan_id(json!([
+            "restore-linked-v1",
+            bundle,
+            dest,
+            digest,
+            relinks,
+            project
+        ]))?
     } else {
         plan_id(json!(["restore-v2", bundle, dest, digest, relinks]))?
     };
@@ -1146,9 +1221,13 @@ pub fn restore_with_relinks(
             "The bundle, restore destination, or linked checkout changed. Refresh the preview."
         } else {
             "The bundle or restore destination changed. Refresh the preview."
-        }.into());
+        }
+        .into());
     }
-    let stage = approved_plan.is_some().then(|| tempdir_in(&base)).transpose()?;
+    let stage = approved_plan
+        .is_some()
+        .then(|| tempdir_in(&base))
+        .transpose()?;
     let report = restore_member(
         reader,
         &dest,
@@ -1158,6 +1237,7 @@ pub fn restore_with_relinks(
         relinks,
         linked.as_ref(),
         None,
+        &mut progress,
     )?;
     if let Some(stage) = stage {
         publish_restore(&stage, &dest)?;
@@ -1174,34 +1254,39 @@ fn restore_member(
     relinks: BTreeMap<String, PathBuf>,
     linked: Option<&linked_project::Checkout>,
     expected: Option<Agent>,
+    progress: &mut dyn FnMut(RestoreProgress),
 ) -> Result<Value> {
     let mut preview_workspace = None;
     let VerifiedBundle {
         manifest,
         mut archive,
-    } = reader.verify(|manifest, path| {
-        if let Some(stage) = stage {
-            return Ok(Some(stage.path().to_path_buf()));
-        }
-        let workspace_entry = matches!(
-            path,
-            ["git" | "worktree", ..] | ["workspaces", _, "git", ..]
-        );
-        if manifest.agent != Agent::ClaudeCode || !workspace_entry || manifest.project.is_none() {
-            return Ok(None);
-        }
-        if preview_workspace.is_none()
-            && manifest
-                .files
-                .keys()
-                .any(|name| name.starts_with(claude::ORIGINAL))
-        {
-            preview_workspace = Some(tempdir_in(scratch_parent)?);
-        }
-        Ok(preview_workspace
-            .as_ref()
-            .map(|scratch| scratch.path().to_path_buf()))
-    })?;
+    } = reader.verify(
+        |manifest, path| {
+            if let Some(stage) = stage {
+                return Ok(Some(stage.path().to_path_buf()));
+            }
+            let workspace_entry = matches!(
+                path,
+                ["git" | "worktree", ..] | ["workspaces", _, "git", ..]
+            );
+            if manifest.agent != Agent::ClaudeCode || !workspace_entry || manifest.project.is_none()
+            {
+                return Ok(None);
+            }
+            if preview_workspace.is_none()
+                && manifest
+                    .files
+                    .keys()
+                    .any(|name| name.starts_with(claude::ORIGINAL))
+            {
+                preview_workspace = Some(tempdir_in(scratch_parent)?);
+            }
+            Ok(preview_workspace
+                .as_ref()
+                .map(|scratch| scratch.path().to_path_buf()))
+        },
+        |agent, percent| progress(RestoreProgress::Checking { agent, percent }),
+    )?;
     if expected.is_some_and(|agent| agent != manifest.agent) {
         return Err("A provider bundle does not match its listed provider.".into());
     }
@@ -1227,15 +1312,21 @@ fn restore_member(
     } else {
         None
     };
+    let workspace_stage = stage
+        .or(preview_workspace.as_ref())
+        .map(|stage| stage.path().canonicalize())
+        .transpose()?;
+    if let Some(root) = &workspace_stage {
+        if manifest.project.is_some() {
+            progress(RestoreProgress::Workspace {
+                agent: manifest.agent,
+            });
+        }
+        restore_workspaces(root, manifest.project.as_ref(), &manifest.workspaces)?;
+    }
+    progress(RestoreProgress::Finishing);
     let mut claude_sessions = Vec::new();
     let (native_candidates, archive_only) = if is_claude {
-        let workspace_stage = stage
-            .or(preview_workspace.as_ref())
-            .map(|stage| stage.path().canonicalize())
-            .transpose()?;
-        if let Some(root) = &workspace_stage {
-            restore_workspaces(root, manifest.project.as_ref(), &manifest.workspaces)?;
-        }
         claude_sessions = claude::plan(
             &mut archive,
             &manifest,
@@ -1328,13 +1419,6 @@ fn restore_member(
         report["codex_home"] = json!(codex_home);
     }
     if let Some(stage) = stage {
-        if !is_claude {
-            restore_workspaces(
-                stage.path(),
-                manifest.project.as_ref(),
-                &manifest.workspaces,
-            )?;
-        }
         let cwd = project_directory.as_deref().unwrap_or(dest);
         if is_claude {
             let stage_root = stage.path().canonicalize()?;

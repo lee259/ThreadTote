@@ -4,13 +4,14 @@ import { ClaudeProfile, ConfigurationPanel, LinkedCheckout, ReferenceList } from
 import { CopyCommand, MemoryPanel, SessionVerificationPanel, VerificationList } from "./RestoreVerification";
 import { DependencyPanel } from "./DependencyPanel";
 import { useLanguage } from "../i18n/i18n";
-import { Button } from "@mantine/core";
+import { Button, Progress } from "@mantine/core";
 import { useEffect, useRef } from "react";
 import { ProviderRestoreList } from "./ProviderRestoreList";
 import { RestoreSetup } from "./RestoreSetup";
 import * as stage from "../shared/MigrationStage.css";
 import * as workbench from "../shared/Workbench.css";
 import { pathName } from "../shared/format";
+import { agentName } from "../shared/agents";
 import {
   IconAlertTriangle,
   IconArrowRight,
@@ -21,13 +22,14 @@ import {
   IconRefresh,
   IconSync,
 } from "../shared/icons";
-import type { ReconnectionCheck, ConfigurationAction, ConfigurationPlan, MemoryVerification, RestoreReport, SessionVerification } from "../tauri/protocol";
+import type { ReconnectionCheck, ConfigurationAction, ConfigurationPlan, MemoryVerification, RestoreProgress, RestoreReport, SessionVerification } from "../tauri/protocol";
 
 export interface RestoreViewProps {
   paths: { bundle: string; identity: string; destination: string; project: string };
   bundleEncrypted: boolean;
   dragging: boolean;
   restorePreview?: RestoreReport;
+  restoreOperation?: { progress?: RestoreProgress };
   restoreError?: string;
   restored?: RestoreReport;
   configuration?: ConfigurationPlan;
@@ -65,6 +67,7 @@ export function RestoreView({
   bundleEncrypted,
   dragging,
   restorePreview,
+  restoreOperation,
   restoreError,
   restored,
   configuration,
@@ -176,7 +179,9 @@ export function RestoreView({
             </div>
           </header>
           <div className={styles.body}>
-            {!restored && !restorePreview && (
+            {restoreOperation ? (
+              <RestoreProgressPanel progress={restoreOperation.progress} />
+            ) : !restored && !restorePreview && (
               <div className={styles.content}>
                 <RestoreSetup
                   paths={paths} bundleEncrypted={bundleEncrypted} disabled={disabled} dragging={dragging}
@@ -390,5 +395,40 @@ export function RestoreView({
         </footer>
       )}
     </section>
+  );
+}
+
+function RestoreProgressPanel({ progress }: { progress?: RestoreProgress }) {
+  const { t } = useLanguage();
+  let label: string;
+  switch (progress?.phase) {
+    case "reading": label = t("Reading the migration bundle…"); break;
+    case "checking": label = t("Checking {0} files…", agentName(progress.agent)); break;
+    case "workspace": label = t("Rebuilding the {0} workspace…", agentName(progress.agent)); break;
+    case "finishing": label = t("Preparing the restore result…"); break;
+    default: label = t("Opening the migration bundle…");
+  }
+  const percent = progress && "percent" in progress ? progress.percent : undefined;
+  return (
+    <div className={styles.content}>
+      <div className={styles.progressStatus}>
+        <span role="status">{label}</span>
+        {percent !== undefined && <span aria-hidden="true">{percent}%</span>}
+      </div>
+      <Progress.Root
+        size={6}
+        transitionDuration={0}
+        role="progressbar"
+        aria-label={label}
+        aria-valuenow={percent}
+        classNames={{ root: styles.progressTrack, section: styles.progressFill }}
+      >
+        <Progress.Section
+          value={percent ?? 100}
+          animated={percent === undefined}
+          withAria={false}
+        />
+      </Progress.Root>
+    </div>
   );
 }

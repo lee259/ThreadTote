@@ -6,6 +6,7 @@ import type {
   ConfigurationPlan,
   MemoryVerification,
   ReconnectionCheck,
+  RestoreProgress,
   RestoreReport,
   SessionVerification,
 } from "../tauri/protocol";
@@ -27,6 +28,7 @@ interface RestoredState {
 
 type RestorePhase =
   | { status: "editing" }
+  | { status: "running"; progress?: RestoreProgress }
   | { status: "preview"; report: RestoreReport; request: RestoreRequest }
   | { status: "failed"; message: string }
   | RestoredState;
@@ -53,13 +55,6 @@ type RestoreFlowProps = Omit<RestoreViewProps,
 
 const editing: RestorePhase = { status: "editing" };
 const noRelinks: Record<string, string> = {};
-
-function requestRestore(request: RestoreRequest, plan?: string) {
-  const args = [request.bundle, request.identity, request.destination] as const;
-  if (request.project) return desktop.restore(...args, plan, request.links, request.project);
-  if (Object.keys(request.links).length) return desktop.restore(...args, plan, request.links);
-  return plan === undefined ? desktop.restore(...args) : desktop.restore(...args, plan);
-}
 
 export function useRestoreFlow({
   source, work, codexBin, rememberSyncDestination, notify,
@@ -96,6 +91,21 @@ export function useRestoreFlow({
     setSavedPhase({ source, phase: next });
   }
 
+  async function requestRestore(request: RestoreRequest, plan?: string) {
+    let active = true;
+    setPhase({ status: "running" });
+    try {
+      return await desktop.restore(
+        request.bundle, request.identity, request.destination, plan,
+        request.project || Object.keys(request.links).length ? request.links : undefined,
+        request.project || undefined,
+        progress => { if (active) setPhase({ status: "running", progress }); },
+      );
+    } finally {
+      active = false;
+    }
+  }
+
   function resetInputs() {
     setDestination("");
     setProjectSelection(undefined);
@@ -122,7 +132,6 @@ export function useRestoreFlow({
   }
 
   async function preview(links: Record<string, string>) {
-    setPhase(editing);
     const request: RestoreRequest = {
       ...paths,
       identity: source.bundle?.encrypted ? source.identity : undefined,
@@ -148,6 +157,7 @@ export function useRestoreFlow({
     paths,
     bundleEncrypted: source.bundle?.encrypted ?? false,
     restorePreview: previewReport,
+    restoreOperation: phase.status === "running" ? phase : undefined,
     restoreError: error,
     restored: restoredReport,
     configuration: restored?.configuration,
@@ -182,7 +192,6 @@ export function useRestoreFlow({
     onConfirm: () => {
       if (phase.status !== "preview") return;
       void work(t("Restoring the workspace…"), async () => {
-        setPhase(editing);
         showRestored(await requestRestore(phase.request, phase.report.plan_id));
       }, { onError: fail });
     },

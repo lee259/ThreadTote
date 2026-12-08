@@ -106,11 +106,17 @@ pub fn sync_with_options(
         reader = super::bundle_set::open_member(&mut reader, Agent::Codex)?;
     }
     let codex_destination = report["agent"] != "claude-code";
-    let bundle::VerifiedBundle { manifest, .. } = reader.verify(|manifest, path| {
-        let needed = matches!(path, ["original", group, ..] if SESSION_ROOTS.contains(group))
-            || options.merge_configuration && matches!(path, ["configuration", ..]);
-        Ok((codex_destination && manifest.agent == Agent::Codex && needed).then(|| input.clone()))
-    })?;
+    let bundle::VerifiedBundle { manifest, .. } = reader.verify(
+        |manifest, path| {
+            let needed = matches!(path, ["original", group, ..] if SESSION_ROOTS.contains(group))
+                || options.merge_configuration && matches!(path, ["configuration", ..]);
+            Ok(
+                (codex_destination && manifest.agent == Agent::Codex && needed)
+                    .then(|| input.clone()),
+            )
+        },
+        |_, _| {},
+    )?;
     if manifest.agent != Agent::Codex || !codex_destination {
         return Err("Session sync currently supports Codex restores and bundles".into());
     }

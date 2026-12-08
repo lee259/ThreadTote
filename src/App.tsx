@@ -285,7 +285,7 @@ export function App() {
           </button>
           {updateNotice && <VisuallyHidden id="update-notice" role="status">{updateNotice}</VisuallyHidden>}
         </header>
-        {busy && (
+        {busy && !(view === "restore" && restore.viewProps.restoreOperation) && (
           <div className="floating-status" role="status" aria-live="polite">
             <span className="spinner" aria-hidden="true" />
             <span>{busy}</span>

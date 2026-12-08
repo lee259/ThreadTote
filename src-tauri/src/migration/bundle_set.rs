@@ -2,7 +2,7 @@ use super::{
     bundle, export, load_restore_report, parent, plan_id, preview_export, publish_restore,
     restore_member, verify_provider,
 };
-use super::{Agent, Result, Roots, Selection};
+use super::{Agent, RestoreProgress, Result, Roots, Selection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -187,6 +187,7 @@ pub(super) fn restore(
     source: &Path,
     digest: &str,
     approval: Option<&str>,
+    progress: &mut dyn FnMut(RestoreProgress),
 ) -> Result<Value> {
     let id = plan_id(json!(["restore-provider-set-v1", source, dest, digest]))?;
     if approval.is_some_and(|approved| approved != id) {
@@ -198,6 +199,7 @@ pub(super) fn restore(
         .transpose()?;
     let mut reports = Vec::new();
     for agent in providers {
+        progress(RestoreProgress::Opening);
         let member_stage = stage
             .as_ref()
             .map(|root| tempdir_in(root.path()))
@@ -211,6 +213,7 @@ pub(super) fn restore(
             BTreeMap::new(),
             None,
             Some(agent),
+            progress,
         )?;
         if let (Some(root), Some(member_stage)) = (&stage, member_stage) {
             publish_restore(&member_stage, &root.path().join(slug(agent)))?;

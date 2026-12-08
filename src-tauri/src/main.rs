@@ -179,10 +179,26 @@ async fn restore(
     approved_plan: Option<String>,
     relinks: Option<std::collections::BTreeMap<String, PathBuf>>,
     existing_project: Option<PathBuf>,
+    progress: Option<tauri::ipc::JavaScriptChannelId>,
+    webview: tauri::Webview,
 ) -> Result<Value, String> {
-    work(move || migration::restore_with_relinks(
-        bundle, identity, dest, approved_plan.as_deref(), relinks.unwrap_or_default(), existing_project,
-    )).await
+    let progress = progress.map(|id| id.channel_on(webview));
+    work(move || {
+        migration::restore_with_progress(
+            bundle,
+            identity,
+            dest,
+            approved_plan.as_deref(),
+            relinks.unwrap_or_default(),
+            existing_project,
+            |event| {
+                if let Some(channel) = &progress {
+                    let _ = channel.send(event);
+                }
+            },
+        )
+    })
+    .await
 }
 
 #[tauri::command]

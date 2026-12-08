@@ -64,6 +64,17 @@ export const content = style({
   },
 });
 
+export const progressStatus = style({
+  display: "flex",
+  justifyContent: "space-between",
+  gap: 12,
+  color: theme.text.secondary,
+  fontSize: 13,
+  fontVariantNumeric: "tabular-nums",
+});
+export const progressTrack = style({ backgroundColor: theme.border.subtle });
+export const progressFill = style({ backgroundColor: theme.accent.base });
+
 export const setupRow = style({
   display: "flex", alignItems: "center", flexWrap: "wrap", gap: 10, padding: 12,
   selectors: { "& + &": { borderTop: `1px solid ${theme.border.subtle}` } },

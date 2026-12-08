@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ConfigurationPlan, Desktop, RestoreReport, SyncReport, UpdateDownloadProgress } from "./tauri/protocol";
+import type { ConfigurationPlan, Desktop, RestoreProgress, RestoreReport, SyncReport, UpdateDownloadProgress } from "./tauri/protocol";
 import { DesktopApp } from "./App";
 import { desktop } from "./tauri/native";
 
@@ -152,7 +152,18 @@ describe("桌面迁移", () => {
       plan_id: "restore", selected_files: ["claude/CLAUDE.md"] };
     const restored = { plan_id: "restore", destination: "/tmp/received", selected_files: [],
       providers: [codexRestore, claudeRestore] };
-    api.restore.mockResolvedValue(restored);
+    let reportProgress: (progress: RestoreProgress) => void = () => {};
+    let finishPreview: () => void = () => {};
+    let finishRestore: () => void = () => {};
+    api.restore
+      .mockImplementationOnce((...args) => {
+        reportProgress = progress => args[6]?.(progress);
+        return new Promise(resolve => { finishPreview = () => resolve(restored); });
+      })
+      .mockImplementationOnce((...args) => {
+        reportProgress = progress => args[6]?.(progress);
+        return new Promise(resolve => { finishRestore = () => resolve(restored); });
+      });
     api.loadRestoreReport
       .mockRejectedValueOnce(new Error("Provider report temporarily unavailable"))
       .mockResolvedValueOnce(claudeRestore)
@@ -186,11 +197,22 @@ describe("桌面迁移", () => {
     await screen.findByText("both.zip");
     await user.click(screen.getByRole("button", { name: "设置位置" }));
     await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
+    await act(async () => reportProgress({ phase: "reading", percent: 25 }));
+    expect(screen.getByRole("progressbar", { name: "正在读取搬家包" }).getAttribute("aria-valuenow")).toBe("25");
+    await act(async () => finishPreview());
     const route = within(await screen.findByRole("complementary", { name: "恢复目录" }));
     expect(route.getByText("both.zip")).toBeTruthy();
     expect(route.getByText("/tmp/received")).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: "确认恢复" }));
+    expect(screen.getByRole("progressbar", { name: "正在打开搬家包" }).getAttribute("aria-valuenow")).toBeNull();
+    await act(async () => reportProgress({ phase: "checking", agent: "claude-code", percent: 42 }));
+    expect(screen.getByRole("progressbar", { name: "正在校验 Claude Code 文件" }).getAttribute("aria-valuenow")).toBe("42");
+    await act(async () => reportProgress({ phase: "workspace", agent: "claude-code" }));
+    expect(screen.getByRole("progressbar", { name: "正在重建 Claude Code 工作区" }).getAttribute("aria-valuenow")).toBeNull();
+    await act(async () => finishRestore());
     await screen.findByRole("heading", { name: "恢复完成" });
+    await act(async () => reportProgress({ phase: "finishing" }));
+    expect(screen.queryByRole("progressbar")).toBeNull();
     await user.click(screen.getByRole("button", { name: "查看 Claude Code 恢复结果" }));
     await screen.findByText(/Provider report temporarily unavailable/);
     expect(screen.getByRole("button", { name: "查看 Codex 恢复结果" })).toBeTruthy();
@@ -354,9 +376,9 @@ describe("桌面迁移", () => {
     await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
     expect(await screen.findByText("来源项目的文件和改动保存在 /tmp/restored/project。")).toBeTruthy();
     expect(screen.getByRole("list", { name: "目标仓库保留的本地改动" }).textContent).toContain("M  tracked.txt");
-    expect(api.restore).toHaveBeenLastCalledWith("/tmp/move.zip", undefined, "/tmp/restored", undefined, {}, "/work/existing");
+    expect(api.restore).toHaveBeenLastCalledWith("/tmp/move.zip", undefined, "/tmp/restored", undefined, {}, "/work/existing", expect.any(Function));
     await user.click(screen.getByRole("button", { name: "确认恢复" }));
-    expect(api.restore).toHaveBeenLastCalledWith("/tmp/move.zip", undefined, "/tmp/restored", "linked-plan", {}, "/work/existing");
+    expect(api.restore).toHaveBeenLastCalledWith("/tmp/move.zip", undefined, "/tmp/restored", "linked-plan", {}, "/work/existing", expect.any(Function));
   });
 
   it("重绑缺失文件后携带新计划恢复，再单独确认配置启用", async () => {
@@ -385,7 +407,7 @@ describe("桌面迁移", () => {
     await user.click(await screen.findByRole("button", { name: "重新关联文件" }));
     await screen.findByText(target);
     await user.click(screen.getByRole("button", { name: "确认恢复" }));
-    expect(api.restore).toHaveBeenLastCalledWith("/tmp/workspaces.zip", undefined, "/tmp/restored", "relinked", { [source]: target });
+    expect(api.restore).toHaveBeenLastCalledWith("/tmp/workspaces.zip", undefined, "/tmp/restored", "relinked", { [source]: target }, undefined, expect.any(Function));
     await user.click(await screen.findByText("高级恢复详情"));
     await user.click(screen.getByRole("button", { name: "预览启用" }));
     expect(api.manageConfiguration).toHaveBeenLastCalledWith("/tmp/restored", "activate", undefined);
@@ -1027,7 +1049,7 @@ describe("桌面迁移", () => {
     await user.click(screen.getByRole("button", { name: "设置位置" }));
     await user.click(screen.getByRole("button", { name: "预览恢复内容" }));
     await user.click(await screen.findByRole("button", { name: "确认恢复" }));
-    expect(api.restore).toHaveBeenLastCalledWith("/tmp/second.zip", undefined, "/tmp/new-folder", "new-plan");
+    expect(api.restore).toHaveBeenLastCalledWith("/tmp/second.zip", undefined, "/tmp/new-folder", "new-plan", undefined, undefined, expect.any(Function));
   });
 
   it("较早的原生交接读回应答晚到时，保留更新的包", async () => {
@@ -1104,8 +1126,8 @@ describe("桌面迁移", () => {
       undefined,
     );
     expect(api.restore.mock.calls).toEqual([
-      ["/tmp/move.zip", undefined, "/tmp/restored"],
-      ["/tmp/move.zip", undefined, "/tmp/restored", "restore-plan"],
+      ["/tmp/move.zip", undefined, "/tmp/restored", undefined, undefined, undefined, expect.any(Function)],
+      ["/tmp/move.zip", undefined, "/tmp/restored", "restore-plan", undefined, undefined, expect.any(Function)],
     ]);
   });
 

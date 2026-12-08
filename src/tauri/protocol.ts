@@ -206,6 +206,13 @@ export type UpdateDownloadProgress =
   | { phase: "installing" }
   | { phase: "downloading"; percent: number | null };
 
+export type RestoreProgress =
+  | { phase: "reading"; percent: number }
+  | { phase: "opening" }
+  | { phase: "checking"; agent: Agent; percent: number }
+  | { phase: "workspace"; agent: Agent }
+  | { phase: "finishing" };
+
 export type BundleDrag =
   | { type: "enter" | "drop"; paths: string[] }
   | { type: "leave" };
@@ -226,7 +233,7 @@ export interface Desktop {
   saveExportSet(selections: Selection[], approvedPlan: string, recipient?: string): Promise<SavedBundle | null>;
   generateKey(): Promise<{ identity: string; recipient: string } | null>;
   bundleEncrypted(bundle: string): Promise<boolean>;
-  restore(bundle: string, identity: string | undefined, dest: string, approvedPlan?: string, relinks?: Record<string, string>, existingProject?: string): Promise<RestoreReport>;
+  restore(bundle: string, identity: string | undefined, dest: string, approvedPlan?: string, relinks?: Record<string, string>, existingProject?: string, onProgress?: (progress: RestoreProgress) => void): Promise<RestoreReport>;
   openRestoredProject(dest: string, index?: number): Promise<void>;
   loadRestoreReport(dest: string): Promise<RestoreReport>;
   manageConfiguration(dest: string, action: ConfigurationAction, plan?: string): Promise<ConfigurationPlan>;

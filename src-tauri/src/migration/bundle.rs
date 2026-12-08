@@ -1,8 +1,8 @@
 //! Migration bundle codecs, integrity checks, and publication.
 use super::{
-    claude, configuration, hash_copy, is_rollout, memory, parent, parts, references,
-    split_absolute, validate_names, workspace::Project, Agent, Result, ARTIFACT_ROOTS,
-    CODEX_ARCHIVE_ONLY_FORMAT, SESSION_ROOTS,
+    claude, configuration, hash_copy, hash_copy_with_buffer, is_rollout, memory, parent, parts,
+    references, report_bytes, split_absolute, validate_names, workspace::Project, Agent, Result,
+    ARTIFACT_ROOTS, CODEX_ARCHIVE_ONLY_FORMAT, SESSION_ROOTS,
 };
 use age::{secrecy::ExposeSecret, x25519};
 use serde::{Deserialize, Serialize};
@@ -233,6 +233,7 @@ impl BundleReader {
     pub(super) fn verify(
         self,
         mut stage_for: impl FnMut(&Manifest, &[&str]) -> Result<Option<PathBuf>>,
+        mut progress: impl FnMut(Agent, u8),
     ) -> Result<VerifiedBundle> {
         let mut archive = self.0;
         let header = archive.by_name("manifest.json")?;
@@ -265,6 +266,13 @@ impl BundleReader {
         if archive.len() != manifest.files.len() + 1 {
             return Err("The bundle contains unlisted or duplicate objects".into());
         }
+        let total = manifest
+            .files
+            .values()
+            .fold(0u64, |total, entry| total.saturating_add(entry.bytes));
+        let mut report = report_bytes(total, |percent| progress(manifest.agent, percent));
+        report(0);
+        let mut buffer = vec![0; 128 * 1024];
         for (index, (name, entry)) in manifest.files.iter().enumerate() {
             let path = parts(name)?;
             let codex = manifest.agent == Agent::Codex;
@@ -321,14 +329,15 @@ impl BundleReader {
                     use std::os::unix::fs::PermissionsExt;
                     out.set_permissions(fs::Permissions::from_mode(entry.mode))?;
                 }
-                hash_copy(&mut data, &mut out)?
+                hash_copy_with_buffer(&mut data, &mut out, &mut buffer, &mut report)?
             } else {
-                hash_copy(&mut data, &mut io::sink())?
+                hash_copy_with_buffer(&mut data, &mut io::sink(), &mut buffer, &mut report)?
             };
             if checksum != entry.sha256 || bytes != entry.bytes {
                 return Err(format!("File integrity check failed: {name}").into());
             }
         }
+        drop(report);
         Ok(VerifiedBundle { archive, manifest })
     }
 }
