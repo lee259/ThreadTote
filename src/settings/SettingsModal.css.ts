@@ -9,7 +9,7 @@ export const overlay = style({
   alignItems: "center",
   justifyContent: "center",
   padding: 24,
-  background: `color-mix(in srgb, ${theme.text.primary} 24%, transparent)`,
+  background: "color-mix(in srgb, var(--mantine-color-black) 42%, transparent)",
   backdropFilter: "blur(6px)",
   WebkitBackdropFilter: "blur(6px)",
 });
