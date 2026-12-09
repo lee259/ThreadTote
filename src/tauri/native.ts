@@ -83,4 +83,16 @@ export const desktop: Desktop = {
   runAutoSync: direction => invoke<AutoSyncReport>("run_auto_sync", { direction }),
   installClaudeSyncHook: options => invoke<{ settings_path: string; installed: boolean }>("install_claude_sync_hook", options ?? {}),
   installCodexSyncHook: options => invoke<{ settings_path: string; installed: boolean }>("install_codex_sync_hook", options ?? {}),
+  testAutoSyncConnection: config => invoke("test_auto_sync_connection", { config }),
+  getAutoSyncHistory: limit => invoke("get_auto_sync_history", { limit }),
+  resolveAutoSyncConflict: options => invoke("resolve_auto_sync_conflict", {
+    deviceId: options.device_id,
+    agent: options.agent,
+    category: options.category,
+    relativePath: options.relative_path,
+    resolution: options.resolution,
+  }),
+  getAutoSyncScheduler: () => invoke("get_auto_sync_scheduler"),
+  installAutoSyncScheduler: config => invoke("install_auto_sync_scheduler", { config }),
+  uninstallAutoSyncScheduler: () => invoke("uninstall_auto_sync_scheduler"),
 };

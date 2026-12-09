@@ -2,12 +2,13 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
-#[cfg(all(unix, feature = "cli"))]
+#[cfg(feature = "cli")]
 use std::{
     fs::File,
     io::{self, Read, Seek},
-    process::Stdio,
 };
+#[cfg(all(unix, feature = "cli"))]
+use std::process::Stdio;
 use tempfile::NamedTempFile;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -59,9 +60,22 @@ struct Link {
     href: String,
 }
 
-fn select(
+fn platform_asset_name(version: &Version) -> Option<String> {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Some(format!("threadtote-{version}-macos-arm64.tar.gz"))
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some(format!("threadtote-{version}-linux-x64.tar.gz"))
+    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        Some(format!("threadtote-{version}-windows-x64.zip"))
+    } else {
+        None
+    }
+}
+
+fn select_for_asset(
     current: &Version,
     feed: Feed,
+    make_asset: impl Fn(&Version) -> String,
     has_asset: impl Fn(&str) -> Result<bool>,
 ) -> Result<Status> {
     let current_version = current.to_string();
@@ -82,7 +96,7 @@ fn select(
         return Ok(Status::Current { current_version });
     };
 
-    let asset_name = format!("threadtote-{version}-macos-arm64.tar.gz");
+    let asset_name = make_asset(&version);
     let base = format!("{RELEASES_PAGE}/download/v{version}");
     let version = version.to_string();
     if !has_asset(&format!("{base}/{asset_name}"))? || !has_asset(&format!("{base}/{CHECKSUMS}"))? {
@@ -100,21 +114,27 @@ fn select(
 
 pub fn check() -> Result<Status> {
     let current = Version::parse(env!("CARGO_PKG_VERSION"))?;
-    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    if platform_asset_name(&current).is_none() {
         return Ok(Status::Unsupported {
             current_version: current.to_string(),
         });
     }
     let feed = quick_xml::de::from_reader(get_metadata(RELEASES_FEED)?.as_slice())?;
-    select(&current, feed, asset_exists)
+    select_for_asset(
+        &current,
+        feed,
+        |v| platform_asset_name(v).unwrap_or_default(),
+        asset_exists,
+    )
 }
 
 fn asset_exists(url: &str) -> Result<bool> {
+    let null_sink = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let response = curl(url, MAX_PACKAGE_BYTES)
         .args([
             "--head",
             "--output",
-            "/dev/null",
+            null_sink,
             "--write-out",
             "%{http_code}",
         ])
@@ -129,7 +149,14 @@ fn asset_exists(url: &str) -> Result<bool> {
 }
 
 fn curl(url: &str, max_bytes: u64) -> Command {
-    let mut command = Command::new("/usr/bin/curl");
+    let bin = if cfg!(target_os = "macos") {
+        "/usr/bin/curl"
+    } else if cfg!(windows) {
+        "curl.exe"
+    } else {
+        "curl"
+    };
+    let mut command = Command::new(bin);
     command.args([
         "-q",
         "--fail",
@@ -204,16 +231,23 @@ fn verify_package(path: &Path, digest: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(unix, feature = "cli"))]
+#[cfg(feature = "cli")]
 pub fn apply_cli() -> Result<serde_json::Value> {
     let report = check()?;
     let Status::Available(offer) = report else {
         return Ok(serde_json::to_value(report)?);
     };
     let executable = std::env::current_exe()?;
-    if executable.file_name().and_then(|name| name.to_str()) != Some("threadtote")
-        || !fs::symlink_metadata(&executable)?.is_file()
-    {
+    let expected_name = if cfg!(windows) {
+        "threadtote.exe"
+    } else {
+        "threadtote"
+    };
+    let matches_name = executable
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(expected_name));
+    if !matches_name || !fs::symlink_metadata(&executable)?.is_file() {
         return Err("Use a standalone threadtote executable to apply this update.".into());
     }
     let directory = executable
@@ -248,6 +282,7 @@ fn replace_cli(package: &Path, executable: &Path) -> Result<()> {
     binary
         .as_file()
         .set_permissions(fs::Permissions::from_mode(0o755))?;
+    #[cfg(target_os = "macos")]
     if !Command::new("/usr/bin/codesign")
         .args(["--verify", "--strict"])
         .arg(binary.path())
@@ -264,7 +299,12 @@ fn replace_cli(package: &Path, executable: &Path) -> Result<()> {
 
 #[cfg(all(unix, feature = "cli"))]
 fn extract_cli(package: &Path, binary: &mut File) -> Result<()> {
-    let mut child = Command::new("/usr/bin/tar")
+    let tar_bin = if cfg!(target_os = "macos") {
+        "/usr/bin/tar"
+    } else {
+        "tar"
+    };
+    let mut child = Command::new(tar_bin)
         .args(["-xOzf"])
         .arg(package)
         .arg("threadtote")
@@ -281,13 +321,59 @@ fn extract_cli(package: &Path, binary: &mut File) -> Result<()> {
     let mut header = [0; 8];
     binary.rewind()?;
     binary.read_exact(&mut header)?;
+    #[cfg(target_os = "macos")]
     if header != [0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01] {
         return Err("The CLI update archive does not contain an arm64 macOS executable.".into());
+    }
+    #[cfg(target_os = "linux")]
+    if &header[..4] != b"\x7fELF" {
+        return Err("The CLI update archive does not contain a Linux ELF executable.".into());
     }
     Ok(())
 }
 
-#[cfg(not(all(unix, feature = "cli")))]
+#[cfg(all(windows, feature = "cli"))]
+fn replace_cli(package: &Path, executable: &Path) -> Result<()> {
+    let directory = executable
+        .parent()
+        .ok_or("Could not locate the CLI installation folder.")?;
+    let mut binary = NamedTempFile::new_in(directory)?;
+    extract_cli_zip(package, binary.as_file_mut())?;
+    binary.as_file().sync_all()?;
+    let backup = executable.with_extension("exe.old");
+    let _ = fs::remove_file(&backup);
+    if executable.exists() {
+        fs::rename(executable, &backup)?;
+    }
+    if let Err(error) = binary.persist(executable) {
+        let _ = fs::rename(&backup, executable);
+        return Err(Box::new(error.error));
+    }
+    let _ = fs::remove_file(&backup);
+    Ok(())
+}
+
+#[cfg(all(windows, feature = "cli"))]
+fn extract_cli_zip(package: &Path, binary: &mut File) -> Result<()> {
+    let file = File::open(package)?;
+    let mut archive = zip::ZipArchive::new(file)?;
+    let mut entry = archive
+        .by_name("threadtote.exe")
+        .map_err(|_| "The CLI update zip does not contain threadtote.exe.")?;
+    let written = io::copy(&mut entry.take(MAX_PACKAGE_BYTES + 1), binary)?;
+    if written < 32 || written > MAX_PACKAGE_BYTES {
+        return Err("The CLI update zip does not contain a usable executable.".into());
+    }
+    let mut header = [0; 2];
+    binary.rewind()?;
+    binary.read_exact(&mut header)?;
+    if &header != b"MZ" {
+        return Err("The CLI update archive does not contain a Windows executable.".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "cli"))]
 pub fn apply_cli() -> Result<serde_json::Value> {
     Ok(serde_json::to_value(check()?)?)
 }
@@ -312,11 +398,13 @@ mod tests {
     #[test]
     fn picks_the_highest_published_version_and_the_requested_artifact() {
         let current = Version::parse("0.2.0").unwrap();
+        let make_asset = |v: &Version| format!("threadtote-{v}-macos-arm64.tar.gz");
         let asset_name = "threadtote-0.10.0-macos-arm64.tar.gz";
         let has_cli = |url: &str| Ok(url.ends_with(asset_name) || url.ends_with(CHECKSUMS));
-        let status = select(
+        let status = select_for_asset(
             &current,
             feed(&["v0.9.0", "v0.10.0", "v2.0.0-beta.1"]),
+            make_asset,
             has_cli,
         )
         .unwrap();
@@ -329,14 +417,14 @@ mod tests {
             })
         );
         assert_eq!(
-            select(&current, feed(&["v0.10.0"]), |_| Ok(false)).unwrap(),
+            select_for_asset(&current, feed(&["v0.10.0"]), make_asset, |_| Ok(false)).unwrap(),
             Status::Unavailable {
                 current_version: "0.2.0".into(),
                 version: "0.10.0".into()
             }
         );
         assert_eq!(
-            select(&current, feed(&["v0.2.0", "v0.1.0"]), has_cli).unwrap(),
+            select_for_asset(&current, feed(&["v0.2.0", "v0.1.0"]), make_asset, has_cli).unwrap(),
             Status::Current {
                 current_version: "0.2.0".into()
             }
@@ -354,7 +442,13 @@ mod tests {
                 </feed>"#
             );
             let feed = quick_xml::de::from_str(&xml).unwrap();
-            let status = select(&Version::parse("0.2.0").unwrap(), feed, |_| Ok(true)).unwrap();
+            let status = select_for_asset(
+                &Version::parse("0.2.0").unwrap(),
+                feed,
+                |v| format!("threadtote-{v}-macos-arm64.tar.gz"),
+                |_| Ok(true),
+            )
+            .unwrap();
 
             assert_eq!(
                 status,

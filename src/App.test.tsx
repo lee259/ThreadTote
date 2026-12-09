@@ -44,6 +44,12 @@ vi.mock("./tauri/native", () => ({
     runAutoSync: vi.fn(),
     installClaudeSyncHook: vi.fn(),
     installCodexSyncHook: vi.fn(),
+    testAutoSyncConnection: vi.fn().mockResolvedValue({ ok: true, transport: "git", detail: "Connected", remote_devices: [] }),
+    getAutoSyncHistory: vi.fn().mockResolvedValue({ history: [], pending_conflicts: [] }),
+    resolveAutoSyncConflict: vi.fn().mockResolvedValue({ resolved: true, resolution: "keep_local", local_path: "", remaining_conflicts: [] }),
+    getAutoSyncScheduler: vi.fn().mockResolvedValue({ supported: true, installed: false, backend: "launchd", detail: "" }),
+    installAutoSyncScheduler: vi.fn().mockResolvedValue({ supported: true, installed: true, backend: "launchd", detail: "" }),
+    uninstallAutoSyncScheduler: vi.fn().mockResolvedValue({ supported: true, installed: false, backend: "launchd", detail: "" }),
   },
 }));
 const api = vi.mocked(desktop);

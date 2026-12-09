@@ -332,6 +332,53 @@ export interface AutoSyncReport {
   hooks_ran: HookRunRecord[];
 }
 
+export interface AutoSyncHistoryEntry {
+  timestamp: number;
+  direction: "both" | "push" | "pull";
+  device_id: string;
+  pushed_added: number;
+  pushed_updated: number;
+  pushed_removed: number;
+  pushed_unchanged: number;
+  pulled_new: number;
+  pulled_updated: number;
+  pulled_skipped: number;
+  conflicts: AutoSyncConflict[];
+  backup_directory?: string | null;
+  error?: string | null;
+}
+
+export interface AutoSyncHistoryResponse {
+  history: AutoSyncHistoryEntry[];
+  pending_conflicts: AutoSyncConflict[];
+}
+
+export interface AutoSyncConnectionTest {
+  ok: boolean;
+  transport: string;
+  detail: string;
+  remote_devices: string[];
+}
+
+export type AutoSyncConflictResolution = "keep_local" | "use_remote";
+
+export interface AutoSyncConflictResolveResult {
+  resolved: boolean;
+  resolution: AutoSyncConflictResolution;
+  local_path: string;
+  backup_path?: string | null;
+  remaining_conflicts: AutoSyncConflict[];
+}
+
+export interface AutoSyncSchedulerStatus {
+  supported: boolean;
+  installed: boolean;
+  backend: string;
+  target_path?: string | null;
+  cli_path?: string | null;
+  detail: string;
+}
+
 export interface Desktop {
   inventory(agent?: Agent): Promise<Inventory>;
   onBundleOpened(notify: () => void): Promise<() => void>;
@@ -369,4 +416,16 @@ export interface Desktop {
   runAutoSync(direction?: "both" | "push" | "pull"): Promise<AutoSyncReport>;
   installClaudeSyncHook(options?: { bin?: string; event?: string; command?: string }): Promise<{ settings_path: string; installed: boolean }>;
   installCodexSyncHook(options?: { bin?: string; event?: string; command?: string }): Promise<{ settings_path: string; installed: boolean }>;
+  testAutoSyncConnection(config?: AutoSyncConfig): Promise<AutoSyncConnectionTest>;
+  getAutoSyncHistory(limit?: number): Promise<AutoSyncHistoryResponse>;
+  resolveAutoSyncConflict(options: {
+    device_id: string;
+    agent: Agent;
+    category: string;
+    relative_path: string;
+    resolution: AutoSyncConflictResolution;
+  }): Promise<AutoSyncConflictResolveResult>;
+  getAutoSyncScheduler(): Promise<AutoSyncSchedulerStatus>;
+  installAutoSyncScheduler(config?: AutoSyncConfig): Promise<AutoSyncSchedulerStatus>;
+  uninstallAutoSyncScheduler(): Promise<AutoSyncSchedulerStatus>;
 }

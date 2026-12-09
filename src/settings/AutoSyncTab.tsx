@@ -2,7 +2,15 @@ import { Button, NativeSelect, NumberInput, SegmentedControl, Switch, TextInput 
 import { useEffect, useEffectEvent, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { desktop } from "../tauri/native";
-import type { AutoSyncConfig, AutoSyncReport, SyncSchedule } from "../tauri/protocol";
+import type {
+  AutoSyncConfig,
+  AutoSyncConflict,
+  AutoSyncConflictResolution,
+  AutoSyncHistoryEntry,
+  AutoSyncSchedulerStatus,
+  SyncSchedule,
+} from "../tauri/protocol";
+import { AutoSyncExtras } from "./AutoSyncExtras";
 import * as styles from "./SettingsModal.css";
 
 const WEEKDAYS = [
@@ -39,7 +47,9 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   const [config, setConfig] = useState<AutoSyncConfig | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ text: string; error?: boolean }>();
-  const [lastReport, setLastReport] = useState<AutoSyncReport>();
+  const [history, setHistory] = useState<AutoSyncHistoryEntry[]>([]);
+  const [pendingConflicts, setPendingConflicts] = useState<AutoSyncConflict[]>([]);
+  const [scheduler, setScheduler] = useState<AutoSyncSchedulerStatus>();
   const [agentHookEvent, setAgentHookEvent] = useState("Stop");
   const [agentHookCommand, setAgentHookCommand] = useState("threadtote auto-sync run --push-only >/dev/null 2>&1 &");
   const [gitMemory, setGitMemory] = useState({ repo_url: "", branch: "main", local_clone: "" });
@@ -66,6 +76,14 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
     }).catch(error => {
       if (active) reportLoadError(error);
     });
+    void desktop.getAutoSyncHistory?.(10)?.then(res => {
+      if (!active || !res) return;
+      setHistory(res.history);
+      setPendingConflicts(res.pending_conflicts);
+    }).catch(() => {});
+    void desktop.getAutoSyncScheduler?.()?.then(res => {
+      if (active && res) setScheduler(res);
+    }).catch(() => {});
     return () => { active = false; };
   }, []);
 
@@ -145,7 +163,13 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
       setConfig(saved.config);
       onConfigSaved?.(saved.config);
       const report = await desktop.runAutoSync("both");
-      setLastReport(report);
+      const nextHist = await desktop.getAutoSyncHistory?.(10)?.catch(() => undefined);
+      if (nextHist) {
+        setHistory(nextHist.history);
+        setPendingConflicts(nextHist.pending_conflicts);
+      } else {
+        setPendingConflicts(report.conflicts);
+      }
       if (report.conflicts.length > 0) {
         setStatus({ text: t("Auto-sync finished with {0} conflicts (local files preserved).", report.conflicts.length), error: true });
       } else {
@@ -160,6 +184,76 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
           ),
         });
       }
+    } catch (error) {
+      setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function testConnection() {
+    if (!config) return;
+    setBusy(true);
+    setStatus(undefined);
+    try {
+      const res = await desktop.testAutoSyncConnection(config);
+      setStatus({ text: res.detail });
+    } catch (error) {
+      setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function installScheduler() {
+    if (!config) return;
+    setBusy(true);
+    setStatus(undefined);
+    try {
+      const saved = await desktop.saveAutoSyncConfig(config);
+      setConfig(saved.config);
+      onConfigSaved?.(saved.config);
+      const next = await desktop.installAutoSyncScheduler(saved.config);
+      setScheduler(next);
+      setStatus({ text: t("Background sync task installed ({0}).", next.backend) });
+    } catch (error) {
+      setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function uninstallScheduler() {
+    setBusy(true);
+    setStatus(undefined);
+    try {
+      const next = await desktop.uninstallAutoSyncScheduler();
+      setScheduler(next);
+      setStatus({ text: t("Background sync task removed.") });
+    } catch (error) {
+      setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resolveConflict(conflict: AutoSyncConflict, resolution: AutoSyncConflictResolution) {
+    setBusy(true);
+    setStatus(undefined);
+    try {
+      const res = await desktop.resolveAutoSyncConflict({
+        device_id: conflict.device_id,
+        agent: conflict.agent,
+        category: conflict.category,
+        relative_path: conflict.relative_path,
+        resolution,
+      });
+      setPendingConflicts(res.remaining_conflicts);
+      setStatus({
+        text: resolution === "use_remote"
+          ? t("Applied remote copy for {0} (local copy backed up).", conflict.relative_path)
+          : t("Kept local copy for {0}.", conflict.relative_path),
+      });
     } catch (error) {
       setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
     } finally {
@@ -433,6 +527,9 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
               <Button size="xs" variant="default" disabled={controlsDisabled} onClick={() => void save()}>
                 {t("Save settings")}
               </Button>
+              <Button size="xs" variant="default" disabled={controlsDisabled} onClick={() => void testConnection()}>
+                {t("Test connection")}
+              </Button>
               <Button size="xs" disabled={controlsDisabled} onClick={() => void syncNow()}>
                 {busy ? t("Syncing…") : t("Sync now")}
               </Button>
@@ -522,18 +619,15 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
           {status.text}
         </p>
       )}
-      {lastReport && lastReport.conflicts.length > 0 && (
-        <div className={styles.card}>
-          {lastReport.conflicts.map(conflict => (
-            <div key={`${conflict.device_id}:${conflict.relative_path}`} className={styles.settingRow}>
-              <div className={styles.settingCopy}>
-                <span className={`${styles.label} mono`}>{conflict.relative_path}</span>
-                <span className={styles.desc}>{conflict.reason}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+      <AutoSyncExtras
+        disabled={controlsDisabled}
+        scheduler={scheduler}
+        history={history}
+        pendingConflicts={pendingConflicts}
+        onInstallScheduler={() => void installScheduler()}
+        onUninstallScheduler={() => void uninstallScheduler()}
+        onResolveConflict={(conflict, resolution) => void resolveConflict(conflict, resolution)}
+      />
     </>
   );
 }

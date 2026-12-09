@@ -361,6 +361,103 @@ async fn install_codex_sync_hook(
     Ok(serde_json::json!({ "settings_path": hooks_path, "installed": true }))
 }
 
+#[tauri::command]
+async fn test_auto_sync_connection(
+    app: AppHandle,
+    config: Option<auto_sync::AutoSyncConfig>,
+) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let cfg = match config {
+            Some(c) => c,
+            None => auto_sync::load_config(&home)?,
+        };
+        let result = auto_sync::test_connection(&home, &cfg)?;
+        serde_json::to_value(result).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn get_auto_sync_history(
+    app: AppHandle,
+    limit: Option<usize>,
+) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let history = auto_sync::load_history(&home, limit.unwrap_or(20));
+    let pending_conflicts = auto_sync::pending_conflicts(&home);
+    Ok(serde_json::json!({
+        "history": history,
+        "pending_conflicts": pending_conflicts,
+    }))
+}
+
+#[tauri::command]
+async fn resolve_auto_sync_conflict(
+    app: AppHandle,
+    device_id: String,
+    agent: migration::Agent,
+    category: String,
+    relative_path: String,
+    resolution: auto_sync::ConflictResolution,
+) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let roots = Roots::new(&home);
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = auto_sync::load_config(&home)?;
+        let result = auto_sync::resolve_conflict(
+            &home,
+            roots,
+            &config,
+            &device_id,
+            agent,
+            &category,
+            &relative_path,
+            resolution,
+        )?;
+        serde_json::to_value(result).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn get_auto_sync_scheduler(app: AppHandle) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let status = auto_sync::scheduler_status(&home);
+    serde_json::to_value(status).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn install_auto_sync_scheduler(
+    app: AppHandle,
+    config: Option<auto_sync::AutoSyncConfig>,
+) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let cfg = match config {
+            Some(c) => c,
+            None => auto_sync::load_config(&home)?,
+        };
+        let status = auto_sync::install_scheduler(&home, &cfg, None)?;
+        serde_json::to_value(status).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn uninstall_auto_sync_scheduler(app: AppHandle) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let status = auto_sync::uninstall_scheduler(&home)?;
+        serde_json::to_value(status).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .menu(|app| desktop_menu::build_menu(app, desktop_menu::default_zh()))
@@ -401,6 +498,12 @@ fn main() {
             run_auto_sync,
             install_claude_sync_hook,
             install_codex_sync_hook,
+            test_auto_sync_connection,
+            get_auto_sync_history,
+            resolve_auto_sync_conflict,
+            get_auto_sync_scheduler,
+            install_auto_sync_scheduler,
+            uninstall_auto_sync_scheduler,
             restore
         ])
         .build(tauri::generate_context!())

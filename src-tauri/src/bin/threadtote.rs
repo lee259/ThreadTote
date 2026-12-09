@@ -247,6 +247,33 @@ enum AutoSyncCommand {
         #[arg(long)]
         command: Option<String>,
     },
+    /// Test connectivity and permissions for the configured Git repo or shared folder.
+    Test,
+    /// Show recent auto-sync runs and any pending conflicts.
+    History {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Resolve a pending auto-sync conflict by keeping the local file or applying the remote copy.
+    Resolve {
+        #[arg(long)]
+        device: String,
+        #[arg(long)]
+        agent: String,
+        #[arg(long)]
+        category: String,
+        #[arg(long)]
+        path: String,
+        #[arg(long, conflicts_with = "use_remote")]
+        keep_local: bool,
+        #[arg(long, conflicts_with = "keep_local")]
+        use_remote: bool,
+    },
+    /// Manage the OS background scheduler (macOS launchd / Windows Task Scheduler / Linux systemd).
+    Scheduler {
+        /// Action: status, install, or remove.
+        action: String,
+    },
 }
 
 #[derive(Args)]
@@ -584,6 +611,70 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
                     )?;
                     Ok(json!({ "settings_path": hooks_path, "event": event, "installed": true }))
                 }
+                AutoSyncCommand::Test => {
+                    let config = auto_sync::load_config(&home)?;
+                    let result = auto_sync::test_connection(&home, &config)?;
+                    Ok(serde_json::to_value(result)?)
+                }
+                AutoSyncCommand::History { limit } => {
+                    let history = auto_sync::load_history(&home, limit);
+                    let pending_conflicts = auto_sync::pending_conflicts(&home);
+                    Ok(json!({
+                        "history": history,
+                        "pending_conflicts": pending_conflicts,
+                    }))
+                }
+                AutoSyncCommand::Resolve {
+                    device,
+                    agent,
+                    category,
+                    path,
+                    keep_local,
+                    use_remote,
+                } => {
+                    if !keep_local && !use_remote {
+                        return Err("Specify either --keep-local or --use-remote.".into());
+                    }
+                    let parsed_agent = match agent.to_ascii_lowercase().as_str() {
+                        "codex" => migration::Agent::Codex,
+                        "claude" | "claude-code" | "claude_code" => migration::Agent::ClaudeCode,
+                        other => return Err(format!("Unsupported agent '{other}'.").into()),
+                    };
+                    let resolution = if use_remote {
+                        auto_sync::ConflictResolution::UseRemote
+                    } else {
+                        auto_sync::ConflictResolution::KeepLocal
+                    };
+                    let config = auto_sync::load_config(&home)?;
+                    let result = auto_sync::resolve_conflict(
+                        &home,
+                        roots()?,
+                        &config,
+                        &device,
+                        parsed_agent,
+                        &category,
+                        &path,
+                        resolution,
+                    )?;
+                    Ok(serde_json::to_value(result)?)
+                }
+                AutoSyncCommand::Scheduler { action } => match action.to_ascii_lowercase().as_str()
+                {
+                    "status" => Ok(serde_json::to_value(auto_sync::scheduler_status(&home))?),
+                    "install" => {
+                        let config = auto_sync::load_config(&home)?;
+                        let status = auto_sync::install_scheduler(&home, &config, None)?;
+                        Ok(serde_json::to_value(status)?)
+                    }
+                    "remove" | "uninstall" => {
+                        let status = auto_sync::uninstall_scheduler(&home)?;
+                        Ok(serde_json::to_value(status)?)
+                    }
+                    other => Err(
+                        format!("Unsupported scheduler action '{other}'. Use status, install, or remove.")
+                            .into(),
+                    ),
+                },
             }
         }
     }

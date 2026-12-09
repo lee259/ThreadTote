@@ -174,17 +174,71 @@ struct DeviceIndex {
 struct LocalSyncState {
     /// Map of `<remote_device_id>:<logical_key>` -> last applied source sha256.
     applied: BTreeMap<String, String>,
+    #[serde(default)]
+    pending_conflicts: Vec<SyncConflict>,
     last_sync_at: Option<u64>,
     last_error: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncConflict {
     pub device_id: String,
     pub agent: Agent,
     pub category: String,
     pub relative_path: String,
     pub reason: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AutoSyncHistoryEntry {
+    pub timestamp: u64,
+    pub direction: SyncDirection,
+    pub device_id: String,
+    pub pushed_added: usize,
+    pub pushed_updated: usize,
+    pub pushed_removed: usize,
+    pub pushed_unchanged: usize,
+    pub pulled_new: usize,
+    pub pulled_updated: usize,
+    pub pulled_skipped: usize,
+    pub conflicts: Vec<SyncConflict>,
+    pub backup_directory: Option<PathBuf>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConnectionTestResult {
+    pub ok: bool,
+    pub transport: String,
+    pub detail: String,
+    pub remote_devices: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictResolution {
+    KeepLocal,
+    UseRemote,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConflictResolveResult {
+    pub resolved: bool,
+    pub resolution: ConflictResolution,
+    pub local_path: PathBuf,
+    pub backup_path: Option<PathBuf>,
+    pub remaining_conflicts: Vec<SyncConflict>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SchedulerStatus {
+    pub supported: bool,
+    pub installed: bool,
+    pub backend: String,
+    pub target_path: Option<PathBuf>,
+    pub cli_path: Option<PathBuf>,
+    pub detail: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -215,6 +269,50 @@ pub fn state_path(config_file: &Path) -> PathBuf {
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join("sync-state.json")
+}
+
+pub fn history_path(config_file: &Path) -> PathBuf {
+    config_file
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("sync-history.jsonl")
+}
+
+pub fn load_history(home: &Path, limit: usize) -> Vec<AutoSyncHistoryEntry> {
+    let path = history_path(&config_path(home));
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let mut entries: Vec<AutoSyncHistoryEntry> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter_map(|line| serde_json::from_str::<AutoSyncHistoryEntry>(line).ok())
+        .collect();
+    entries.reverse();
+    if limit > 0 && entries.len() > limit {
+        entries.truncate(limit);
+    }
+    entries
+}
+
+pub fn pending_conflicts(home: &Path) -> Vec<SyncConflict> {
+    let state_file = state_path(&config_path(home));
+    load_state(&state_file).pending_conflicts
+}
+
+fn append_history(history_file: &Path, entry: &AutoSyncHistoryEntry) {
+    if let Some(parent) = history_file.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(line) = serde_json::to_string(entry) {
+        if let Ok(mut file) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(history_file)
+        {
+            let _ = writeln!(file, "{line}");
+        }
+    }
 }
 
 pub fn default_clone_dir(home: &Path) -> PathBuf {
@@ -961,11 +1059,580 @@ pub fn run_auto_sync(
         hooks_ran.extend(hooks::run_hooks(&hooks_cfg, HookEvent::PostSync, &post_ctx)?);
     }
 
+    if direction == SyncDirection::Both || direction == SyncDirection::Pull {
+        state.pending_conflicts = report.conflicts.clone();
+    }
     state.last_sync_at = Some(timestamp);
     state.last_error = None;
     save_state(&state_file, &state);
+    append_history(
+        &history_path(&sync_cfg_path),
+        &AutoSyncHistoryEntry {
+            timestamp: report.timestamp,
+            direction: report.direction,
+            device_id: report.device_id.clone(),
+            pushed_added: report.pushed_added,
+            pushed_updated: report.pushed_updated,
+            pushed_removed: report.pushed_removed,
+            pushed_unchanged: report.pushed_unchanged,
+            pulled_new: report.pulled_new,
+            pulled_updated: report.pulled_updated,
+            pulled_skipped: report.pulled_skipped,
+            conflicts: report.conflicts.clone(),
+            backup_directory: report.backup_directory.clone(),
+            error: None,
+        },
+    );
     report.hooks_ran = hooks_ran;
     Ok(report)
+}
+
+fn list_remote_devices(sync_root: &Path, self_device_id: &str) -> Vec<String> {
+    let devices_dir = sync_root.join("devices");
+    let Ok(entries) = fs::read_dir(&devices_dir) else {
+        return Vec::new();
+    };
+    let mut devices = Vec::new();
+    for entry in entries.flatten() {
+        if entry.path().is_dir() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name != self_device_id && entry.path().join("index.json").is_file() {
+                devices.push(name);
+            }
+        }
+    }
+    devices.sort();
+    devices
+}
+
+pub fn test_connection(home: &Path, config: &AutoSyncConfig) -> Result<ConnectionTestResult, String> {
+    let self_id = sanitize_device_id(&config.device_id);
+    match &config.transport {
+        SyncTransport::Folder { path } => {
+            if path.as_os_str().is_empty() {
+                return Err("Shared folder path is empty.".into());
+            }
+            fs::create_dir_all(path)
+                .map_err(|error| format!("Cannot access shared folder {}: {error}", path.display()))?;
+            let probe = path.join(format!(".threadtote-probe-{}", std::process::id()));
+            fs::write(&probe, b"ok")
+                .map_err(|error| format!("Shared folder is not writable: {error}"))?;
+            let _ = fs::remove_file(&probe);
+            let remote_devices = list_remote_devices(path, &self_id);
+            let detail = if remote_devices.is_empty() {
+                format!("Folder is readable and writable ({}).", path.display())
+            } else {
+                format!(
+                    "Folder is readable and writable; found {} other device(s): {}.",
+                    remote_devices.len(),
+                    remote_devices.join(", ")
+                )
+            };
+            Ok(ConnectionTestResult {
+                ok: true,
+                transport: "folder".into(),
+                detail,
+                remote_devices,
+            })
+        }
+        SyncTransport::Git {
+            repo_url,
+            branch,
+            local_clone,
+        } => {
+            let url = repo_url.trim();
+            if url.is_empty() {
+                return Err("Git repository URL is empty.".into());
+            }
+            let output = Command::new("git")
+                .args(["ls-remote", "--heads", url])
+                .output()
+                .map_err(|error| format!("Failed to run git ls-remote: {error}"))?;
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                return Err(if stderr.is_empty() {
+                    "Could not reach Git repository (check URL, SSH key, or credentials).".into()
+                } else {
+                    format!("Could not reach Git repository: {stderr}")
+                });
+            }
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let target_ref = format!("refs/heads/{}", branch.trim());
+            let branch_exists = stdout.lines().any(|line| line.ends_with(&target_ref));
+            let clone_dir = if local_clone.as_os_str().is_empty() {
+                default_clone_dir(home)
+            } else {
+                local_clone.clone()
+            };
+            let remote_devices = list_remote_devices(&clone_dir, &self_id);
+            let detail = if branch_exists {
+                format!("Connected to Git repository; branch '{}' exists.", branch.trim())
+            } else {
+                format!(
+                    "Connected to Git repository; branch '{}' will be created on first push.",
+                    branch.trim()
+                )
+            };
+            Ok(ConnectionTestResult {
+                ok: true,
+                transport: "git".into(),
+                detail,
+                remote_devices,
+            })
+        }
+    }
+}
+
+pub fn resolve_conflict(
+    home: &Path,
+    roots: Roots,
+    config: &AutoSyncConfig,
+    remote_device_id: &str,
+    agent: Agent,
+    category: &str,
+    relative_path: &str,
+    resolution: ConflictResolution,
+) -> Result<ConflictResolveResult, String> {
+    let sync_cfg_path = config_path(home);
+    let state_file = state_path(&sync_cfg_path);
+    let mut state = load_state(&state_file);
+
+    let sync_root = match &config.transport {
+        SyncTransport::Folder { path } => path.clone(),
+        SyncTransport::Git {
+            repo_url,
+            branch,
+            local_clone,
+        } => {
+            let clone_dir = if local_clone.as_os_str().is_empty() {
+                default_clone_dir(home)
+            } else {
+                local_clone.clone()
+            };
+            prepare_git_workspace(repo_url, branch, &clone_dir)?;
+            clone_dir
+        }
+    };
+
+    let _lock = DirLock::acquire(&sync_root)?;
+    let remote_device_dir = sync_root
+        .join("devices")
+        .join(sanitize_device_id(remote_device_id));
+    let remote_index_path = remote_device_dir.join("index.json");
+    let raw_index = fs::read_to_string(&remote_index_path)
+        .map_err(|error| format!("Could not read remote device index: {error}"))?;
+    let remote_index: DeviceIndex = serde_json::from_str(&raw_index)
+        .map_err(|error| format!("Invalid remote device index: {error}"))?;
+
+    let key = logical_key(agent, category, relative_path);
+    let entry = remote_index
+        .files
+        .get(&key)
+        .ok_or_else(|| format!("Remote file '{key}' is no longer present in device '{remote_device_id}'."))?;
+    let dest_path = local_destination_path(&roots, agent, category, relative_path)?;
+    let state_key = format!("{remote_device_id}:{key}");
+
+    let mut backup_path = None;
+    if resolution == ConflictResolution::UseRemote {
+        let stored_full = remote_device_dir.join(safe_relative_path(&entry.stored_path)?);
+        let raw_stored = fs::read(&stored_full)
+            .map_err(|error| format!("Could not read remote file {}: {error}", stored_full.display()))?;
+        let plain_bytes = if entry.encrypted {
+            let identity = config
+                .identity
+                .as_deref()
+                .ok_or_else(|| "Conflict file is encrypted; configure a decryption identity key first.".to_owned())?;
+            decrypt_bytes(&raw_stored, identity)?
+        } else {
+            raw_stored
+        };
+        if dest_path.is_file() {
+            let backup_dir = default_backup_root(home).join(format!("conflict-resolve-{}", unix_now()));
+            backup_file(&backup_dir, &key, &dest_path)?;
+            backup_path = Some(backup_dir.join(safe_relative_path(&key)?));
+        }
+        atomic_write(&dest_path, &plain_bytes)?;
+    }
+
+    state.applied.insert(state_key, entry.source_sha256.clone());
+    state.pending_conflicts.retain(|item| {
+        !(item.device_id == remote_device_id
+            && item.agent == agent
+            && item.category == category
+            && item.relative_path == relative_path)
+    });
+    let remaining = state.pending_conflicts.clone();
+    save_state(&state_file, &state);
+
+    Ok(ConflictResolveResult {
+        resolved: true,
+        resolution,
+        local_path: dest_path,
+        backup_path,
+        remaining_conflicts: remaining,
+    })
+}
+
+pub fn resolve_cli_binary(home: &Path) -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("THREADTOTE_CLI_BIN") {
+        let p = PathBuf::from(explicit);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(current) = std::env::current_exe() {
+        let stem = current
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        if stem.eq_ignore_ascii_case("threadtote") {
+            return Some(current);
+        }
+        if let Some(dir) = current.parent() {
+            let sibling = dir.join(if cfg!(windows) {
+                "threadtote.exe"
+            } else {
+                "threadtote"
+            });
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+        }
+    }
+    let candidates: Vec<PathBuf> = if cfg!(windows) {
+        let mut list = Vec::new();
+        if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+            list.push(PathBuf::from(local_app).join("ThreadTote/bin/threadtote.exe"));
+        }
+        list.push(home.join(".local/bin/threadtote.exe"));
+        list
+    } else {
+        vec![
+            home.join(".local/bin/threadtote"),
+            PathBuf::from("/opt/homebrew/bin/threadtote"),
+            PathBuf::from("/usr/local/bin/threadtote"),
+        ]
+    };
+    for candidate in candidates {
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn effective_schedule(config: &AutoSyncConfig) -> SyncSchedule {
+    config.schedule.clone().unwrap_or(SyncSchedule::Interval {
+        minutes: config.interval_minutes.max(1),
+    })
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+pub fn render_launchd_plist(cli_path: &Path, schedule: &SyncSchedule, log_path: &Path) -> String {
+    let schedule_xml = match schedule {
+        SyncSchedule::Interval { minutes } => format!(
+            "  <key>StartInterval</key>\n  <integer>{}</integer>",
+            (*minutes).max(1) * 60
+        ),
+        SyncSchedule::Hourly { minute } => format!(
+            "  <key>StartCalendarInterval</key>\n  <dict>\n    <key>Minute</key>\n    <integer>{minute}</integer>\n  </dict>"
+        ),
+        SyncSchedule::Daily { hour, minute } => format!(
+            "  <key>StartCalendarInterval</key>\n  <dict>\n    <key>Hour</key>\n    <integer>{hour}</integer>\n    <key>Minute</key>\n    <integer>{minute}</integer>\n  </dict>"
+        ),
+        SyncSchedule::Weekly { days, hour, minute } => {
+            let dicts: Vec<String> = days
+                .iter()
+                .map(|day| {
+                    let launchd_day = day % 7;
+                    format!(
+                        "    <dict>\n      <key>Weekday</key>\n      <integer>{launchd_day}</integer>\n      <key>Hour</key>\n      <integer>{hour}</integer>\n      <key>Minute</key>\n      <integer>{minute}</integer>\n    </dict>"
+                    )
+                })
+                .collect();
+            format!(
+                "  <key>StartCalendarInterval</key>\n  <array>\n{}\n  </array>",
+                dicts.join("\n")
+            )
+        }
+    };
+    let bin = xml_escape(&cli_path.to_string_lossy());
+    let log = xml_escape(&log_path.to_string_lossy());
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.agentmigration.threadtote.autosync</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{bin}</string>
+    <string>auto-sync</string>
+    <string>run</string>
+  </array>
+{schedule_xml}
+  <key>StandardOutPath</key>
+  <string>{log}</string>
+  <key>StandardErrorPath</key>
+  <string>{log}</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+</dict>
+</plist>
+"#
+    )
+}
+
+pub fn render_systemd_units(cli_path: &Path, schedule: &SyncSchedule) -> (String, String) {
+    let service = format!(
+        "[Unit]\nDescription=ThreadTote automatic incremental sync\n\n[Service]\nType=oneshot\nExecStart=\"{}\" auto-sync run\n",
+        cli_path.to_string_lossy()
+    );
+    let trigger = match schedule {
+        SyncSchedule::Interval { minutes } => {
+            format!("OnBootSec=2min\nOnUnitActiveSec={}min", (*minutes).max(1))
+        }
+        SyncSchedule::Hourly { minute } => format!("OnCalendar=*-*-* *:{minute:02}:00"),
+        SyncSchedule::Daily { hour, minute } => format!("OnCalendar=*-*-* {hour:02}:{minute:02}:00"),
+        SyncSchedule::Weekly { days, hour, minute } => {
+            let names: Vec<&str> = days
+                .iter()
+                .filter_map(|d| match d {
+                    1 => Some("Mon"),
+                    2 => Some("Tue"),
+                    3 => Some("Wed"),
+                    4 => Some("Thu"),
+                    5 => Some("Fri"),
+                    6 => Some("Sat"),
+                    7 => Some("Sun"),
+                    _ => None,
+                })
+                .collect();
+            format!(
+                "OnCalendar={} *-*-* {hour:02}:{minute:02}:00",
+                names.join(",")
+            )
+        }
+    };
+    let timer = format!(
+        "[Unit]\nDescription=ThreadTote automatic sync timer\n\n[Timer]\n{trigger}\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"
+    );
+    (service, timer)
+}
+
+pub fn scheduler_status(home: &Path) -> SchedulerStatus {
+    let cli_path = resolve_cli_binary(home);
+    #[cfg(target_os = "macos")]
+    {
+        let plist = home.join("Library/LaunchAgents/dev.agentmigration.threadtote.autosync.plist");
+        let installed = plist.is_file();
+        return SchedulerStatus {
+            supported: true,
+            installed,
+            backend: "launchd".into(),
+            target_path: Some(plist),
+            cli_path,
+            detail: if installed {
+                "macOS LaunchAgent is installed and runs even when ThreadTote is closed.".into()
+            } else {
+                "macOS LaunchAgent is not installed.".into()
+            },
+        };
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let installed = Command::new("schtasks")
+            .args(["/Query", "/TN", "ThreadTote AutoSync"])
+            .output()
+            .is_ok_and(|out| out.status.success());
+        return SchedulerStatus {
+            supported: true,
+            installed,
+            backend: "schtasks".into(),
+            target_path: None,
+            cli_path,
+            detail: if installed {
+                "Windows Scheduled Task 'ThreadTote AutoSync' is installed.".into()
+            } else {
+                "Windows Scheduled Task is not installed.".into()
+            },
+        };
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let timer = home.join(".config/systemd/user/threadtote-autosync.timer");
+        let installed = timer.is_file();
+        return SchedulerStatus {
+            supported: true,
+            installed,
+            backend: "systemd".into(),
+            target_path: Some(timer),
+            cli_path,
+            detail: if installed {
+                "systemd user timer is installed.".into()
+            } else {
+                "systemd user timer is not installed.".into()
+            },
+        };
+    }
+}
+
+pub fn install_scheduler(
+    home: &Path,
+    config: &AutoSyncConfig,
+    cli_override: Option<&Path>,
+) -> Result<SchedulerStatus, String> {
+    let schedule = effective_schedule(config);
+    schedule.validate()?;
+    let cli_path = cli_override
+        .map(PathBuf::from)
+        .or_else(|| resolve_cli_binary(home))
+        .ok_or_else(|| {
+            "Could not find the 'threadtote' CLI binary. Install the CLI first (see README) so background sync can run when the app is closed.".to_owned()
+        })?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let plist = home.join("Library/LaunchAgents/dev.agentmigration.threadtote.autosync.plist");
+        let log_path = home.join("Library/Logs/ThreadTote-autosync.log");
+        let content = render_launchd_plist(&cli_path, &schedule, &log_path);
+        atomic_write(&plist, content.as_bytes())?;
+        let _ = Command::new("launchctl")
+            .args(["unload", &plist.to_string_lossy()])
+            .output();
+        let load = Command::new("launchctl")
+            .args(["load", "-w", &plist.to_string_lossy()])
+            .output();
+        if let Ok(out) = load {
+            if !out.status.success() {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                if !err.is_empty() {
+                    return Err(format!("LaunchAgent written, but launchctl load failed: {err}"));
+                }
+            }
+        }
+        return Ok(scheduler_status(home));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let task_cmd = format!("\"{}\" auto-sync run", cli_path.to_string_lossy());
+        let mut args: Vec<String> = vec![
+            "/Create".into(),
+            "/F".into(),
+            "/TN".into(),
+            "ThreadTote AutoSync".into(),
+            "/TR".into(),
+            task_cmd,
+        ];
+        match schedule {
+            SyncSchedule::Interval { minutes } => {
+                args.extend(["/SC".into(), "MINUTE".into(), "/MO".into(), minutes.max(1).to_string()]);
+            }
+            SyncSchedule::Hourly { minute } => {
+                args.extend(["/SC".into(), "HOURLY".into(), "/ST".into(), format!("00:{minute:02}")]);
+            }
+            SyncSchedule::Daily { hour, minute } => {
+                args.extend(["/SC".into(), "DAILY".into(), "/ST".into(), format!("{hour:02}:{minute:02}")]);
+            }
+            SyncSchedule::Weekly { days, hour, minute } => {
+                let day_names: Vec<&str> = days
+                    .iter()
+                    .filter_map(|d| match d {
+                        1 => Some("MON"),
+                        2 => Some("TUE"),
+                        3 => Some("WED"),
+                        4 => Some("THU"),
+                        5 => Some("FRI"),
+                        6 => Some("SAT"),
+                        7 => Some("SUN"),
+                        _ => None,
+                    })
+                    .collect();
+                args.extend([
+                    "/SC".into(),
+                    "WEEKLY".into(),
+                    "/D".into(),
+                    day_names.join(","),
+                    "/ST".into(),
+                    format!("{hour:02}:{minute:02}"),
+                ]);
+            }
+        }
+        let output = Command::new("schtasks")
+            .args(&args)
+            .output()
+            .map_err(|error| format!("Failed to run schtasks: {error}"))?;
+        if !output.status.success() {
+            let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            return Err(format!("Could not create Windows Scheduled Task: {detail}"));
+        }
+        return Ok(scheduler_status(home));
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let unit_dir = home.join(".config/systemd/user");
+        let (service, timer) = render_systemd_units(&cli_path, &schedule);
+        atomic_write(&unit_dir.join("threadtote-autosync.service"), service.as_bytes())?;
+        atomic_write(&unit_dir.join("threadtote-autosync.timer"), timer.as_bytes())?;
+        let _ = Command::new("systemctl")
+            .args(["--user", "daemon-reload"])
+            .output();
+        let _ = Command::new("systemctl")
+            .args(["--user", "enable", "--now", "threadtote-autosync.timer"])
+            .output();
+        return Ok(scheduler_status(home));
+    }
+}
+
+pub fn uninstall_scheduler(home: &Path) -> Result<SchedulerStatus, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let plist = home.join("Library/LaunchAgents/dev.agentmigration.threadtote.autosync.plist");
+        if plist.is_file() {
+            let _ = Command::new("launchctl")
+                .args(["unload", "-w", &plist.to_string_lossy()])
+                .output();
+            fs::remove_file(&plist)
+                .map_err(|error| format!("Could not remove LaunchAgent plist: {error}"))?;
+        }
+        return Ok(scheduler_status(home));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("schtasks")
+            .args(["/Delete", "/F", "/TN", "ThreadTote AutoSync"])
+            .output();
+        return Ok(scheduler_status(home));
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let unit_dir = home.join(".config/systemd/user");
+        let _ = Command::new("systemctl")
+            .args(["--user", "disable", "--now", "threadtote-autosync.timer"])
+            .output();
+        let _ = fs::remove_file(unit_dir.join("threadtote-autosync.timer"));
+        let _ = fs::remove_file(unit_dir.join("threadtote-autosync.service"));
+        let _ = Command::new("systemctl")
+            .args(["--user", "daemon-reload"])
+            .output();
+        return Ok(scheduler_status(home));
+    }
 }
 
 pub fn default_agent_hook_command(threadtote_bin: &str) -> String {
@@ -1251,5 +1918,95 @@ mod tests {
         let claude_json: Value =
             serde_json::from_str(&fs::read_to_string(&claude_path).unwrap()).unwrap();
         assert_eq!(claude_json["hooks"]["SessionEnd"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn tests_connection_records_history_and_resolves_conflicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let sync_dir = dir.path().join("shared");
+        let home_a = dir.path().join("home-a");
+        let home_b = dir.path().join("home-b");
+        fs::create_dir_all(home_a.join(".codex")).unwrap();
+        fs::create_dir_all(home_b.join(".codex")).unwrap();
+        fs::write(home_a.join(".codex/AGENTS.md"), "# From A\n").unwrap();
+        fs::write(home_b.join(".codex/AGENTS.md"), "# From B\n").unwrap();
+
+        let cfg_a = AutoSyncConfig {
+            enabled: true,
+            transport: SyncTransport::Folder {
+                path: sync_dir.clone(),
+            },
+            device_id: "mac-a".into(),
+            agents: vec![Agent::Codex],
+            recipient: None,
+            identity: None,
+            interval_minutes: 15,
+            schedule: None,
+            auto_merge: true,
+        };
+        let cfg_b = AutoSyncConfig {
+            device_id: "mac-b".into(),
+            ..cfg_a.clone()
+        };
+
+        let probe = test_connection(&home_a, &cfg_a).unwrap();
+        assert!(probe.ok);
+        assert_eq!(probe.transport, "folder");
+
+        run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Push).unwrap();
+        let pull = run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
+        assert_eq!(pull.conflicts.len(), 1);
+        assert_eq!(pending_conflicts(&home_b).len(), 1);
+        assert_eq!(load_history(&home_b, 10).len(), 1);
+
+        // Resolve by taking remote: backs up local and overwrites with A's file.
+        let resolved = resolve_conflict(
+            &home_b,
+            Roots::new(&home_b),
+            &cfg_b,
+            "mac-a",
+            Agent::Codex,
+            "guidance",
+            "AGENTS.md",
+            ConflictResolution::UseRemote,
+        )
+        .unwrap();
+        assert!(resolved.resolved);
+        assert!(resolved.backup_path.is_some());
+        assert!(resolved.remaining_conflicts.is_empty());
+        assert_eq!(
+            fs::read_to_string(home_b.join(".codex/AGENTS.md")).unwrap(),
+            "# From A\n"
+        );
+    }
+
+    #[test]
+    fn renders_launchd_and_systemd_schedules() {
+        let bin = Path::new("/usr/local/bin/threadtote");
+        let log = Path::new("/tmp/autosync.log");
+
+        let plist = render_launchd_plist(
+            bin,
+            &SyncSchedule::Weekly {
+                days: vec![1, 7],
+                hour: 22,
+                minute: 30,
+            },
+            log,
+        );
+        assert!(plist.contains("<integer>1</integer>"));
+        assert!(plist.contains("<integer>0</integer>")); // ISO Sunday (7) -> launchd 0
+        assert!(plist.contains("<integer>22</integer>"));
+        assert!(plist.contains("<integer>30</integer>"));
+
+        let (service, timer) = render_systemd_units(
+            bin,
+            &SyncSchedule::Daily {
+                hour: 9,
+                minute: 5,
+            },
+        );
+        assert!(service.contains("auto-sync run"));
+        assert!(timer.contains("OnCalendar=*-*-* 09:05:00"));
     }
 }
