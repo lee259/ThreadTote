@@ -611,4 +611,8 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Checking Git workspaces ({0}/{1})": "正在检查 Git 工作区（{0}/{1}）",
   "Hashing files ({0}/{1})": "正在校验文件（{0}/{1}）",
   "Scanning selected items…": "正在统计已选内容…",
+  "Check Git workspaces": "检查 Git 工作区",
+  "Verify sessions and files": "校验会话与文件",
+  "Build migration plan": "生成迁移清单",
+  "Provider {0} of {1}": "来源进度 {0} / {1}",
 };
