@@ -40,11 +40,13 @@ fn prepared(
     selections: &[Selection],
     recipient: Option<&str>,
 ) -> Result<(String, Vec<Value>)> {
+    let mut noop = |_| {};
     prepared_cancellable(
         roots,
         selections,
         recipient,
         &std::sync::atomic::AtomicBool::new(false),
+        &mut noop,
     )
 }
 
@@ -53,6 +55,7 @@ fn prepared_cancellable(
     selections: &[Selection],
     recipient: Option<&str>,
     cancel: &std::sync::atomic::AtomicBool,
+    on_progress: &mut dyn FnMut(super::ExportPreviewProgress),
 ) -> Result<(String, Vec<Value>)> {
     bundle::export_recipient(recipient)?;
     let mut providers = BTreeMap::new();
@@ -71,6 +74,7 @@ fn prepared_cancellable(
             (*selection).clone(),
             None,
             cancel,
+            on_progress,
         )?);
     }
     let ids = previews
@@ -93,11 +97,13 @@ pub fn preview_export_set(
     selections: Vec<Selection>,
     recipient: Option<&str>,
 ) -> Result<Value> {
+    let mut noop = |_| {};
     preview_export_set_cancellable(
         roots,
         selections,
         recipient,
         &std::sync::atomic::AtomicBool::new(false),
+        &mut noop,
     )
 }
 
@@ -106,15 +112,17 @@ pub fn preview_export_set_cancellable(
     selections: Vec<Selection>,
     recipient: Option<&str>,
     cancel: &std::sync::atomic::AtomicBool,
+    on_progress: &mut dyn FnMut(super::ExportPreviewProgress),
 ) -> Result<Value> {
     if selections.len() <= 1 {
         let selection = selections
             .into_iter()
             .next()
             .ok_or("Choose at least one provider to export.")?;
-        return preview_export_cancellable(roots, selection, recipient, cancel);
+        return preview_export_cancellable(roots, selection, recipient, cancel, on_progress);
     }
-    let (id, providers) = prepared_cancellable(&roots, &selections, recipient, cancel)?;
+    let (id, providers) =
+        prepared_cancellable(&roots, &selections, recipient, cancel, on_progress)?;
     Ok(json!({
         "plan_id": id,
         "providers": providers,

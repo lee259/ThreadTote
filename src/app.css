@@ -524,10 +524,10 @@ body,
   transform: translateX(-50%);
   z-index: 40;
   display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: 999px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 12px;
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-float);
@@ -535,7 +535,41 @@ body,
   font-weight: 500;
   color: var(--ink-primary);
   pointer-events: auto;
-  max-width: calc(100% - 48px);
+  max-width: min(460px, calc(100% - 48px));
+}
+
+.floating-status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.floating-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.floating-status-pct {
+  font-size: 11px;
+  color: var(--ink-tertiary);
+  flex-shrink: 0;
+}
+
+.floating-status-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.floating-status-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 120ms ease-out;
 }
 
 .floating-status-cancel {

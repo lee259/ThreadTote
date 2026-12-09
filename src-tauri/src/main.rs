@@ -77,10 +77,27 @@ async fn preview_export(
     cancel_state: State<'_, ExportPreviewCancel>,
     selection: Selection,
     recipient: Option<String>,
+    progress: Option<tauri::ipc::JavaScriptChannelId>,
+    webview: tauri::Webview,
 ) -> Result<Value, String> {
     let roots = roots(&app)?;
     let cancel = cancel_state.begin();
-    work(move || migration::preview_export_cancellable(roots, selection, recipient.as_deref(), &cancel)).await
+    let progress = progress.map(|id| id.channel_on(webview));
+    work(move || {
+        let mut emit = |event: migration::ExportPreviewProgress| {
+            if let Some(channel) = &progress {
+                let _ = channel.send(event);
+            }
+        };
+        migration::preview_export_cancellable(
+            roots,
+            selection,
+            recipient.as_deref(),
+            &cancel,
+            &mut emit,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -110,10 +127,27 @@ async fn preview_export_set(
     cancel_state: State<'_, ExportPreviewCancel>,
     selections: Vec<Selection>,
     recipient: Option<String>,
+    progress: Option<tauri::ipc::JavaScriptChannelId>,
+    webview: tauri::Webview,
 ) -> Result<Value, String> {
     let roots = roots(&app)?;
     let cancel = cancel_state.begin();
-    work(move || migration::preview_export_set_cancellable(roots, selections, recipient.as_deref(), &cancel)).await
+    let progress = progress.map(|id| id.channel_on(webview));
+    work(move || {
+        let mut emit = |event: migration::ExportPreviewProgress| {
+            if let Some(channel) = &progress {
+                let _ = channel.send(event);
+            }
+        };
+        migration::preview_export_set_cancellable(
+            roots,
+            selections,
+            recipient.as_deref(),
+            &cancel,
+            &mut emit,
+        )
+    })
+    .await
 }
 
 #[tauri::command]

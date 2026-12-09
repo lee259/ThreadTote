@@ -45,8 +45,14 @@ export const desktop: Desktop = {
   restartAfterUpdate: () => invoke<void>("restart_after_update"),
   pick: (kind) => pickers[kind](),
   previewItem: (category, name, agent) => invoke<ItemPreview>("preview_item", { category, name, agent }),
-  previewExport: (selection, recipient) => invoke<ExportPreview>("preview_export", { selection, recipient }),
-  previewExportSet: (selections, recipient) => invoke<ExportPreview>("preview_export_set", { selections, recipient }),
+  previewExport: (selection, recipient, onProgress) => {
+    const progress = onProgress && new Channel(onProgress);
+    return invoke<ExportPreview>("preview_export", { selection, recipient, progress });
+  },
+  previewExportSet: (selections, recipient, onProgress) => {
+    const progress = onProgress && new Channel(onProgress);
+    return invoke<ExportPreview>("preview_export_set", { selections, recipient, progress });
+  },
   cancelExportPreview: () => invoke<void>("cancel_export_preview"),
   async saveExport(selection, approvedPlan, recipient) {
     const output = await pickExportPath(recipient);

@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import type { Work } from "../shared/migrationFlow";
 import { desktop } from "../tauri/native";
-import type { Agent, ExportPreview, Inventory, Selection } from "../tauri/protocol";
+import type { Agent, ExportPreview, ExportPreviewProgress, Inventory, Selection } from "../tauri/protocol";
 import type { ExportViewProps, ScopeEditorState } from "./ExportView.types";
 import {
   allItems, associatedWorkspaces, CATEGORIES, isValidRecipient,
@@ -76,6 +76,7 @@ export function useExportFlow({
   const [recipient, setRecipient] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "select" });
   const [scanning, setScanning] = useState(true);
+  const [previewProgress, setPreviewProgress] = useState<ExportPreviewProgress>();
   const previewSeq = useRef(0);
   const exportHeading = useRef<HTMLHeadingElement>(null);
   const draft = drafts[agent] ?? emptyDraft;
@@ -162,19 +163,25 @@ export function useExportFlow({
     const nextDrafts = { ...drafts, [source]: update(drafts[source] ?? emptyDraft) };
     setDrafts(nextDrafts);
     const seq = ++previewSeq.current;
+    setPreviewProgress(undefined);
     void work(t("Preparing the export preview…"), async () => {
       try {
-        const preview = await prepare(nextDrafts);
+        const preview = await prepare(nextDrafts, p => {
+          if (previewSeq.current === seq) setPreviewProgress(p);
+        });
         if (previewSeq.current === seq) setPhase({ kind: "preview", preview });
       } catch (error) {
         if (previewSeq.current === seq) {
           setPhase({ kind: "select" });
           throw error;
         }
+      } finally {
+        if (previewSeq.current === seq) setPreviewProgress(undefined);
       }
     }, {
       onCancel: () => {
         previewSeq.current += 1;
+        setPreviewProgress(undefined);
         void desktop.cancelExportPreview?.().catch(() => {});
       },
     });
@@ -256,7 +263,10 @@ export function useExportFlow({
     });
   }
 
-  async function prepare(draftsMap = drafts): Promise<ExportPlan> {
+  async function prepare(
+    draftsMap = drafts,
+    onProgress?: (progress: ExportPreviewProgress) => void,
+  ): Promise<ExportPlan> {
     const nextBundleScopes = scopesFor(draftsMap).filter(scope => includedAgents.includes(scope.source) && scope.count > 0);
     const selections: Selection[] = nextBundleScopes.map(({ source, selected, projects, selectedDependencies, draft }) => {
       const [project, ...workspaces] = projects;
@@ -274,8 +284,8 @@ export function useExportFlow({
     });
     const approvedRecipient = encrypt ? recipient.trim() : undefined;
     const plan = selections.length === 1
-      ? await desktop.previewExport(selections[0]!, approvedRecipient)
-      : await desktop.previewExportSet(selections, approvedRecipient);
+      ? await desktop.previewExport(selections[0]!, approvedRecipient, onProgress)
+      : await desktop.previewExportSet(selections, approvedRecipient, onProgress);
     return { selections, recipient: approvedRecipient, plan };
   }
 
@@ -323,6 +333,7 @@ export function useExportFlow({
     exportHeading,
     disabled,
     scanning,
+    previewProgress,
     onToggleFile: toggleFile,
     onBatchToggleFiles: batchToggleFiles,
     onClearAgents: agents => {
@@ -407,12 +418,20 @@ export function useExportFlow({
     onPreview: () => {
       if (!canExport) return;
       const seq = ++previewSeq.current;
+      setPreviewProgress(undefined);
       void work(t("Preparing the export preview…"), async () => {
-        const preview = await prepare();
-        if (previewSeq.current === seq) setPhase({ kind: "preview", preview });
+        try {
+          const preview = await prepare(drafts, p => {
+            if (previewSeq.current === seq) setPreviewProgress(p);
+          });
+          if (previewSeq.current === seq) setPhase({ kind: "preview", preview });
+        } finally {
+          if (previewSeq.current === seq) setPreviewProgress(undefined);
+        }
       }, {
         onCancel: () => {
           previewSeq.current += 1;
+          setPreviewProgress(undefined);
           void desktop.cancelExportPreview?.().catch(() => {});
         },
       });

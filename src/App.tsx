@@ -497,21 +497,38 @@ export function App() {
   return (
     <div className="app-shell">
       <main className="app-main" aria-busy={Boolean(busy)}>
-        {delayedBusy && !suppressFloatingStatus && (
-          <div className="floating-status" role="status" aria-live="polite">
-            <span className="spinner" aria-hidden="true" />
-            <span>{delayedBusy}</span>
-            {operation?.kind === "work" && operation.onCancel && (
-              <button
-                type="button"
-                className="floating-status-cancel"
-                onClick={cancelActiveWork}
-              >
-                {t("Cancel")}
-              </button>
-            )}
-          </div>
-        )}
+        {delayedBusy && !suppressFloatingStatus && (() => {
+          const prog = view === "export" ? exportViewProps.previewProgress : undefined;
+          const pct = prog && prog.total > 0 ? Math.min(100, Math.round((prog.completed / prog.total) * 100)) : undefined;
+          const statusLabel = prog && prog.total > 0
+            ? (prog.phase === "workspaces"
+              ? `${t("Checking Git workspaces ({0}/{1})", prog.completed, prog.total)}${prog.detail ? ` · ${prog.detail}` : ""}`
+              : t("Hashing files ({0}/{1})", prog.completed, prog.total))
+            : delayedBusy;
+          return (
+            <div className="floating-status" role="status" aria-live="polite">
+              <div className="floating-status-row">
+                <span className="spinner" aria-hidden="true" />
+                <span className="floating-status-text">{statusLabel}</span>
+                {pct !== undefined && <span className="floating-status-pct tabular">{pct}%</span>}
+                {operation?.kind === "work" && operation.onCancel && (
+                  <button
+                    type="button"
+                    className="floating-status-cancel"
+                    onClick={cancelActiveWork}
+                  >
+                    {t("Cancel")}
+                  </button>
+                )}
+              </div>
+              {pct !== undefined && (
+                <div className="floating-status-track" aria-hidden="true">
+                  <div className="floating-status-fill" style={{ width: `${pct}%` }} />
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {notice && (
           <div

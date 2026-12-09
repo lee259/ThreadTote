@@ -379,6 +379,13 @@ export interface AutoSyncSchedulerStatus {
   detail: string;
 }
 
+export interface ExportPreviewProgress {
+  phase: "workspaces" | "files" | string;
+  completed: number;
+  total: number;
+  detail?: string | null;
+}
+
 export interface Desktop {
   inventory(agent?: Agent): Promise<Inventory>;
   onBundleOpened(notify: () => void): Promise<() => void>;
@@ -391,9 +398,9 @@ export interface Desktop {
   restartAfterUpdate(): Promise<void>;
   pick(kind: Pick): Promise<string | null>;
   previewItem(category: "skills" | "sessions" | "artifacts" | "guidance" | "memories" | "configuration", name: string, agent?: Agent): Promise<ItemPreview>;
-  previewExport(selection: Selection, recipient?: string): Promise<ExportPreview>;
+  previewExport(selection: Selection, recipient?: string, onProgress?: (progress: ExportPreviewProgress) => void): Promise<ExportPreview>;
   saveExport(selection: Selection, approvedPlan: string, recipient?: string): Promise<SavedBundle | null>;
-  previewExportSet(selections: Selection[], recipient?: string): Promise<ExportPreview>;
+  previewExportSet(selections: Selection[], recipient?: string, onProgress?: (progress: ExportPreviewProgress) => void): Promise<ExportPreview>;
   cancelExportPreview(): Promise<void>;
   saveExportSet(selections: Selection[], approvedPlan: string, recipient?: string): Promise<SavedBundle | null>;
   generateKey(): Promise<{ identity: string; recipient: string } | null>;

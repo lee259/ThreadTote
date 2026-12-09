@@ -1,5 +1,5 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import type { Agent, Desktop, ExportPreview, Inventory, Selection } from "../tauri/protocol";
+import type { Agent, Desktop, ExportPreview, ExportPreviewProgress, Inventory, Selection } from "../tauri/protocol";
 import type { CategoryKey, ExportSelectionState } from "./selection";
 
 export interface ScopeEditorState {
@@ -43,6 +43,7 @@ export interface ExportViewProps {
   exportHeading: RefObject<HTMLHeadingElement | null>;
   disabled: boolean;
   scanning: boolean;
+  previewProgress?: ExportPreviewProgress;
   onToggleFile: (key: CategoryKey, file: string, checked: boolean, agent?: Agent) => void;
   onBatchToggleFiles: (items: ReadonlyArray<{ agent: Agent; category: CategoryKey; path: string }>, checked: boolean) => void;
   onClearAgents: (agents: Agent[]) => void;

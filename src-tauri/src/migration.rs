@@ -701,12 +701,22 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
     })
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportPreviewProgress {
+    pub phase: String,
+    pub completed: usize,
+    pub total: usize,
+    pub detail: Option<String>,
+}
+
 pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) -> Result<Value> {
+    let mut noop = |_| {};
     preview_export_cancellable(
         roots,
         chosen,
         recipient,
         &std::sync::atomic::AtomicBool::new(false),
+        &mut noop,
     )
 }
 
@@ -715,6 +725,7 @@ pub fn preview_export_cancellable(
     chosen: Selection,
     recipient: Option<&str>,
     cancel: &std::sync::atomic::AtomicBool,
+    on_progress: &mut dyn FnMut(ExportPreviewProgress),
 ) -> Result<Value> {
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("Export preview cancelled.".into());
@@ -732,13 +743,28 @@ pub fn preview_export_cancellable(
         primary: project,
         additional: workspaces,
         preview: workspace_plan,
-    } = workspace::snapshot_projects_cancellable(&mut selected, &cache, false, cancel)?;
+    } = workspace::snapshot_projects_cancellable(
+        &mut selected,
+        &cache,
+        false,
+        cancel,
+        on_progress,
+    )?;
     let primary = workspace_plan.first();
     let mut entries = BTreeMap::new();
     let mut sessions = Vec::new();
-    for (name, file) in &selected.files {
+    let total_files = selected.files.len();
+    for (index, (name, file)) in selected.files.iter().enumerate() {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("Export preview cancelled.".into());
+        }
+        if index == 0 || (index + 1) % 20 == 0 || index + 1 == total_files {
+            on_progress(ExportPreviewProgress {
+                phase: "files".into(),
+                completed: index + 1,
+                total: total_files,
+                detail: None,
+            });
         }
         let relative = if selected.agent == Agent::Codex {
             name.strip_prefix("original/")

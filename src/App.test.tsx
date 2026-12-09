@@ -314,7 +314,7 @@ describe("桌面迁移", () => {
     await screen.findByRole("heading", { name: "迁移包预览" });
     expect(api.previewExport).toHaveBeenCalledWith(expect.objectContaining({
       agent: "claude-code", sessions: [file], memories: [memory], configuration: [settings, rule], skills: [],
-    }), undefined);
+    }), undefined, expect.any(Function));
 
     await user.click(screen.getByRole("button", { name: "导入" }));
     await user.click(await screen.findByRole("button", { name: "选择文件" }));
@@ -367,7 +367,7 @@ describe("桌面迁移", () => {
     await user.click(screen.getByRole("button", { name: "关闭内容预览" }));
     await previewBundle(user);
     await screen.findByText(`codex/${file}`);
-    expect(api.previewExport).toHaveBeenCalledWith(expect.objectContaining({ memories: [file] }), undefined);
+    expect(api.previewExport).toHaveBeenCalledWith(expect.objectContaining({ memories: [file] }), undefined, expect.any(Function));
 
     await user.click(screen.getByRole("button", { name: "导入" }));
     await user.click(await screen.findByRole("button", { name: "选择文件" }));
@@ -757,7 +757,7 @@ describe("桌面迁移", () => {
     expect(api.previewExport).toHaveBeenLastCalledWith(expect.objectContaining({
       project: path,
       sessions: [session],
-    }), undefined);
+    }), undefined, expect.any(Function));
     expect(api.saveExport).not.toHaveBeenCalled();
   });
 
@@ -798,9 +798,9 @@ describe("桌面迁移", () => {
       if (combined) {
         expect(api.previewExportSet).toHaveBeenLastCalledWith([
           expect.objectContaining({ project: "/work/example-project" }), updatedSelection,
-        ], undefined);
+        ], undefined, expect.any(Function));
       } else {
-        expect(api.previewExport).toHaveBeenLastCalledWith(updatedSelection, undefined);
+        expect(api.previewExport).toHaveBeenLastCalledWith(updatedSelection, undefined, expect.any(Function));
       }
     });
     expect(await screen.findByRole("button", { name: "保存迁移包" })).toBeTruthy();
@@ -893,7 +893,7 @@ describe("桌面迁移", () => {
     expect(api.previewExportSet).toHaveBeenCalledWith([
       expect.objectContaining({ sessions: [codex], project: undefined }),
       expect.objectContaining({ agent: "claude-code", sessions: [claude], project: undefined }),
-    ], undefined);
+    ], undefined, expect.any(Function));
     expect(api.saveExportSet).not.toHaveBeenCalled();
   });
 
