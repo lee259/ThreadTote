@@ -58,6 +58,32 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          if [ -n "$APPLE_CERTIFICATE" ] && [ -z "$APPLE_ID" ]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/threadtote-signing.keychain-db"
+            KEYCHAIN_PASS="$(uuidgen)"
+            CERT_P12="$RUNNER_TEMP/apple-cert.p12"
+            CERT_PEM="$RUNNER_TEMP/apple-cert.pem"
+            trap 'rm -f "$CERT_P12" "$CERT_PEM"' EXIT
+
+            printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$CERT_P12"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_P12" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+            security default-keychain -d user -s "$KEYCHAIN_PATH"
+
+            if ! openssl pkcs12 -in "$CERT_P12" -clcerts -nokeys -passin env:APPLE_CERTIFICATE_PASSWORD -out "$CERT_PEM" 2>/dev/null; then
+              openssl pkcs12 -legacy -in "$CERT_P12" -clcerts -nokeys -passin env:APPLE_CERTIFICATE_PASSWORD -out "$CERT_PEM"
+            fi
+            sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$CERT_PEM"
+            security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+
+            # Prevent Tauri from importing the self-signed cert into a second untrusted temp keychain.
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
+          fi
+
           if [ -n "$TAURI_UPDATER_PUBLIC_KEY" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             pnpm build:desktop:release
           else
