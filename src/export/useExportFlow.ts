@@ -80,6 +80,7 @@ export function useExportFlow({
   const [previewProviders, setPreviewProviders] = useState<Agent[]>([]);
   const [previewProgress, setPreviewProgress] = useState<ExportPreviewProgress>();
   const previewSeq = useRef(0);
+  const cachedPreview = useRef<{ key: string; plan: ExportPlan } | undefined>(undefined);
   const exportHeading = useRef<HTMLHeadingElement>(null);
   const draft = drafts[agent] ?? emptyDraft;
   const inventory = inventories[agent] ?? emptyInventory;
@@ -116,6 +117,7 @@ export function useExportFlow({
   const extras = draft.extras && draft.extras.project === project ? draft.extras.text : "";
 
   function scan(initial = false) {
+    cachedPreview.current = undefined;
     return work(t("Scanning local data…"), async () => {
       setScanning(true);
       try {
@@ -275,10 +277,7 @@ export function useExportFlow({
     });
   }
 
-  async function prepare(
-    draftsMap = drafts,
-    onProgress?: (progress: ExportPreviewProgress) => void,
-  ): Promise<ExportPlan> {
+  function buildSelections(draftsMap = drafts) {
     const nextBundleScopes = scopesFor(draftsMap).filter(scope => includedAgents.includes(scope.source) && scope.count > 0);
     const selections: Selection[] = nextBundleScopes.map(({ source, selected, projects, selectedDependencies, draft }) => {
       const [project, ...workspaces] = projects;
@@ -295,10 +294,21 @@ export function useExportFlow({
       };
     });
     const approvedRecipient = encrypt ? recipient.trim() : undefined;
+    const key = JSON.stringify({ selections, recipient: approvedRecipient });
+    return { selections, approvedRecipient, key };
+  }
+
+  async function prepare(
+    draftsMap = drafts,
+    onProgress?: (progress: ExportPreviewProgress) => void,
+  ): Promise<ExportPlan> {
+    const { selections, approvedRecipient, key } = buildSelections(draftsMap);
     const plan = selections.length === 1
       ? await desktop.previewExport(selections[0]!, approvedRecipient, onProgress)
       : await desktop.previewExportSet(selections, approvedRecipient, onProgress);
-    return { selections, recipient: approvedRecipient, plan };
+    const result = { selections, recipient: approvedRecipient, plan };
+    cachedPreview.current = { key, plan: result };
+    return result;
   }
 
   async function save(plan: ExportPlan) {
@@ -308,6 +318,7 @@ export function useExportFlow({
         : await desktop.saveExportSet(plan.selections, plan.plan.plan_id, plan.recipient);
       if (result) setPhase({ kind: "saved", path: result.bundle, bytes: result.bundle_bytes ?? undefined });
     } catch (error) {
+      cachedPreview.current = undefined;
       setPhase({ kind: "select" });
       throw error;
     }
@@ -431,6 +442,11 @@ export function useExportFlow({
       : desktop.previewItem(category, name, source),
     onPreview: () => {
       if (!canExport) return;
+      const { key } = buildSelections(drafts);
+      if (cachedPreview.current && cachedPreview.current.key === key) {
+        setPhase({ kind: "preview", preview: cachedPreview.current.plan });
+        return;
+      }
       const seq = ++previewSeq.current;
       const activeProviders = scopesFor(drafts)
         .filter(scope => includedAgents.includes(scope.source) && scope.count > 0)
