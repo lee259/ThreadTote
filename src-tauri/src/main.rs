@@ -7,13 +7,39 @@ use threadtote_desktop::{auto_sync, hooks, migration};
 use migration::{PreviewCategory, Roots, Selection};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use tauri::{AppHandle, Manager, State};
 #[cfg(target_os = "macos")]
 use tauri::Emitter;
 
 #[derive(Default)]
 struct PendingBundle(Mutex<Option<PathBuf>>);
+
+#[derive(Default)]
+struct ExportPreviewCancel(Mutex<Option<Arc<AtomicBool>>>);
+
+impl ExportPreviewCancel {
+    fn begin(&self) -> Arc<AtomicBool> {
+        let token = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = self.0.lock() {
+            if let Some(prev) = guard.replace(Arc::clone(&token)) {
+                prev.store(true, Ordering::Relaxed);
+            }
+        }
+        token
+    }
+
+    fn cancel(&self) {
+        if let Ok(mut guard) = self.0.lock() {
+            if let Some(token) = guard.take() {
+                token.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+}
 
 async fn work(
     task: impl FnOnce() -> migration::Result<Value> + Send + 'static,
@@ -48,11 +74,13 @@ async fn preview_item(
 #[tauri::command]
 async fn preview_export(
     app: AppHandle,
+    cancel_state: State<'_, ExportPreviewCancel>,
     selection: Selection,
     recipient: Option<String>,
 ) -> Result<Value, String> {
     let roots = roots(&app)?;
-    work(move || migration::preview_export(roots, selection, recipient.as_deref())).await
+    let cancel = cancel_state.begin();
+    work(move || migration::preview_export_cancellable(roots, selection, recipient.as_deref(), &cancel)).await
 }
 
 #[tauri::command]
@@ -79,11 +107,18 @@ async fn save_export(
 #[tauri::command]
 async fn preview_export_set(
     app: AppHandle,
+    cancel_state: State<'_, ExportPreviewCancel>,
     selections: Vec<Selection>,
     recipient: Option<String>,
 ) -> Result<Value, String> {
     let roots = roots(&app)?;
-    work(move || migration::preview_export_set(roots, selections, recipient.as_deref())).await
+    let cancel = cancel_state.begin();
+    work(move || migration::preview_export_set_cancellable(roots, selections, recipient.as_deref(), &cancel)).await
+}
+
+#[tauri::command]
+fn cancel_export_preview(cancel_state: State<'_, ExportPreviewCancel>) {
+    cancel_state.cancel();
 }
 
 #[tauri::command]
@@ -466,12 +501,14 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(desktop_update::Installation::default())
         .manage(PendingBundle::default())
+        .manage(ExportPreviewCancel::default())
         .invoke_handler(tauri::generate_handler![
             inventory,
             preview_item,
             preview_export,
             save_export,
             preview_export_set,
+            cancel_export_preview,
             save_export_set,
             generate_key,
             bundle_encrypted,

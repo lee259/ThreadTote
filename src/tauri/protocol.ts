@@ -394,6 +394,7 @@ export interface Desktop {
   previewExport(selection: Selection, recipient?: string): Promise<ExportPreview>;
   saveExport(selection: Selection, approvedPlan: string, recipient?: string): Promise<SavedBundle | null>;
   previewExportSet(selections: Selection[], recipient?: string): Promise<ExportPreview>;
+  cancelExportPreview(): Promise<void>;
   saveExportSet(selections: Selection[], approvedPlan: string, recipient?: string): Promise<SavedBundle | null>;
   generateKey(): Promise<{ identity: string; recipient: string } | null>;
   bundleEncrypted(bundle: string): Promise<boolean>;

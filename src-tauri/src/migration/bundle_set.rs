@@ -1,6 +1,6 @@
 use super::{
-    bundle, export, load_restore_report, parent, plan_id, preview_export, publish_restore,
-    restore_member, verify_provider,
+    bundle, export, load_restore_report, parent, plan_id, preview_export_cancellable,
+    publish_restore, restore_member, verify_provider,
 };
 use super::{Agent, RestoreProgress, Result, Roots, Selection};
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,20 @@ fn prepared(
     selections: &[Selection],
     recipient: Option<&str>,
 ) -> Result<(String, Vec<Value>)> {
+    prepared_cancellable(
+        roots,
+        selections,
+        recipient,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+}
+
+fn prepared_cancellable(
+    roots: &Roots,
+    selections: &[Selection],
+    recipient: Option<&str>,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(String, Vec<Value>)> {
     bundle::export_recipient(recipient)?;
     let mut providers = BTreeMap::new();
     for selection in selections {
@@ -47,10 +61,18 @@ fn prepared(
             return Err("Choose each provider once.".into());
         }
     }
-    let previews = providers
-        .values()
-        .map(|selection| preview_export(roots.clone(), (*selection).clone(), None))
-        .collect::<Result<Vec<_>>>()?;
+    let mut previews = Vec::with_capacity(providers.len());
+    for selection in providers.values() {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("Export preview cancelled.".into());
+        }
+        previews.push(preview_export_cancellable(
+            roots.clone(),
+            (*selection).clone(),
+            None,
+            cancel,
+        )?);
+    }
     let ids = previews
         .iter()
         .map(|preview| &preview["plan_id"])
@@ -71,14 +93,28 @@ pub fn preview_export_set(
     selections: Vec<Selection>,
     recipient: Option<&str>,
 ) -> Result<Value> {
+    preview_export_set_cancellable(
+        roots,
+        selections,
+        recipient,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+}
+
+pub fn preview_export_set_cancellable(
+    roots: Roots,
+    selections: Vec<Selection>,
+    recipient: Option<&str>,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Value> {
     if selections.len() <= 1 {
         let selection = selections
             .into_iter()
             .next()
             .ok_or("Choose at least one provider to export.")?;
-        return preview_export(roots, selection, recipient);
+        return preview_export_cancellable(roots, selection, recipient, cancel);
     }
-    let (id, providers) = prepared(&roots, &selections, recipient)?;
+    let (id, providers) = prepared_cancellable(&roots, &selections, recipient, cancel)?;
     Ok(json!({
         "plan_id": id,
         "providers": providers,

@@ -22,6 +22,7 @@ vi.mock("./tauri/native", () => ({
     previewExport: vi.fn(),
     saveExport: vi.fn(),
     previewExportSet: vi.fn(),
+    cancelExportPreview: vi.fn().mockResolvedValue(undefined),
     saveExportSet: vi.fn(),
     generateKey: vi.fn(),
     bundleEncrypted: vi.fn(),

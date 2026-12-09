@@ -339,7 +339,17 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                   >
                     <img className={styles.agentLogo} width={16} height={16} src={agentLogos[scope.agent]} alt="" />
                     <span>{name}</span>
-                    <span className={styles.agentCount}>
+                    <span
+                      className={styles.agentCount}
+                      title={!showSkeleton && scope.inventory
+                        ? t(
+                          "{0} sessions · {1} workspaces · {2} other items",
+                          scope.selected.sessions.length,
+                          scope.projects.length,
+                          Math.max(0, scope.count - scope.selected.sessions.length - scope.projects.length),
+                        )
+                        : undefined}
+                    >
                       {showSkeleton ? <span className={styles.skeletonCount} aria-hidden="true" /> : (scope.inventory ? scope.count : 0)}
                     </span>
                   </button>

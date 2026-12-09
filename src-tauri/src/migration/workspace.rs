@@ -155,10 +155,27 @@ pub(super) fn snapshot_projects(
     cache: &TempDir,
     include_bundle: bool,
 ) -> Result<WorkspaceSnapshots> {
+    snapshot_projects_cancellable(
+        selected,
+        cache,
+        include_bundle,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+}
+
+pub(super) fn snapshot_projects_cancellable(
+    selected: &mut Selected,
+    cache: &TempDir,
+    include_bundle: bool,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<WorkspaceSnapshots> {
     let mut primary = None;
     let mut workspaces = Vec::new();
     let mut plan = Vec::new();
     for (index, path) in selected.projects.iter().enumerate() {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("Export preview cancelled.".into());
+        }
         let temp = cache.path().join(format!("workspace-snapshot-{index}"));
         fs::create_dir(&temp)?;
         let mut files = BTreeMap::new();

@@ -37,7 +37,7 @@ const theme = createTheme({
 });
 
 type View = "export" | "restore" | "sync";
-type Operation = { kind: "picker" } | { kind: "work"; label: string };
+type Operation = { kind: "picker" } | { kind: "work"; label: string; onCancel?: () => void };
 
 export function App() {
   const { language, t, errorText } = useLanguage();
@@ -67,20 +67,34 @@ export function App() {
   const disabled = hasWork || incomingBundle !== undefined;
 
   const working = useRef(false);
+  const workSeq = useRef(0);
+  const cancelActiveWork = () => {
+    if (operation?.kind !== "work" || !operation.onCancel) return;
+    workSeq.current += 1;
+    working.current = false;
+    const cancel = operation.onCancel;
+    setOperation(undefined);
+    setDelayedBusy(undefined);
+    cancel();
+  };
   const work: Work = async (label, task, options) => {
     if (working.current) return;
     working.current = true;
+    const seq = ++workSeq.current;
     setNotice(undefined);
-    setOperation(options?.isPicker ? { kind: "picker" } : { kind: "work", label });
+    setOperation(options?.isPicker ? { kind: "picker" } : { kind: "work", label, onCancel: options?.onCancel });
     try {
       await task();
     } catch (error) {
+      if (workSeq.current !== seq) return;
       const message = errorText(error instanceof Error ? error.message : String(error));
       if (options?.onError) options.onError(message);
       else setNotice({ text: message, error: true });
     } finally {
-      working.current = false;
-      setOperation(undefined);
+      if (workSeq.current === seq) {
+        working.current = false;
+        setOperation(undefined);
+      }
     }
   };
 
@@ -118,6 +132,11 @@ export function App() {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && operation?.kind === "work" && operation.onCancel) {
+        event.preventDefault();
+        cancelActiveWork();
+        return;
+      }
       if (event.key === "Escape" && settingsOpen && !dialog && !disabled) {
         event.preventDefault();
         closeSettings();
@@ -157,7 +176,7 @@ export function App() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [disabled, dialog, settingsOpen, view, exportViewProps]);
+  }, [disabled, dialog, settingsOpen, view, exportViewProps, operation]);
 
   const reportHandoffError = useEffectEvent((error: unknown) => {
     setNotice({ text: errorText(String(error)), error: true });
@@ -482,6 +501,15 @@ export function App() {
           <div className="floating-status" role="status" aria-live="polite">
             <span className="spinner" aria-hidden="true" />
             <span>{delayedBusy}</span>
+            {operation?.kind === "work" && operation.onCancel && (
+              <button
+                type="button"
+                className="floating-status-cancel"
+                onClick={cancelActiveWork}
+              >
+                {t("Cancel")}
+              </button>
+            )}
           </div>
         )}
 

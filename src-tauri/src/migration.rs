@@ -30,7 +30,7 @@ mod workspace;
 
 pub use bundle::{bundle_encrypted, generate_key};
 use bundle::{export_entry, export_recipient, Entry, Manifest, VerifiedBundle};
-pub use bundle_set::{export_set, preview_export_set};
+pub use bundle_set::{export_set, preview_export_set, preview_export_set_cancellable};
 pub use configuration::{manage as manage_configuration, ConfigurationAction};
 pub use continuation::restored_project_directory;
 pub use history::{restore_history, rollback_sync};
@@ -702,6 +702,23 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
 }
 
 pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) -> Result<Value> {
+    preview_export_cancellable(
+        roots,
+        chosen,
+        recipient,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+}
+
+pub fn preview_export_cancellable(
+    roots: Roots,
+    chosen: Selection,
+    recipient: Option<&str>,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Value> {
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("Export preview cancelled.".into());
+    }
     let recipient = export_recipient(recipient)?;
     let cache = tempfile::tempdir()?;
     let mut selected = select(roots, chosen, &cache)?;
@@ -715,11 +732,14 @@ pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) 
         primary: project,
         additional: workspaces,
         preview: workspace_plan,
-    } = snapshot_projects(&mut selected, &cache, false)?;
+    } = workspace::snapshot_projects_cancellable(&mut selected, &cache, false, cancel)?;
     let primary = workspace_plan.first();
     let mut entries = BTreeMap::new();
     let mut sessions = Vec::new();
     for (name, file) in &selected.files {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("Export preview cancelled.".into());
+        }
         let relative = if selected.agent == Agent::Codex {
             name.strip_prefix("original/")
         } else {

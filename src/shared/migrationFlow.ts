@@ -6,5 +6,5 @@ export interface MigrationSource {
 export type Work = (
   label: string,
   task: () => Promise<void>,
-  options?: { onError?: (message: string) => void; isPicker?: boolean },
+  options?: { onError?: (message: string) => void; isPicker?: boolean; onCancel?: () => void },
 ) => Promise<void>;

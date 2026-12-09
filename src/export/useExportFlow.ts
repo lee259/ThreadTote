@@ -76,6 +76,7 @@ export function useExportFlow({
   const [recipient, setRecipient] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "select" });
   const [scanning, setScanning] = useState(true);
+  const previewSeq = useRef(0);
   const exportHeading = useRef<HTMLHeadingElement>(null);
   const draft = drafts[agent] ?? emptyDraft;
   const inventory = inventories[agent] ?? emptyInventory;
@@ -160,13 +161,22 @@ export function useExportFlow({
     }
     const nextDrafts = { ...drafts, [source]: update(drafts[source] ?? emptyDraft) };
     setDrafts(nextDrafts);
+    const seq = ++previewSeq.current;
     void work(t("Preparing the export preview…"), async () => {
       try {
-        setPhase({ kind: "preview", preview: await prepare(nextDrafts) });
+        const preview = await prepare(nextDrafts);
+        if (previewSeq.current === seq) setPhase({ kind: "preview", preview });
       } catch (error) {
-        setPhase({ kind: "select" });
-        throw error;
+        if (previewSeq.current === seq) {
+          setPhase({ kind: "select" });
+          throw error;
+        }
       }
+    }, {
+      onCancel: () => {
+        previewSeq.current += 1;
+        void desktop.cancelExportPreview?.().catch(() => {});
+      },
     });
   }
 
@@ -395,8 +405,16 @@ export function useExportFlow({
       ? desktop.previewItem(category, name)
       : desktop.previewItem(category, name, source),
     onPreview: () => {
-      if (canExport) void work(t("Preparing the export preview…"), async () => {
-        setPhase({ kind: "preview", preview: await prepare() });
+      if (!canExport) return;
+      const seq = ++previewSeq.current;
+      void work(t("Preparing the export preview…"), async () => {
+        const preview = await prepare();
+        if (previewSeq.current === seq) setPhase({ kind: "preview", preview });
+      }, {
+        onCancel: () => {
+          previewSeq.current += 1;
+          void desktop.cancelExportPreview?.().catch(() => {});
+        },
       });
     },
     onBackToSelect: () => setPhase({ kind: "select" }),

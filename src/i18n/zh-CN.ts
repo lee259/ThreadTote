@@ -607,4 +607,5 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Kept local copy for {0}.": "已为 {0} 保留本地版本。",
   "Recent sync runs": "最近同步记录",
   "{0} conflicts": "{0} 处冲突",
+  "{0} sessions · {1} workspaces · {2} other items": "{0} 个会话 · {1} 个工作区 · {2} 项其它内容",
 };

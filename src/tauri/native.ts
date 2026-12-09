@@ -47,6 +47,7 @@ export const desktop: Desktop = {
   previewItem: (category, name, agent) => invoke<ItemPreview>("preview_item", { category, name, agent }),
   previewExport: (selection, recipient) => invoke<ExportPreview>("preview_export", { selection, recipient }),
   previewExportSet: (selections, recipient) => invoke<ExportPreview>("preview_export_set", { selections, recipient }),
+  cancelExportPreview: () => invoke<void>("cancel_export_preview"),
   async saveExport(selection, approvedPlan, recipient) {
     const output = await pickExportPath(recipient);
     return output ? invoke<SavedBundle>("save_export", { selection, approvedPlan, recipient, output }) : null;
