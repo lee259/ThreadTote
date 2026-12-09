@@ -2,19 +2,41 @@
 
 [English](README.md) · 简体中文
 
-**换台电脑，接着做 Agent 没做完的任务。**
+[![Release](https://img.shields.io/github/v/release/lee259/ThreadTote?style=flat-square)](https://github.com/lee259/ThreadTote/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-555?style=flat-square)](https://github.com/lee259/ThreadTote/releases/latest)
 
-把 Codex 或 Claude Code 的会话、Git 工作区和未提交改动一起搬到新电脑。迁移包在本地生成，也可以带上选中的 Skill 和记忆。
+**在多台电脑之间，本地加密同步与迁移你的 Codex / Claude Code 工作环境。**
 
-**[下载 macOS 版（Apple Silicon）](https://github.com/lee259/ThreadTote/releases/download/v0.4.10/ThreadTote-0.4.10-macos-arm64.dmg)** · **[下载 Windows 版（x64）](https://github.com/lee259/ThreadTote/releases/download/v0.4.10/ThreadTote-0.4.10-windows-x64-setup.exe)** · **[全部发行版与跨平台 CLI（macOS / Windows / Linux）](https://github.com/lee259/ThreadTote/releases/latest)**
+公司在 Mac 上写到一半的任务，回家换台电脑接着原会话继续做。ThreadTote 可以把会话、Git 工作区（含未提交改动）、Skills、记忆、规则和 MCP/插件清单统一打包搬家，或通过你自己的 **私有 Git 仓库 / 共享目录（iCloud、Syncthing、NAS）** 逐文件增量自动同步——支持 `age` 端到端加密，全程不经过任何第三方云服务。
 
-[CLI 快速上手](#cli-快速上手) · [在 Agent 中使用 Skill](#在-agent-中使用-skill) · [桌面端快速上手](#桌面端快速上手)
+**[下载 macOS 版（Apple Silicon）](https://github.com/lee259/ThreadTote/releases/download/v0.4.10/ThreadTote-0.4.10-macos-arm64.dmg)** · **[下载 Windows 版（x64）](https://github.com/lee259/ThreadTote/releases/download/v0.4.10/ThreadTote-0.4.10-windows-x64-setup.exe)** · **[全部发行版与跨平台 CLI](https://github.com/lee259/ThreadTote/releases/latest)**
+
+[核心特性](#核心特性) · [CLI 与自动同步快速上手](#cli-与自动同步快速上手) · [桌面端快速上手](#桌面端快速上手) · [在 Agent 中使用 Skill](#在-agent-中使用-skill)
 
 ![导出会话及其工作区，在新电脑恢复并复制续接命令](docs/brand/threadtote-session-handoff-zh.gif)
 
-## CLI 快速上手
+## 核心特性
 
-一行命令安装独立 CLI（自动校验 SHA-256 并配置可执行路径），安装后运行 `threadtote tui`：
+- **双机私密增量自动同步（无第三方云）**：基于你自己的 **私有 Git 仓库** 或 **共享目录（iCloud / Syncthing / NAS）** 逐文件增量同步会话、记忆、规则、Plans 与配置；可选逐文件 `age` 端到端加密（未变动文件零重写），支持系统原生后台定时服务（macOS `launchd` / Windows 计划任务 / Linux `systemd`）、Codex & Claude Code 对话结束自动触发同步，以及分叉冲突保护与一键解决。
+- **完整换机迁移与原会话续接**：支持活跃与归档会话（完整兼容新版 Codex `.jsonl.zst` 压缩会话）、Git 分支与暂存/未暂存改动、Skills、记忆、规则、Slash Commands、Subagents 及 MCP/插件重连清单，恢复后在新电脑直接续接原会话 ID。
+- **桌面端 + CLI + TUI + Agent Skill 四端同源**：一套 Rust 核心同时驱动原生 Tauri v2 桌面端（浅色/深色主题、中英文双语）、交互式终端 `threadtote tui`、可脚本化 JSON CLI 以及可安装的 Agent Skill。
+- **本机生命周期 Hooks**：通过 `~/.config/threadtote/hooks.toml` 在 `pre_export`、`post_export`、`pre_restore`、`post_restore`、`pre_sync`、`post_sync`、`on_conflict`、`on_error` 节点挂接自定义脚本。
+
+## 支持同步与迁移的内容
+
+| 资产类型 | Codex | Claude Code |
+| --- | :---: | :---: |
+| 会话与归档会话（`.jsonl` 与 `.jsonl.zst`） | 支持 | 支持 |
+| Git 工作区（分支、可达提交历史、暂存与未暂存改动） | 支持 | 支持 |
+| Skills、用户规则（`AGENTS.md` / `CLAUDE.md`）、Prompts / Slash Commands | 支持 | 支持 |
+| 本地跨会话记忆与项目自动记忆 | 支持 | 支持 |
+| 产物附件、Plans 与自定义 Subagents | 支持 | 支持 |
+| 可移植运行配置与 MCP / 插件 / Hook 重连清单 | 支持 | 支持 |
+
+## CLI 与自动同步快速上手
+
+一行命令安装独立 CLI（自动校验 `SHA256SUMS` 并配置路径）：
 
 **macOS（Apple Silicon）与 Linux（x64）：**
 
@@ -28,34 +50,58 @@ curl -fsSL https://raw.githubusercontent.com/lee259/ThreadTote/main/scripts/inst
 irm https://raw.githubusercontent.com/lee259/ThreadTote/main/scripts/install.ps1 | iex
 ```
 
-macOS 也可以通过 Homebrew 安装：`brew install lee259/threadtote/threadtote`。
+macOS 也可以通过 Homebrew 安装：`brew install lee259/threadtote/threadtote`。后续随时运行 `threadtote update` 一键自更新。
 
-在旧设备的终端菜单中选择「导出搬家包」，在新设备选择「导入搬家包」。Codex 和 Claude Code 可以一次导出成一个包。macOS 上也可以运行 `threadtote open move.zip`，把本机搬家包交给已安装的桌面端。
+### 交互式终端菜单（导出 / 导入 / 同步）
 
-写脚本时，用 `threadtote inventory` 找会话，用 `threadtote export` 和 `threadtote restore` 预览，再带上预览返回的 `--apply PLAN_ID` 执行写入。恢复后运行 `threadtote verify RESTORED_FOLDER`，查看符合条件的会话及续接命令。这些命令输出 JSON。[可复制的 CLI 示例](docs/user-guide.zh-CN.md#cli-快速上手) · [从源码构建](docs/user-guide.zh-CN.md#开发与构建)
+```sh
+threadtote tui
+```
+
+在旧设备选择「导出搬家包」，在新设备选择「导入搬家包」，Codex 与 Claude Code 可一次打包。macOS 上可运行 `threadtote open move.zip` 直接交给桌面端打开。
+
+### 配置多设备自动同步
+
+```sh
+# 1. 绑定私有 Git 仓库（或共享目录：--transport folder --folder ~/iCloud/threadtote）
+threadtote auto-sync init --transport git --repo git@github.com:you/my-agent-sync.git
+threadtote auto-sync test
+
+# 2. 立即执行一次增量推送与拉取
+threadtote auto-sync run
+
+# 3. 可选：安装系统后台定时服务 + Agent 对话结束自动触发 Hook
+threadtote auto-sync scheduler install
+threadtote auto-sync install-codex-hook
+threadtote auto-sync install-claude-hook
+```
+
+脚本自动化可使用 `threadtote inventory`、`threadtote export` / `threadtote restore`（先预览再带 `--apply PLAN_ID` 写入）以及 `threadtote verify RESTORED_FOLDER`，全部输出标准 JSON。[可复制的 CLI 示例](docs/user-guide.zh-CN.md#cli-快速上手) · [从源码构建](docs/user-guide.zh-CN.md#开发与构建)
+
+## 桌面端快速上手
+
+两台电脑都安装 ThreadTote（搬运 Git 项目需本机已装 Git；中文界面可在 **Settings → Language** 切换）：
+
+1. **日常双机自动同步。** 打开 **设置 → 自动同步**，填入私有 Git 仓库或共享目录，点「测试连接」，按需开启系统后台定时任务或一键安装 Agent 自动触发 Hook。
+2. **离线打包搬家。** 在「导出」页勾选会话、Git 工作区、Skills 与记忆，预览后保存 `.zip` 或 `age` 加密包，到新电脑「导入」页一键恢复。
+3. **接着上次的会话做。** 复制生成的续接命令在终端运行即可回到原对话继续推进。
+
+[macOS 首次打开说明](docs/user-guide.zh-CN.md#macos-首次打开)
 
 ## 在 Agent 中使用 Skill
 
-先在 Agent 运行的设备上安装 CLI，再用 GitHub CLI 在你想使用的项目目录里安装 [ThreadTote Skill](skills/threadtote/SKILL.md)。
+安装 CLI 后，用 GitHub CLI 在项目目录里安装 [ThreadTote Skill](skills/threadtote/SKILL.md)：
 
 ```sh
 gh skill install lee259/ThreadTote threadtote --agent codex --scope project
 ```
 
-Claude Code 把参数换成 `--agent claude-code`。在 Codex 里可以直接说：
+Claude Code 把参数换成 `--agent claude-code`。之后直接对 Agent 说：
 
 > $threadtote 帮我把这个 Git 项目的 Codex 会话和工作区打包，先给我看预览。
 
-在新设备上，让 Agent 预览把收到的 ZIP 恢复到新目录。Skill 会引导 Agent 选会话和工作区、在写入前展示预览，并在恢复后找到续接命令。[Skill 与桌面端交接](docs/user-guide.zh-CN.md#在-codex-中使用-cli)
+[Skill 与桌面端交接](docs/user-guide.zh-CN.md#在-codex-中使用-cli)
 
-## 桌面端快速上手
-
-两台电脑都装好 ThreadTote，新电脑装好你用的 Agent。搬 Git 项目时，两台电脑都需要 Git。中文界面可在 **Settings → Language** 切换。
-
-1. **旧电脑导出。** 在 ThreadTote 里选中会话和对应的 Git 工作区，预览后保存 ZIP。
-2. **新电脑导入。** 用 ThreadTote 打开 ZIP，选一个新目录，预览后确认恢复。
-3. **接着上次的会话做。** 复制续用命令，到新电脑的终端运行。Codex 会话先点「用 Codex 验证」。按 Agent 的提示登录。
-
-[macOS 首次打开](docs/user-guide.zh-CN.md#macos-首次打开)
+---
 
 [使用手册](docs/user-guide.zh-CN.md) · [产品路线图](docs/roadmap.zh-CN.md) · [MIT 许可证](LICENSE)
