@@ -1,37 +1,21 @@
 import { globalStyle, style } from "@vanilla-extract/css";
 import { theme, windowWidth } from "../shared/theme.css";
 
-export const sidebarSummary = style({
-  padding: "10px 12px",
-  borderBottom: `1px solid ${theme.border.subtle}`,
-  display: "flex",
-  flexDirection: "column",
-  gap: 8,
-});
-
-export const sidebarSummaryTitle = style({
-  fontSize: 11,
-  fontWeight: 600,
-  color: theme.text.muted,
-  letterSpacing: "0.02em",
-});
-
-export const sidebarMetaRow = style({
-  display: "flex",
-  alignItems: "center",
-  gap: 6,
-  fontSize: 12,
-  color: theme.text.secondary,
-});
-
 export const sidebarNav = style({
   flex: 1,
   minHeight: 0,
   overflowY: "auto",
-  padding: "8px 8px 12px",
+  padding: "10px 8px 12px",
   display: "flex",
   flexDirection: "column",
   gap: 2,
+});
+
+export const sidebarSectionLabel = style({
+  padding: "4px 8px 6px",
+  fontSize: 11,
+  fontWeight: 600,
+  color: theme.text.muted,
 });
 
 export const sidebarNavBtn = style({
@@ -52,6 +36,11 @@ export const sidebarNavBtn = style({
     "&:hover": {
       background: theme.surface.hover,
       color: theme.text.primary,
+    },
+    "&[data-active='true']": {
+      background: theme.surface.selected,
+      color: theme.text.primary,
+      fontWeight: 600,
     },
   },
 });
@@ -96,22 +85,14 @@ export const reviewBody = style({
   flex: 1,
   minHeight: 0,
   overflowY: "auto",
-  padding: "20px 24px 28px",
+  padding: "18px 24px 28px",
   display: "flex",
   flexDirection: "column",
-  gap: 20,
+  gap: 18,
   scrollbarWidth: "thin",
   "@media": {
     [windowWidth.compact]: { padding: "16px 16px 24px" },
   },
-});
-
-export const reviewInner = style({
-  width: "100%",
-  maxWidth: 760,
-  display: "flex",
-  flexDirection: "column",
-  gap: 20,
 });
 
 export const providerSection = style({
@@ -153,15 +134,24 @@ export const reviewAttention = style({
 });
 
 export const reviewGroupHead = style({
-  padding: "9px 14px",
-  background: theme.surface.subtle,
-  borderBottom: `1px solid ${theme.border.subtle}`,
+  padding: "10px 14px",
+  background: theme.surface.panel,
+  selectors: {
+    "&[data-open='true']": {
+      background: theme.surface.subtle,
+      borderBottom: `1px solid ${theme.border.subtle}`,
+    },
+  },
 });
 
 export const reviewGroupTitle = style({
   display: "flex",
   alignItems: "center",
   gap: 8,
+});
+
+export const dependencyBody = style({
+  padding: "10px 14px 12px",
 });
 
 export const projectBlock = style({
@@ -207,7 +197,7 @@ export const workspaceSummary = style({
   display: "flex",
   alignItems: "center",
   gap: 6,
-  padding: "9px 14px",
+  padding: "10px 14px",
   background: theme.surface.subtle,
   fontSize: 12.5,
   fontWeight: 500,
@@ -257,6 +247,28 @@ export const workspaceItemTitle = style({
   color: theme.text.primary,
 });
 
+export const footerContent = style({
+  width: "100%",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: 12,
+});
+
+export const footerMeta = style({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 8,
+  fontSize: 12,
+  color: theme.text.muted,
+});
+
+export const footerActions = style({
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+});
+
 globalStyle(`${headerTitleGroup} h1`, {
   margin: 0,
   fontSize: 16,
@@ -283,6 +295,12 @@ globalStyle(`${card} .mono-file-list`, {
 
 globalStyle(`${card} .disclosure-btn`, {
   width: "100%",
-  padding: "2px 0",
+  padding: 0,
   fontSize: 12.5,
+});
+
+globalStyle(`${dependencyBody} > section`, {
+  border: 0,
+  padding: 0,
+  margin: 0,
 });
