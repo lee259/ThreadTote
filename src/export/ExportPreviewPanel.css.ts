@@ -1,60 +1,159 @@
 import { globalStyle, style } from "@vanilla-extract/css";
-import { theme } from "../shared/theme.css";
+import { theme, windowWidth } from "../shared/theme.css";
 
-export const exportReview = style({
-  flex: 1,
-  minHeight: 0,
-  width: "100%",
-  maxWidth: 820,
-  margin: "0 auto",
-  padding: "16px 20px 0",
+export const sidebarSummary = style({
+  padding: "10px 12px",
+  borderBottom: `1px solid ${theme.border.subtle}`,
   display: "flex",
   flexDirection: "column",
+  gap: 8,
 });
 
-export const reviewBanner = style({
+export const sidebarSummaryTitle = style({
+  fontSize: 11,
+  fontWeight: 600,
+  color: theme.text.muted,
+  letterSpacing: "0.02em",
+});
+
+export const sidebarMetaRow = style({
   display: "flex",
   alignItems: "center",
-  gap: 12,
-  padding: "12px 14px",
-  border: `1px solid ${theme.border.subtle}`,
-  borderRadius: theme.radius.medium,
-  background: theme.surface.panel,
-  flexShrink: 0,
+  gap: 6,
+  fontSize: 12,
+  color: theme.text.secondary,
 });
 
-export const reviewBannerText = style({
+export const sidebarNav = style({
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
+  padding: "8px 8px 12px",
+  display: "flex",
+  flexDirection: "column",
+  gap: 2,
+});
+
+export const sidebarNavBtn = style({
+  width: "100%",
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+  padding: "7px 8px",
+  border: "none",
+  borderRadius: theme.radius.small,
+  background: "transparent",
+  color: theme.text.secondary,
+  fontSize: 12.5,
+  fontWeight: 500,
+  textAlign: "left",
+  cursor: "pointer",
+  selectors: {
+    "&:hover": {
+      background: theme.surface.hover,
+      color: theme.text.primary,
+    },
+  },
+});
+
+export const sidebarNavCount = style({
+  marginLeft: "auto",
+  fontSize: 11.5,
+  color: theme.text.muted,
+});
+
+export const mainPane = style({
   flex: 1,
   minWidth: 0,
+  minHeight: 0,
+  display: "flex",
+  flexDirection: "column",
+  background: theme.surface.canvas,
+});
+
+export const mainHeader = style({
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: 12,
+  padding: "16px 24px 14px",
+  borderBottom: `1px solid ${theme.border.subtle}`,
+  background: theme.surface.canvas,
+  flexShrink: 0,
+  "@media": {
+    [windowWidth.compact]: { padding: "14px 16px 12px" },
+  },
+});
+
+export const headerTitleGroup = style({
+  minWidth: 0,
+  display: "flex",
+  flexDirection: "column",
+  gap: 2,
 });
 
 export const reviewBody = style({
   flex: 1,
   minHeight: 0,
   overflowY: "auto",
-  padding: "14px 0 20px",
+  padding: "20px 24px 28px",
+  display: "flex",
+  flexDirection: "column",
+  gap: 20,
+  scrollbarWidth: "thin",
+  "@media": {
+    [windowWidth.compact]: { padding: "16px 16px 24px" },
+  },
+});
+
+export const reviewInner = style({
+  width: "100%",
+  maxWidth: 760,
+  display: "flex",
+  flexDirection: "column",
+  gap: 20,
+});
+
+export const providerSection = style({
   display: "flex",
   flexDirection: "column",
   gap: 10,
-  scrollbarWidth: "thin",
 });
 
-export const reviewAttention = style({
-  display: "grid",
-  gridTemplateColumns: "minmax(0, 1fr)",
-  justifyItems: "start",
+export const providerHeader = style({
+  display: "flex",
+  alignItems: "center",
   gap: 8,
+  padding: "0 2px",
 });
 
-export const reviewGroup = style({
+export const providerTitle = style({
+  margin: 0,
+  fontSize: 13.5,
+  fontWeight: 600,
+  color: theme.text.primary,
+});
+
+export const providerMeta = style({
+  fontSize: 12,
+  color: theme.text.muted,
+});
+
+export const card = style({
   border: `1px solid ${theme.border.subtle}`,
-  borderRadius: theme.radius.medium,
+  borderRadius: 10,
   background: theme.surface.panel,
   overflow: "hidden",
 });
 
+export const reviewAttention = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: 8,
+});
+
 export const reviewGroupHead = style({
-  padding: "8px 12px",
+  padding: "9px 14px",
   background: theme.surface.subtle,
   borderBottom: `1px solid ${theme.border.subtle}`,
 });
@@ -65,13 +164,11 @@ export const reviewGroupTitle = style({
   gap: 8,
 });
 
-export const reviewProjectCard = style({
-  display: "grid",
-  gap: 10,
+export const projectBlock = style({
   padding: "12px 14px",
-  border: `1px solid ${theme.border.subtle}`,
-  borderRadius: theme.radius.medium,
-  background: theme.surface.panel,
+  display: "flex",
+  flexDirection: "column",
+  gap: 4,
 });
 
 export const reviewProjectHead = style({
@@ -79,11 +176,13 @@ export const reviewProjectHead = style({
   alignItems: "center",
   gap: 7,
   fontSize: 13,
+  fontWeight: 600,
+  color: theme.text.primary,
 });
 
 export const reviewProjectPath = style({
-  marginTop: 5,
   fontSize: 12,
+  color: theme.text.secondary,
   overflowWrap: "anywhere",
 });
 
@@ -101,20 +200,23 @@ export const projectActionLabel = style({
 
 export const workspaceDisclosure = style({
   display: "block",
+  borderTop: `1px solid ${theme.border.subtle}`,
 });
 
 export const workspaceSummary = style({
   display: "flex",
   alignItems: "center",
   gap: 6,
-  padding: "8px 12px",
+  padding: "9px 14px",
   background: theme.surface.subtle,
   fontSize: 12.5,
-  fontWeight: 600,
+  fontWeight: 500,
+  color: theme.text.secondary,
   cursor: "pointer",
   listStyle: "none",
   selectors: {
     "&::-webkit-details-marker": { display: "none" },
+    "&:hover": { color: theme.text.primary },
     "&:focus-visible": {
       outline: `2px solid ${theme.accent.base}`,
       outlineOffset: -2,
@@ -133,60 +235,54 @@ export const workspaceChevron = style({
 });
 
 export const workspaceList = style({
-  display: "grid",
-  gap: 8,
-  padding: 10,
+  display: "flex",
+  flexDirection: "column",
   borderTop: `1px solid ${theme.border.subtle}`,
 });
 
-export const reviewFooter = style({
+export const workspaceItem = style({
+  padding: "10px 14px",
   display: "flex",
-  alignItems: "center",
-  justifyContent: "flex-end",
-  flexWrap: "wrap",
-  gap: "10px 16px",
-  padding: "12px 0",
+  flexDirection: "column",
+  gap: 6,
   borderTop: `1px solid ${theme.border.subtle}`,
-  flexShrink: 0,
+  selectors: {
+    "&:first-child": { borderTop: "none" },
+  },
 });
 
-export const reviewFooterActions = style({
-  display: "flex",
-  alignItems: "center",
-  gap: 8,
+export const workspaceItemTitle = style({
+  fontSize: 12.5,
+  fontWeight: 600,
+  color: theme.text.primary,
 });
 
-globalStyle(`${reviewBannerText} h1`, {
+globalStyle(`${headerTitleGroup} h1`, {
   margin: 0,
-  fontSize: 15.5,
-  fontWeight: 650,
+  fontSize: 16,
+  fontWeight: 600,
   letterSpacing: "-0.015em",
-});
-
-globalStyle(`${reviewBannerText} h1:focus`, {
-  outline: "none",
-});
-
-globalStyle(`${reviewProjectCard} > h3`, {
-  margin: 0,
-  fontSize: 13.5,
-  fontWeight: 650,
-});
-
-globalStyle(`${reviewBody} > *`, {
-  flexShrink: 0,
-});
-
-globalStyle(`${reviewAttention} > button`, {
-  maxWidth: "100%",
-});
-
-globalStyle(`${reviewAttention} > :not(button)`, {
-  justifySelf: "stretch",
+  color: theme.text.primary,
 });
 
 globalStyle(`${reviewGroupTitle} h3`, {
   margin: 0,
   fontSize: 12.5,
   fontWeight: 600,
+  color: theme.text.primary,
+});
+
+globalStyle(`${card} .mono-file-list`, {
+  maxHeight: 220,
+  overflowY: "auto",
+  borderRadius: 0,
+  border: 0,
+  margin: 0,
+  scrollbarWidth: "thin",
+});
+
+globalStyle(`${card} .disclosure-btn`, {
+  width: "100%",
+  padding: "2px 0",
+  fontSize: 12.5,
 });

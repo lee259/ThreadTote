@@ -1,13 +1,20 @@
-import { inlineNote, pill, surfaceIcon } from "../shared/appearance.css";
+import { inlineNote, pill } from "../shared/appearance.css";
 import * as previewStyles from "./ExportPreviewPanel.css";
 import { Button } from "@mantine/core";
 import { type ReactNode, type RefObject, useState } from "react";
 import * as workbench from "../shared/Workbench.css";
-import { agentName } from "../shared/agents";
+import { agentLogos, agentName } from "../shared/agents";
 import { useLanguage } from "../i18n/i18n";
 import { DependencyPanel } from "../restore/DependencyPanel";
 import { pathName } from "../shared/format";
-import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconGitBranch, IconLock, IconPackage } from "../shared/icons";
+import {
+  IconAlertTriangle,
+  IconChevronDown,
+  IconChevronRight,
+  IconGitBranch,
+  IconLock,
+  IconPackage,
+} from "../shared/icons";
 import type { Agent, ExportPreview } from "../tauri/protocol";
 import { isValidRecipient } from "./selection";
 
@@ -26,7 +33,7 @@ function PreviewFileGroup({
   if (!paths.length) return null;
 
   return (
-    <section className={previewStyles.reviewGroup}>
+    <section className={previewStyles.card}>
       <div className={previewStyles.reviewGroupHead}>
         {collapsible ? (
           <button
@@ -37,16 +44,12 @@ function PreviewFileGroup({
           >
             {open ? <IconChevronDown size={15} /> : <IconChevronRight size={15} />}
             <span>{label}</span>
-            <span className={pill()}>
-              {paths.length}
-            </span>
+            <span className={pill()}>{paths.length}</span>
           </button>
         ) : (
           <div className={previewStyles.reviewGroupTitle}>
             <h3>{label}</h3>
-            <span className={pill({ tone: tone ?? "neutral" })}>
-              {paths.length}
-            </span>
+            <span className={pill({ tone: tone ?? "neutral" })}>{paths.length}</span>
           </div>
         )}
       </div>
@@ -84,41 +87,102 @@ export function ExportPreviewPanel({
   disabled, onIncludeProject, onBackToSelect, onSave,
 }: ExportPreviewPanelProps) {
   const { t } = useLanguage();
+  const providerList = plan.providers ?? [{ ...plan, agent: plan.agent ?? source }];
+
+  function scrollToProvider(agent: Agent) {
+    document.getElementById(`export-preview-${agent}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   return (
     <section className="view-shell" aria-label={t("Export preview")}>
       <div className={workbench.workbench}>
-        <div className={workbench.sidebar}>{modeNav}</div>
-        <div className={workbench.main}>
-          <div className={previewStyles.exportReview}>
-        <div className={previewStyles.reviewBanner}>
-          <span className={surfaceIcon({ shape: "route", tone: "neutral" })}>
-            {encrypt ? <IconLock size={17} /> : <IconPackage size={17} />}
-          </span>
-          <div className={previewStyles.reviewBannerText}>
-            <h1 tabIndex={-1} ref={heading}>{t("Export preview")}</h1>
-            <span className="view-subtitle">
-              {plan.providers?.map(item => agentName(item.agent)).join(" · ") ?? agentName(source)} · {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
-            </span>
-          </div>
-          <span className={pill()}>{t("{0} selected", count)}</span>
-        </div>
-
-        <div className={previewStyles.reviewBody}>
-          {includesMemories && !encrypt && (
-            <div className={inlineNote({ tone: "warning" })}>
-              <IconAlertTriangle size={15} />
-              <span>{t("Memory files can contain private information. An encrypted bundle is recommended.")}</span>
+        <aside className={workbench.sidebar} aria-label={t("Export preview")}>
+          {modeNav}
+          <div className={previewStyles.sidebarSummary}>
+            <span className={previewStyles.sidebarSummaryTitle}>{t("Export preview")}</span>
+            <div className={previewStyles.sidebarMetaRow}>
+              {encrypt ? <IconLock size={13} /> : <IconPackage size={13} />}
+              <span>{encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}</span>
             </div>
-          )}
-          {plan.providers ? plan.providers.map(provider => (
-            <section className={previewStyles.reviewProjectCard} key={provider.agent} aria-label={agentName(provider.agent)}>
-              <h3>{agentName(provider.agent)}</h3>
-              <ProviderExportDetails plan={provider} disabled={disabled} onIncludeProject={path => onIncludeProject(path, provider.agent)} />
-            </section>
-          )) : (
-            <ProviderExportDetails plan={plan} disabled={disabled} onIncludeProject={path => onIncludeProject(path, source)} />
-          )}
+            <div className={previewStyles.sidebarMetaRow}>
+              <span>{t("{0} selected", count)}</span>
+            </div>
           </div>
+          <nav className={previewStyles.sidebarNav} aria-label={t("Bundle scope")}>
+            {providerList.map(provider => {
+              const agent = provider.agent ?? source;
+              const itemCount = provider.files.length + (provider.workspaces?.length ?? (provider.project ? 1 : 0));
+              return (
+                <button
+                  key={agent}
+                  type="button"
+                  className={previewStyles.sidebarNavBtn}
+                  onClick={() => scrollToProvider(agent)}
+                >
+                  <img width={15} height={15} src={agentLogos[agent]} alt="" />
+                  <span>{agentName(agent)}</span>
+                  <span className={`${previewStyles.sidebarNavCount} tabular`}>{itemCount}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        <div className={previewStyles.mainPane}>
+          <header className={previewStyles.mainHeader} data-tauri-drag-region>
+            <div className={previewStyles.headerTitleGroup}>
+              <h1 tabIndex={-1} ref={heading}>{t("Export preview")}</h1>
+              <span className="view-subtitle">
+                {providerList.map(item => agentName(item.agent ?? source)).join(" · ")} · {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
+              </span>
+            </div>
+            <span className={pill()}>{t("{0} selected", count)}</span>
+          </header>
+
+          <div className={previewStyles.reviewBody}>
+            <div className={previewStyles.reviewInner}>
+              {includesMemories && !encrypt && (
+                <div className={inlineNote({ tone: "warning" })}>
+                  <IconAlertTriangle size={15} />
+                  <span>{t("Memory files can contain private information. An encrypted bundle is recommended.")}</span>
+                </div>
+              )}
+
+              {plan.providers ? plan.providers.map(provider => {
+                const agent = provider.agent;
+                const workspaceCount = provider.workspaces?.length ?? (provider.project ? 1 : 0);
+                return (
+                  <section
+                    id={`export-preview-${agent}`}
+                    className={previewStyles.providerSection}
+                    key={agent}
+                    aria-label={agentName(agent)}
+                  >
+                    <div className={previewStyles.providerHeader}>
+                      <img width={16} height={16} src={agentLogos[agent]} alt="" />
+                      <h2 className={previewStyles.providerTitle}>{agentName(agent)}</h2>
+                      <span className={`${previewStyles.providerMeta} tabular`}>
+                        {provider.files.length > 0 && `${provider.files.length}`}
+                        {workspaceCount > 0 && ` · ${workspaceCount} Git`}
+                      </span>
+                    </div>
+                    <ProviderExportDetails
+                      plan={provider}
+                      disabled={disabled}
+                      onIncludeProject={path => onIncludeProject(path, agent)}
+                    />
+                  </section>
+                );
+              }) : (
+                <div id={`export-preview-${source}`} className={previewStyles.providerSection}>
+                  <ProviderExportDetails
+                    plan={plan}
+                    disabled={disabled}
+                    onIncludeProject={path => onIncludeProject(path, source)}
+                  />
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -152,9 +216,11 @@ function ProviderExportDetails({ plan, disabled, onIncludeProject }: {
   const suggestedProjects = Array.from(new Set(archiveOnly.flatMap(
     item => item.suggested_project ? [item.suggested_project] : [],
   )));
+
   return (
     <>
       {plan.dependencies && <DependencyPanel agent={plan.agent} checklist={plan.dependencies} disabled={disabled} />}
+
       {archiveOnly.length > 0 && (
         <div className={previewStyles.reviewAttention}>
           <div className={inlineNote({ tone: "warning" })}>
@@ -187,45 +253,50 @@ function ProviderExportDetails({ plan, disabled, onIncludeProject }: {
       )}
 
       {plan.project && (
-        <section className={previewStyles.reviewProjectCard}>
-          <div className={previewStyles.reviewProjectHead}>
-            <IconGitBranch size={15} />
-            <strong>{t("Git project scope")}</strong>
+        <section className={previewStyles.card}>
+          <div className={previewStyles.projectBlock}>
+            <div className={previewStyles.reviewProjectHead}>
+              <IconGitBranch size={15} />
+              <strong>{t("Git project scope")}</strong>
+            </div>
+            <div className={`mono ${previewStyles.reviewProjectPath}`}>{plan.project}</div>
+            {plan.project_head && (
+              <div className={`mono ${previewStyles.reviewProjectPath}`}>
+                {plan.project_branch} · {plan.project_head.slice(0, 12)}
+              </div>
+            )}
+            <p className="view-subtitle">{t("Includes the current commit and its reachable history.")}</p>
           </div>
-          <div className={["mono", previewStyles.reviewProjectPath].join(" ")}>{plan.project}</div>
-          {plan.project_head && (
-            <div className={["mono", previewStyles.reviewProjectPath].join(" ")}>
-              {plan.project_branch} · {plan.project_head.slice(0, 12)}
-            </div>
+
+          {plan.workspaces && plan.workspaces.length > 1 && (
+            <details className={previewStyles.workspaceDisclosure}>
+              <summary className={previewStyles.workspaceSummary}>
+                <IconChevronRight size={14} className={previewStyles.workspaceChevron} />
+                <span>{t("Additional Git workspaces")}</span>
+                <span className={pill()}>{plan.workspaces.length - 1}</span>
+              </summary>
+              <div className={previewStyles.workspaceList}>
+                {plan.workspaces.slice(1).map(workspace => (
+                  <div key={workspace.source} className={previewStyles.workspaceItem}>
+                    <div className={previewStyles.workspaceItemTitle}>
+                      {pathName(workspace.source)} · {workspace.branch} · {workspace.head.slice(0, 12)}
+                    </div>
+                    <p className="view-subtitle item-preview-path">{workspace.source}</p>
+                    <PreviewFileGroup label={t("Tracked project files")} paths={workspace.tracked_files} collapsible />
+                    <PreviewFileGroup label={t("Uncommitted tracked changes")} paths={workspace.changes} tone="warning" />
+                  </div>
+                ))}
+              </div>
+            </details>
           )}
-          <p className="view-subtitle">{t("Includes the current commit and its reachable history.")}</p>
         </section>
       )}
 
-      {plan.workspaces && plan.workspaces.length > 1 && (
-        <section className={previewStyles.reviewGroup}>
-          <details className={previewStyles.workspaceDisclosure}>
-            <summary className={previewStyles.workspaceSummary}>
-              <IconChevronRight size={14} className={previewStyles.workspaceChevron} />
-              <span>{t("Additional Git workspaces")}</span>
-              <span className={pill()}>{plan.workspaces.length - 1}</span>
-            </summary>
-            <div className={previewStyles.workspaceList}>
-              {plan.workspaces.slice(1).map(workspace => (
-                <section key={workspace.source} className={previewStyles.reviewProjectCard}>
-                  <strong>{pathName(workspace.source)} · {workspace.branch} · {workspace.head.slice(0, 12)}</strong>
-                  <p className="view-subtitle item-preview-path">{workspace.source}</p>
-                  <PreviewFileGroup label={t("Tracked project files")} paths={workspace.tracked_files} collapsible />
-                  <PreviewFileGroup label={t("Uncommitted tracked changes")} paths={workspace.changes} tone="warning" />
-                </section>
-              ))}
-            </div>
-          </details>
-        </section>
-      )}
-
-      <PreviewFileGroup label={t("Explicitly selected files")} paths={plan.files}
-        collapsible={plan.files.length > 4} />
+      <PreviewFileGroup
+        label={t("Explicitly selected files")}
+        paths={plan.files}
+        collapsible={plan.files.length > 4}
+      />
 
       <PreviewFileGroup
         label={t("Tracked project files")}
