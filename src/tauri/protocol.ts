@@ -380,6 +380,8 @@ export interface AutoSyncSchedulerStatus {
 }
 
 export interface ExportPreviewProgress {
+  provider_index: number;
+  provider_total: number;
   phase: "workspaces" | "files" | string;
   completed: number;
   total: number;

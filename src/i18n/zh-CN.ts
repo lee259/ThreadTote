@@ -610,4 +610,5 @@ export const zhCN: Readonly<Record<string, string>> = {
   "{0} sessions · {1} workspaces · {2} other items": "{0} 个会话 · {1} 个工作区 · {2} 项其它内容",
   "Checking Git workspaces ({0}/{1})": "正在检查 Git 工作区（{0}/{1}）",
   "Hashing files ({0}/{1})": "正在校验文件（{0}/{1}）",
+  "Scanning selected items…": "正在统计已选内容…",
 };

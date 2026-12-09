@@ -5,6 +5,7 @@ import "./shared/flow.css";
 import { MantineProvider, VisuallyHidden, createTheme } from "@mantine/core";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ExportView } from "./export/ExportView";
+import { ExportPreviewProgressModal } from "./export/ExportPreviewProgressModal";
 import { useExportFlow } from "./export/useExportFlow";
 import { RestoreView } from "./restore/RestoreView";
 import { KeyModal } from "./security/KeyModal";
@@ -110,7 +111,7 @@ export function App() {
     onEmpty: () => setView(previous => previous === "export" ? "restore" : previous),
   });
 
-  const suppressFloatingStatus = (view === "export" && exportViewProps.scanning)
+  const suppressFloatingStatus = (view === "export" && (exportViewProps.scanning || exportViewProps.preparingPreview))
     || (view === "restore" && Boolean(restore.viewProps.restoreOperation))
     || settingsOpen;
   const [delayedBusy, setDelayedBusy] = useState<string>();
@@ -497,38 +498,23 @@ export function App() {
   return (
     <div className="app-shell">
       <main className="app-main" aria-busy={Boolean(busy)}>
-        {delayedBusy && !suppressFloatingStatus && (() => {
-          const prog = view === "export" ? exportViewProps.previewProgress : undefined;
-          const pct = prog && prog.total > 0 ? Math.min(100, Math.round((prog.completed / prog.total) * 100)) : undefined;
-          const statusLabel = prog && prog.total > 0
-            ? (prog.phase === "workspaces"
-              ? `${t("Checking Git workspaces ({0}/{1})", prog.completed, prog.total)}${prog.detail ? ` · ${prog.detail}` : ""}`
-              : t("Hashing files ({0}/{1})", prog.completed, prog.total))
-            : delayedBusy;
-          return (
-            <div className="floating-status" role="status" aria-live="polite">
-              <div className="floating-status-row">
-                <span className="spinner" aria-hidden="true" />
-                <span className="floating-status-text">{statusLabel}</span>
-                {pct !== undefined && <span className="floating-status-pct tabular">{pct}%</span>}
-                {operation?.kind === "work" && operation.onCancel && (
-                  <button
-                    type="button"
-                    className="floating-status-cancel"
-                    onClick={cancelActiveWork}
-                  >
-                    {t("Cancel")}
-                  </button>
-                )}
-              </div>
-              {pct !== undefined && (
-                <div className="floating-status-track" aria-hidden="true">
-                  <div className="floating-status-fill" style={{ width: `${pct}%` }} />
-                </div>
+        {delayedBusy && !suppressFloatingStatus && (
+          <div className="floating-status" role="status" aria-live="polite">
+            <div className="floating-status-row">
+              <span className="spinner" aria-hidden="true" />
+              <span className="floating-status-text">{delayedBusy}</span>
+              {operation?.kind === "work" && operation.onCancel && (
+                <button
+                  type="button"
+                  className="floating-status-cancel"
+                  onClick={cancelActiveWork}
+                >
+                  {t("Cancel")}
+                </button>
               )}
             </div>
-          );
-        })()}
+          </div>
+        )}
 
         {notice && (
           <div
@@ -603,6 +589,12 @@ export function App() {
           version={update.state.phase === "ready" && update.state.status && "current_version" in update.state.status ? update.state.status.current_version : undefined}
           updates={<UpdateControls disabled={disabled} work={work} update={update} />}
         />}
+
+        <ExportPreviewProgressModal
+          active={view === "export" && exportViewProps.preparingPreview}
+          progress={exportViewProps.previewProgress}
+          onCancel={cancelActiveWork}
+        />
 
         <KeyModal
           opened={dialog === "receiving-keys" || dialog === "settings-keys"}

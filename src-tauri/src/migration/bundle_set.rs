@@ -64,17 +64,23 @@ fn prepared_cancellable(
             return Err("Choose each provider once.".into());
         }
     }
+    let provider_total = providers.len().max(1);
     let mut previews = Vec::with_capacity(providers.len());
-    for selection in providers.values() {
+    for (provider_index, selection) in providers.values().enumerate() {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("Export preview cancelled.".into());
         }
+        let mut scoped_progress = |mut event: super::ExportPreviewProgress| {
+            event.provider_index = provider_index;
+            event.provider_total = provider_total;
+            on_progress(event);
+        };
         previews.push(preview_export_cancellable(
             roots.clone(),
             (*selection).clone(),
             None,
             cancel,
-            on_progress,
+            &mut scoped_progress,
         )?);
     }
     let ids = previews

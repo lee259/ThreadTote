@@ -703,6 +703,8 @@ fn select(roots: Roots, chosen: Selection, cache: &TempDir) -> Result<Selected> 
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ExportPreviewProgress {
+    pub provider_index: usize,
+    pub provider_total: usize,
     pub phase: String,
     pub completed: usize,
     pub total: usize,
@@ -760,6 +762,8 @@ pub fn preview_export_cancellable(
         }
         if index == 0 || (index + 1) % 20 == 0 || index + 1 == total_files {
             on_progress(ExportPreviewProgress {
+                provider_index: 0,
+                provider_total: 1,
                 phase: "files".into(),
                 completed: index + 1,
                 total: total_files,

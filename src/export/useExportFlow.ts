@@ -76,6 +76,7 @@ export function useExportFlow({
   const [recipient, setRecipient] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "select" });
   const [scanning, setScanning] = useState(true);
+  const [preparingPreview, setPreparingPreview] = useState(false);
   const [previewProgress, setPreviewProgress] = useState<ExportPreviewProgress>();
   const previewSeq = useRef(0);
   const exportHeading = useRef<HTMLHeadingElement>(null);
@@ -163,6 +164,7 @@ export function useExportFlow({
     const nextDrafts = { ...drafts, [source]: update(drafts[source] ?? emptyDraft) };
     setDrafts(nextDrafts);
     const seq = ++previewSeq.current;
+    setPreparingPreview(true);
     setPreviewProgress(undefined);
     void work(t("Preparing the export preview…"), async () => {
       try {
@@ -176,11 +178,15 @@ export function useExportFlow({
           throw error;
         }
       } finally {
-        if (previewSeq.current === seq) setPreviewProgress(undefined);
+        if (previewSeq.current === seq) {
+          setPreparingPreview(false);
+          setPreviewProgress(undefined);
+        }
       }
     }, {
       onCancel: () => {
         previewSeq.current += 1;
+        setPreparingPreview(false);
         setPreviewProgress(undefined);
         void desktop.cancelExportPreview?.().catch(() => {});
       },
@@ -333,6 +339,7 @@ export function useExportFlow({
     exportHeading,
     disabled,
     scanning,
+    preparingPreview,
     previewProgress,
     onToggleFile: toggleFile,
     onBatchToggleFiles: batchToggleFiles,
@@ -418,6 +425,7 @@ export function useExportFlow({
     onPreview: () => {
       if (!canExport) return;
       const seq = ++previewSeq.current;
+      setPreparingPreview(true);
       setPreviewProgress(undefined);
       void work(t("Preparing the export preview…"), async () => {
         try {
@@ -426,11 +434,15 @@ export function useExportFlow({
           });
           if (previewSeq.current === seq) setPhase({ kind: "preview", preview });
         } finally {
-          if (previewSeq.current === seq) setPreviewProgress(undefined);
+          if (previewSeq.current === seq) {
+            setPreparingPreview(false);
+            setPreviewProgress(undefined);
+          }
         }
       }, {
         onCancel: () => {
           previewSeq.current += 1;
+          setPreparingPreview(false);
           setPreviewProgress(undefined);
           void desktop.cancelExportPreview?.().catch(() => {});
         },

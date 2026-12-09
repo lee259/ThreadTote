@@ -181,6 +181,8 @@ pub(super) fn snapshot_projects_cancellable(
             return Err("Export preview cancelled.".into());
         }
         on_progress(super::ExportPreviewProgress {
+            provider_index: 0,
+            provider_total: 1,
             phase: "workspaces".into(),
             completed: index + 1,
             total,
