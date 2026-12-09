@@ -10,7 +10,7 @@
 
 公司在 Mac 上写到一半的任务，回家换台电脑接着原会话继续做。ThreadTote 可以把会话、Git 工作区（含未提交改动）、Skills、记忆、规则和 MCP/插件清单统一打包搬家，或通过你自己的 **私有 Git 仓库 / 共享目录（iCloud、Syncthing、NAS）** 逐文件增量自动同步——支持 `age` 端到端加密，全程不经过任何第三方云服务。
 
-**[下载 macOS 版（Apple Silicon）](https://github.com/lee259/ThreadTote/releases/download/v0.4.10/ThreadTote-0.4.10-macos-arm64.dmg)** · **[下载 Windows 版（x64）](https://github.com/lee259/ThreadTote/releases/download/v0.4.10/ThreadTote-0.4.10-windows-x64-setup.exe)** · **[全部发行版与跨平台 CLI](https://github.com/lee259/ThreadTote/releases/latest)**
+**[下载 macOS 版（Apple Silicon）](https://github.com/lee259/ThreadTote/releases/download/v0.4.11/ThreadTote-0.4.11-macos-arm64.dmg)** · **[下载 Windows 版（x64）](https://github.com/lee259/ThreadTote/releases/download/v0.4.11/ThreadTote-0.4.11-windows-x64-setup.exe)** · **[全部发行版与跨平台 CLI](https://github.com/lee259/ThreadTote/releases/latest)**
 
 [核心特性](#核心特性) · [CLI 与自动同步快速上手](#cli-与自动同步快速上手) · [桌面端快速上手](#桌面端快速上手) · [在 Agent 中使用 Skill](#在-agent-中使用-skill)
 
