@@ -440,12 +440,42 @@ fn local_project_state(codex: &Path) -> Result<Value> {
 
 fn is_rollout(name: &str) -> bool {
     let file = name.rsplit('/').next().unwrap_or("");
-    file.starts_with("rollout-") && file.ends_with(".jsonl")
+    file.starts_with("rollout-") && (file.ends_with(".jsonl") || file.ends_with(".jsonl.zst"))
+}
+
+pub(super) fn is_zstd_rollout(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(".jsonl.zst"))
+}
+
+pub(super) fn open_session_reader(path: &Path) -> Result<Box<dyn BufRead>> {
+    let file = fs::File::open(path)?;
+    if is_zstd_rollout(path) {
+        Ok(Box::new(BufReader::new(zstd::stream::read::Decoder::new(
+            file,
+        )?)))
+    } else {
+        Ok(Box::new(BufReader::new(file)))
+    }
+}
+
+pub(super) fn open_session_reader_from_read<'a, R: Read + 'a>(
+    name: &str,
+    reader: R,
+) -> Result<Box<dyn BufRead + 'a>> {
+    if name.ends_with(".jsonl.zst") {
+        Ok(Box::new(BufReader::new(zstd::stream::read::Decoder::new(
+            reader,
+        )?)))
+    } else {
+        Ok(Box::new(BufReader::new(reader)))
+    }
 }
 
 fn session_meta(file: &Path) -> Result<(String, String)> {
     let mut line = String::new();
-    BufReader::new(fs::File::open(file)?).read_line(&mut line)?;
+    open_session_reader(file)?.read_line(&mut line)?;
     let record: Value = serde_json::from_str(&line)?;
     session_meta_record(&record)
 }
@@ -467,7 +497,9 @@ fn session_meta_record(record: &Value) -> Result<(String, String)> {
 fn session_id_matches(file: &Path, id: &str) -> bool {
     file.file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name.ends_with(&format!("-{id}.jsonl")))
+        .is_some_and(|name| {
+            name.ends_with(&format!("-{id}.jsonl")) || name.ends_with(&format!("-{id}.jsonl.zst"))
+        })
 }
 
 fn skill_directory(root: &Path, name: &str) -> Result<PathBuf> {
@@ -702,7 +734,11 @@ pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) 
             relative.map(|_| &mut metadata),
         )?;
         if let Some(relative) = relative {
-            let (id, cwd) = session_meta_record(&serde_json::from_slice(&metadata)?)?;
+            let (id, cwd) = if relative.ends_with(".jsonl.zst") {
+                session_meta(file)?
+            } else {
+                session_meta_record(&serde_json::from_slice(&metadata)?)?
+            };
             sessions.push((relative, id, cwd));
         }
         if let Some(relative) = name.strip_prefix(claude::ORIGINAL) {
@@ -1032,8 +1068,12 @@ fn rewrite_session(
         return Ok((id, false));
     }
     fs::create_dir_all(parent(target))?;
-    let mut output = fs::File::create(target)?;
-    let mut input = BufReader::new(fs::File::open(source)?);
+    let mut output: Box<dyn Write> = if is_zstd_rollout(target) {
+        Box::new(zstd::stream::write::Encoder::new(fs::File::create(target)?, 3)?.auto_finish())
+    } else {
+        Box::new(fs::File::create(target)?)
+    };
+    let mut input = open_session_reader(source)?;
     let mut line = Vec::new();
     while input.read_until(b'\n', &mut line)? > 0 {
         let mut record: Value = serde_json::from_slice(&line)?;

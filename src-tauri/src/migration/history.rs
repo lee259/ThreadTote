@@ -213,7 +213,7 @@ pub(super) fn added_sessions(dest: &Path) -> Result<Vec<String>> {
     for record in records(dest)? {
         for change in record.changes {
             if change.before.is_some()
-                || !change.path.ends_with(".jsonl")
+                || (!change.path.ends_with(".jsonl") && !change.path.ends_with(".jsonl.zst"))
                 || disk_file(dest, &change.path).is_err()
             {
                 continue;

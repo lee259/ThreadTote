@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     fs,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, Read},
     path::{Path, PathBuf},
 };
 use zip::ZipArchive;
@@ -133,7 +133,7 @@ pub(super) fn bundle_sessions(
             continue;
         };
         let file = archive.by_name(&entry.member)?;
-        let mut reader = BufReader::new(file.take(4 * 1024 * 1024));
+        let mut reader = super::open_session_reader_from_read(path, file.take(4 * 1024 * 1024))?;
         let mut line = Vec::new();
         reader.read_until(b'\n', &mut line)?;
         let (id, cwd) = session_meta_record(&serde_json::from_slice(&line)?)?;

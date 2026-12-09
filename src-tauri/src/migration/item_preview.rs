@@ -149,9 +149,8 @@ fn image_mime(header: &[u8]) -> Option<&'static str> {
 }
 
 fn preview_session(path: &Path) -> Result<Value> {
-    let file = File::open(path)?;
-    let bytes = file.metadata()?.len();
-    let mut reader = BufReader::new(file.take(SESSION_SCAN_LIMIT));
+    let bytes = std::fs::metadata(path)?.len();
+    let mut reader = BufReader::new(super::open_session_reader(path)?.take(SESSION_SCAN_LIMIT));
     let mut line = Vec::new();
     reader.read_until(b'\n', &mut line)?;
     let meta: Value = serde_json::from_slice(&line)?;
@@ -310,6 +309,54 @@ mod tests {
         assert_eq!(preview["cwd"], "/work/demo");
         assert_eq!(preview["text"], "首条用户消息\n第二段文字");
         assert_eq!(preview["truncated"], false);
+        Ok(())
+    }
+
+    #[test]
+    fn discovers_previews_and_rewrites_zstd_codex_sessions() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let id = "11111111-2222-4333-8444-555555555555";
+        let rel = format!("sessions/2026/04/16/rollout-2026-04-16T17-17-31-{id}.jsonl.zst");
+        let roots = Roots::new(temp.path());
+        let file_path = roots.codex.join(&rel);
+        fs::create_dir_all(file_path.parent().unwrap())?;
+        let raw = [
+            json!({"type":"session_meta","payload":{"id":id,"cwd":"/work/old-repo"}}).to_string(),
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"Compressed hello"}})
+                .to_string(),
+        ]
+        .join("\n")
+            + "\n";
+        let compressed = zstd::stream::encode_all(raw.as_bytes(), 3)?;
+        fs::write(&file_path, compressed)?;
+
+        let inv = super::super::inventory(roots.clone())?;
+        let sessions = inv["sessions"].as_array().unwrap();
+        assert!(sessions.iter().any(|item| item.as_str() == Some(rel.as_str())));
+        let projects = inv["session_projects"].as_array().unwrap();
+        assert!(projects.iter().any(|group| {
+            group["project"] == "/work/old-repo"
+                && group["sessions"]
+                    .as_array()
+                    .is_some_and(|list| list.iter().any(|item| item == &rel))
+        }));
+
+        let preview = preview_item(roots, PreviewCategory::Sessions, &rel)?;
+        assert_eq!(preview["cwd"], "/work/old-repo");
+        assert_eq!(preview["text"], "Compressed hello");
+
+        let target = temp.path().join(format!("out/rollout-2026-04-16T17-17-31-{id}.jsonl.zst"));
+        let (rewritten_id, mapped) = super::super::rewrite_session(
+            &file_path,
+            &target,
+            |p| Some(p.replace("/work/old-repo", "/work/new-repo")),
+            true,
+            None,
+        )?;
+        assert_eq!(rewritten_id, id);
+        assert!(mapped);
+        let (_, new_cwd) = super::super::session_meta(&target)?;
+        assert_eq!(new_cwd, "/work/new-repo");
         Ok(())
     }
 }

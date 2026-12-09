@@ -993,8 +993,9 @@ pub fn run_auto_sync(
 
                 let local_hash = sha256_hex(&local_bytes);
                 let is_session = file_entry.category == "sessions";
-                let fast_forward = is_session && plain_bytes.starts_with(&local_bytes);
-                let target_ahead = is_session && local_bytes.starts_with(&plain_bytes);
+                let is_plain_session = is_session && !file_entry.relative_path.ends_with(".zst");
+                let fast_forward = is_plain_session && plain_bytes.starts_with(&local_bytes);
+                let target_ahead = is_plain_session && local_bytes.starts_with(&plain_bytes);
                 let clean_base = state.applied.get(&state_key).map(String::as_str) == Some(local_hash.as_str());
 
                 if target_ahead {

@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, Read, Write},
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -208,7 +208,9 @@ impl Targets {
             if !super::is_rollout(session_path) {
                 continue;
             }
-            let mut lines = BufReader::new(archive.by_name(&entry.member)?).lines();
+            let mut lines =
+                super::open_session_reader_from_read(session_path, archive.by_name(&entry.member)?)?
+                    .lines();
             let Some(line) = lines.next().transpose()? else {
                 continue;
             };
