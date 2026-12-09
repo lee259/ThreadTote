@@ -722,6 +722,149 @@ pub fn preview_export(roots: Roots, chosen: Selection, recipient: Option<&str>) 
     )
 }
 
+fn preview_cache_dir() -> PathBuf {
+    std::env::temp_dir().join("threadtote-preview-cache-v1")
+}
+
+fn file_stat_fingerprint(path: &Path) -> Option<(u64, u128)> {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((meta.len(), modified))
+}
+
+fn preview_cache_key(selected: &Selected, recipient: Option<&str>) -> Option<String> {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex,
+    };
+
+    let mut hasher = Sha256::new();
+    hasher.update(b"export-preview-cache-v1\0");
+    hasher.update(serde_json::to_vec(&selected.agent).ok()?);
+    hasher.update(b"\0");
+    if let Some(rec) = recipient {
+        hasher.update(rec.as_bytes());
+    }
+    hasher.update(b"\0");
+    hasher.update(selected.codex.to_string_lossy().as_bytes());
+    hasher.update(b"\0");
+    hasher.update(serde_json::to_vec(&selected.knowledge).ok()?);
+    hasher.update(if selected.codex_has_mismatched_sessions {
+        b"\x01"
+    } else {
+        b"\x00"
+    });
+
+    for (name, path) in &selected.files {
+        hasher.update(name.as_bytes());
+        hasher.update(b"\0");
+        if name == reconnect::FILE {
+            // Reconnect checklist is generated into a fresh temp file per call; hash its bytes.
+            hasher.update(fs::read(path).ok()?);
+        } else {
+            let (len, modified) = file_stat_fingerprint(path)?;
+            hasher.update(len.to_le_bytes());
+            hasher.update(modified.to_le_bytes());
+        }
+        hasher.update(b"\0");
+    }
+
+    let total_projects = selected.projects.len();
+    if total_projects > 0 {
+        let projects_ref = &selected.projects;
+        let next = AtomicUsize::new(0);
+        let digests: Mutex<Vec<Option<Vec<u8>>>> =
+            Mutex::new((0..total_projects).map(|_| None).collect());
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .min(8)
+            .min(total_projects);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= total_projects {
+                        break;
+                    }
+                    let repo = &projects_ref[index];
+                    let state = (|| -> Option<Vec<u8>> {
+                        let head = git(repo, &["rev-parse", "HEAD"]).ok()?;
+                        let branch = git(repo, &["rev-parse", "--abbrev-ref", "HEAD"]).ok()?;
+                        let status = git(repo, &["status", "--porcelain=v1", "-z"]).ok()?;
+                        let mut buf = Vec::new();
+                        buf.extend_from_slice(repo.to_string_lossy().as_bytes());
+                        buf.push(0);
+                        buf.extend_from_slice(&head);
+                        buf.push(0);
+                        buf.extend_from_slice(&branch);
+                        buf.push(0);
+                        buf.extend_from_slice(&status);
+                        Some(buf)
+                    })();
+                    if let Ok(mut guard) = digests.lock() {
+                        guard[index] = state;
+                    }
+                });
+            }
+        });
+        let slots = digests.into_inner().ok()?;
+        for slot in slots {
+            let bytes = slot?;
+            hasher.update(&bytes);
+            hasher.update(b"\0");
+        }
+    }
+
+    Some(format!("{:x}", hasher.finalize()))
+}
+
+fn read_preview_cache(key: &str) -> Option<Value> {
+    let path = preview_cache_dir().join(format!("{key}.json"));
+    let meta = fs::metadata(&path).ok()?;
+    let age = meta.modified().ok()?.elapsed().ok()?;
+    if age > std::time::Duration::from_secs(30 * 60) {
+        let _ = fs::remove_file(&path);
+        return None;
+    }
+    let bytes = fs::read(&path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn write_preview_cache(key: &str, value: &Value) {
+    let dir = preview_cache_dir();
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    if let Ok(bytes) = serde_json::to_vec(value) {
+        let target = dir.join(format!("{key}.json"));
+        let tmp = dir.join(format!("{key}.{}.tmp", std::process::id()));
+        if fs::write(&tmp, bytes).is_ok() {
+            let _ = fs::rename(&tmp, &target);
+        }
+    }
+    // Best-effort prune of expired cache files (> 30 minutes).
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            if let Ok(meta) = entry.metadata() {
+                if meta
+                    .modified()
+                    .ok()
+                    .and_then(|m| m.elapsed().ok())
+                    .is_some_and(|age| age > std::time::Duration::from_secs(30 * 60))
+                {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+}
+
 pub fn preview_export_cancellable(
     roots: Roots,
     chosen: Selection,
@@ -735,6 +878,19 @@ pub fn preview_export_cancellable(
     let recipient = export_recipient(recipient)?;
     let cache = tempfile::tempdir()?;
     let mut selected = select(roots, chosen, &cache)?;
+    let recipient_str = recipient.as_ref().map(ToString::to_string);
+    let cache_key = preview_cache_key(&selected, recipient_str.as_deref());
+    if let Some(cached) = cache_key.as_deref().and_then(read_preview_cache) {
+        on_progress(ExportPreviewProgress {
+            provider_index: 0,
+            provider_total: 1,
+            phase: "files".into(),
+            completed: 1,
+            total: 1,
+            detail: None,
+        });
+        return Ok(cached);
+    }
     let dependencies = selected
         .files
         .get(reconnect::FILE)
@@ -881,7 +1037,7 @@ pub fn preview_export_cancellable(
         &entries,
         recipient.as_ref(),
     )?;
-    Ok(json!({
+    let result = json!({
         "agent": selected.agent,
         "plan_id": plan_id,
         "files": explicit_files,
@@ -896,7 +1052,11 @@ pub fn preview_export_cancellable(
         "encrypted": recipient.is_some(),
         "memory_files": memory_files(&entries),
         "dependencies": dependencies,
-    }))
+    });
+    if let Some(key) = cache_key.as_deref() {
+        write_preview_cache(key, &result);
+    }
+    Ok(result)
 }
 
 fn hash_copy(from: &mut impl Read, to: &mut impl Write) -> Result<(String, u64)> {
