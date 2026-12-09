@@ -615,4 +615,8 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Verify sessions and files": "校验会话与文件",
   "Build migration plan": "生成迁移清单",
   "Provider {0} of {1}": "来源进度 {0} / {1}",
+  "Overall progress": "总进度",
+  "Ready": "已完成",
+  "Waiting": "等待中",
+  "Combining provider plans…": "正在汇总迁移计划…",
 };

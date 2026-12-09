@@ -23,9 +23,10 @@ export const stepList = style({
 
 export const stepRow = style({
   display: "flex",
-  alignItems: "flex-start",
+  alignItems: "center",
   gap: 10,
-  padding: "8px 10px",
+  height: 48,
+  padding: "0 10px",
   borderRadius: theme.radius.small,
   background: "transparent",
   transition: "background 120ms ease",
@@ -39,7 +40,6 @@ export const stepRow = style({
 export const stepIndicator = style({
   width: 18,
   height: 18,
-  marginTop: 1,
   display: "inline-flex",
   alignItems: "center",
   justifyContent: "center",

@@ -33,12 +33,14 @@ export function ExportPreviewProgressModal({
   const reducedMotion = useReducedMotion();
   const [visible, setVisible] = useState(false);
   const [maxPct, setMaxPct] = useState(5);
+  const [providerTotalSeen, setProviderTotalSeen] = useState(1);
   const [workspaceSummary, setWorkspaceSummary] = useState<{ completed: number; total: number }>();
 
   useEffect(() => {
     if (!active) {
       setVisible(false);
       setMaxPct(5);
+      setProviderTotalSeen(1);
       setWorkspaceSummary(undefined);
       return;
     }
@@ -47,26 +49,29 @@ export function ExportPreviewProgressModal({
   }, [active]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || !progress) return;
     setMaxPct(prev => Math.max(prev, computePercent(progress)));
-    if (progress?.phase === "workspaces") {
+    if (progress.provider_total > 1) {
+      setProviderTotalSeen(prev => Math.max(prev, progress.provider_total));
+    }
+    if (progress.phase === "workspaces") {
       setWorkspaceSummary({ completed: progress.completed, total: progress.total });
     }
   }, [active, progress]);
 
   const phase = progress?.phase;
-  const finalizing = phase === "files" && progress && progress.total > 0 && progress.completed >= progress.total;
-  const workspacesState: StepState = !phase
-    ? "active"
-    : phase === "workspaces"
-      ? "active"
-      : "done";
-  const filesState: StepState = !phase || phase === "workspaces"
-    ? "pending"
-    : finalizing
-      ? "done"
-      : "active";
-  const finalizeState: StepState = finalizing ? "active" : "pending";
+  const providerIndex = progress?.provider_index ?? 0;
+  const multiProvider = providerTotalSeen > 1;
+  const isLastProvider = providerIndex >= providerTotalSeen - 1;
+  const finalizing = isLastProvider
+    && phase === "files"
+    && Boolean(progress && progress.total > 0 && progress.completed >= progress.total);
+
+  const liveSubStatus = !progress || progress.total <= 0
+    ? t("Scanning selected items…")
+    : progress.phase === "workspaces"
+      ? `${t("Checking Git workspaces ({0}/{1})", progress.completed, progress.total)}${progress.detail ? ` · ${progress.detail}` : ""}`
+      : t("Hashing files ({0}/{1})", progress.completed, progress.total);
 
   const steps: Array<{
     key: string;
@@ -74,35 +79,59 @@ export function ExportPreviewProgressModal({
     state: StepState;
     count?: string;
     detail?: string;
-  }> = [
-    {
-      key: "workspaces",
-      label: t("Check Git workspaces"),
-      state: workspacesState,
-      count: phase === "workspaces" && progress && progress.total > 0
-        ? `${progress.completed} / ${progress.total}`
-        : workspaceSummary && workspaceSummary.total > 0
-          ? `${workspaceSummary.total} / ${workspaceSummary.total}`
+  }> = multiProvider
+    ? [
+      {
+        key: "p0",
+        label: "Claude Code",
+        state: providerIndex > 0 ? "done" : "active",
+        detail: providerIndex === 0 ? liveSubStatus : t("Ready"),
+      },
+      {
+        key: "p1",
+        label: "Codex",
+        state: providerIndex < 1 ? "pending" : finalizing ? "done" : "active",
+        detail: providerIndex === 1 ? (finalizing ? t("Ready") : liveSubStatus) : t("Waiting"),
+      },
+      {
+        key: "finalize",
+        label: t("Build migration plan"),
+        state: finalizing ? "active" : "pending",
+        detail: finalizing ? t("Combining provider plans…") : t("Waiting"),
+      },
+    ]
+    : [
+      {
+        key: "workspaces",
+        label: t("Check Git workspaces"),
+        state: !phase || phase === "workspaces" ? "active" : "done",
+        count: phase === "workspaces" && progress && progress.total > 0
+          ? `${progress.completed} / ${progress.total}`
+          : workspaceSummary && workspaceSummary.total > 0
+            ? `${workspaceSummary.total} / ${workspaceSummary.total}`
+            : undefined,
+        detail: phase === "workspaces"
+          ? (progress?.detail ?? t("Scanning selected items…"))
+          : phase ? t("Ready") : t("Scanning selected items…"),
+      },
+      {
+        key: "files",
+        label: t("Verify sessions and files"),
+        state: !phase || phase === "workspaces" ? "pending" : finalizing ? "done" : "active",
+        count: phase === "files" && progress && progress.total > 0
+          ? `${progress.completed} / ${progress.total}`
           : undefined,
-      detail: phase === "workspaces" ? (progress?.detail ?? undefined) : undefined,
-    },
-    {
-      key: "files",
-      label: t("Verify sessions and files"),
-      state: filesState,
-      count: phase === "files" && progress && progress.total > 0
-        ? `${progress.completed} / ${progress.total}`
-        : undefined,
-    },
-    {
-      key: "finalize",
-      label: t("Build migration plan"),
-      state: finalizeState,
-    },
-  ];
-
-  const multiProvider = (progress?.provider_total ?? 1) > 1;
-  const providerStep = (progress?.provider_index ?? 0) + 1;
+        detail: phase === "files"
+          ? (finalizing ? t("Ready") : t("Hashing files ({0}/{1})", progress?.completed ?? 0, progress?.total ?? 0))
+          : t("Waiting"),
+      },
+      {
+        key: "finalize",
+        label: t("Build migration plan"),
+        state: finalizing ? "active" : "pending",
+        detail: finalizing ? t("Combining provider plans…") : t("Waiting"),
+      },
+    ];
 
   return (
     <Modal
@@ -119,11 +148,7 @@ export function ExportPreviewProgressModal({
     >
       <Stack gap="sm">
         <div className={styles.headerMeta}>
-          <span>
-            {multiProvider
-              ? t("Provider {0} of {1}", providerStep, progress?.provider_total ?? 1)
-              : t("Scanning selected items…")}
-          </span>
+          <span>{t("Overall progress")}</span>
           <span className="tabular">{maxPct}%</span>
         </div>
 
@@ -152,11 +177,9 @@ export function ExportPreviewProgressModal({
                   <span className={styles.stepLabel}>{step.label}</span>
                   {step.count && <span className={`${styles.stepCount} tabular`}>{step.count}</span>}
                 </div>
-                {step.detail && (
-                  <Text className={`${styles.stepDetail} mono`} title={step.detail}>
-                    {step.detail}
-                  </Text>
-                )}
+                <Text className={`${styles.stepDetail} mono`} title={step.detail}>
+                  {step.detail ?? "\u00A0"}
+                </Text>
               </div>
             </div>
           ))}
