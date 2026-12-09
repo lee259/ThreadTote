@@ -68,8 +68,14 @@ function buildRelease() {
     throw new Error("Use the same release version in package.json, tauri.conf.json, and Cargo.toml.");
   }
 
+  const selfSignedMac = process.platform === "darwin"
+    && Boolean(process.env.APPLE_SIGNING_IDENTITY?.trim())
+    && !process.env.APPLE_ID?.trim();
   const config = JSON.stringify({
-    bundle: { createUpdaterArtifacts: true },
+    bundle: {
+      createUpdaterArtifacts: true,
+      ...(selfSignedMac ? { macOS: { hardenedRuntime: false } } : {}),
+    },
     plugins: { updater: { pubkey } },
   });
   execFileSync(process.execPath, [
