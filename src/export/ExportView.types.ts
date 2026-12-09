@@ -44,6 +44,7 @@ export interface ExportViewProps {
   disabled: boolean;
   scanning: boolean;
   preparingPreview: boolean;
+  previewProviders: Agent[];
   previewProgress?: ExportPreviewProgress;
   onToggleFile: (key: CategoryKey, file: string, checked: boolean, agent?: Agent) => void;
   onBatchToggleFiles: (items: ReadonlyArray<{ agent: Agent; category: CategoryKey; path: string }>, checked: boolean) => void;

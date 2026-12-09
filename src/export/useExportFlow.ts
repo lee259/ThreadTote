@@ -77,6 +77,7 @@ export function useExportFlow({
   const [phase, setPhase] = useState<Phase>({ kind: "select" });
   const [scanning, setScanning] = useState(true);
   const [preparingPreview, setPreparingPreview] = useState(false);
+  const [previewProviders, setPreviewProviders] = useState<Agent[]>([]);
   const [previewProgress, setPreviewProgress] = useState<ExportPreviewProgress>();
   const previewSeq = useRef(0);
   const exportHeading = useRef<HTMLHeadingElement>(null);
@@ -164,7 +165,12 @@ export function useExportFlow({
     const nextDrafts = { ...drafts, [source]: update(drafts[source] ?? emptyDraft) };
     setDrafts(nextDrafts);
     const seq = ++previewSeq.current;
+    const activeProviders = scopesFor(nextDrafts)
+      .filter(scope => includedAgents.includes(scope.source) && scope.count > 0)
+      .map(scope => scope.source)
+      .sort();
     setPreparingPreview(true);
+    setPreviewProviders(activeProviders);
     setPreviewProgress(undefined);
     void work(t("Preparing the export preview…"), async () => {
       try {
@@ -340,6 +346,7 @@ export function useExportFlow({
     disabled,
     scanning,
     preparingPreview,
+    previewProviders,
     previewProgress,
     onToggleFile: toggleFile,
     onBatchToggleFiles: batchToggleFiles,
@@ -425,7 +432,12 @@ export function useExportFlow({
     onPreview: () => {
       if (!canExport) return;
       const seq = ++previewSeq.current;
+      const activeProviders = scopesFor(drafts)
+        .filter(scope => includedAgents.includes(scope.source) && scope.count > 0)
+        .map(scope => scope.source)
+        .sort();
       setPreparingPreview(true);
+      setPreviewProviders(activeProviders);
       setPreviewProgress(undefined);
       void work(t("Preparing the export preview…"), async () => {
         try {

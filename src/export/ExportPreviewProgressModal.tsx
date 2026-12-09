@@ -2,8 +2,9 @@ import { Button, Group, Modal, Progress, Stack, Text } from "@mantine/core";
 import { useReducedMotion } from "@mantine/hooks";
 import { useEffect, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
+import { agentName } from "../shared/agents";
 import { IconCheck } from "../shared/icons";
-import type { ExportPreviewProgress } from "../tauri/protocol";
+import type { Agent, ExportPreviewProgress } from "../tauri/protocol";
 import * as styles from "./ExportPreviewProgressModal.css";
 
 type StepState = "pending" | "active" | "done";
@@ -22,10 +23,12 @@ function computePercent(progress?: ExportPreviewProgress): number {
 
 export function ExportPreviewProgressModal({
   active,
+  providers,
   progress,
   onCancel,
 }: {
   active: boolean;
+  providers: Agent[];
   progress?: ExportPreviewProgress;
   onCancel: () => void;
 }) {
@@ -33,14 +36,12 @@ export function ExportPreviewProgressModal({
   const reducedMotion = useReducedMotion();
   const [visible, setVisible] = useState(false);
   const [maxPct, setMaxPct] = useState(5);
-  const [providerTotalSeen, setProviderTotalSeen] = useState(1);
   const [workspaceSummary, setWorkspaceSummary] = useState<{ completed: number; total: number }>();
 
   useEffect(() => {
     if (!active) {
       setVisible(false);
       setMaxPct(5);
-      setProviderTotalSeen(1);
       setWorkspaceSummary(undefined);
       return;
     }
@@ -51,18 +52,16 @@ export function ExportPreviewProgressModal({
   useEffect(() => {
     if (!active || !progress) return;
     setMaxPct(prev => Math.max(prev, computePercent(progress)));
-    if (progress.provider_total > 1) {
-      setProviderTotalSeen(prev => Math.max(prev, progress.provider_total));
-    }
     if (progress.phase === "workspaces") {
       setWorkspaceSummary({ completed: progress.completed, total: progress.total });
     }
   }, [active, progress]);
 
   const phase = progress?.phase;
+  const providerTotal = Math.max(1, providers.length);
   const providerIndex = progress?.provider_index ?? 0;
-  const multiProvider = providerTotalSeen > 1;
-  const isLastProvider = providerIndex >= providerTotalSeen - 1;
+  const multiProvider = providerTotal > 1;
+  const isLastProvider = providerIndex >= providerTotal - 1;
   const finalizing = isLastProvider
     && phase === "files"
     && Boolean(progress && progress.total > 0 && progress.completed >= progress.total);
@@ -81,18 +80,20 @@ export function ExportPreviewProgressModal({
     detail?: string;
   }> = multiProvider
     ? [
-      {
-        key: "p0",
-        label: "Claude Code",
-        state: providerIndex > 0 ? "done" : "active",
-        detail: providerIndex === 0 ? liveSubStatus : t("Ready"),
-      },
-      {
-        key: "p1",
-        label: "Codex",
-        state: providerIndex < 1 ? "pending" : finalizing ? "done" : "active",
-        detail: providerIndex === 1 ? (finalizing ? t("Ready") : liveSubStatus) : t("Waiting"),
-      },
+      ...providers.map((provider, index) => ({
+        key: provider,
+        label: agentName(provider),
+        state: (providerIndex > index
+          ? "done"
+          : providerIndex === index
+            ? (isLastProvider && finalizing ? "done" : "active")
+            : "pending") as StepState,
+        detail: providerIndex > index
+          ? t("Ready")
+          : providerIndex === index
+            ? (isLastProvider && finalizing ? t("Ready") : liveSubStatus)
+            : t("Waiting"),
+      })),
       {
         key: "finalize",
         label: t("Build migration plan"),

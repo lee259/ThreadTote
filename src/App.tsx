@@ -592,6 +592,7 @@ export function App() {
 
         <ExportPreviewProgressModal
           active={view === "export" && exportViewProps.preparingPreview}
+          providers={exportViewProps.previewProviders}
           progress={exportViewProps.previewProgress}
           onCancel={cancelActiveWork}
         />
