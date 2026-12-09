@@ -83,6 +83,10 @@ jobs:
             # Prevent Tauri from importing the self-signed cert into a second untrusted temp keychain.
             unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
           fi
+          if [ -z "$APPLE_ID" ]; then
+            # Tauri checks env var presence (not non-empty) to trigger Apple notarization.
+            unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
 
           if [ -n "$TAURI_UPDATER_PUBLIC_KEY" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             pnpm build:desktop:release
