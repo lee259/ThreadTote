@@ -295,6 +295,17 @@ body,
   flex-shrink: 0;
 }
 
+.sidebar-chrome[data-platform="desktop"] .sidebar-mode-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+}
+
+.sidebar-chrome[data-platform="desktop"] .migration-tabs {
+  flex: 1;
+}
+
 .migration-tabs {
   position: relative;
   display: grid;

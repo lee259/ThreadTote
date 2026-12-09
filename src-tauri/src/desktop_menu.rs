@@ -1,3 +1,5 @@
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 use tauri::menu::{AboutMetadata, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
@@ -381,8 +383,14 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
 }
 
 #[tauri::command]
-pub fn sync_menu_language(app: AppHandle, language: String) -> Result<(), String> {
-    let menu = build_menu(&app, language == "zh-CN").map_err(|error| error.to_string())?;
-    app.set_menu(menu).map_err(|error| error.to_string())?;
+pub fn sync_menu_language(
+    #[allow(unused_variables)] app: AppHandle,
+    #[allow(unused_variables)] language: String,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let menu = build_menu(&app, language == "zh-CN").map_err(|error| error.to_string())?;
+        app.set_menu(menu).map_err(|error| error.to_string())?;
+    }
     Ok(())
 }

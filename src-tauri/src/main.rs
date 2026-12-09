@@ -528,9 +528,12 @@ async fn uninstall_auto_sync_scheduler(app: AppHandle) -> Result<Value, String> 
 }
 
 fn main() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
         .menu(|app| desktop_menu::build_menu(app, desktop_menu::default_zh()))
-        .on_menu_event(desktop_menu::handle_menu_event)
+        .on_menu_event(desktop_menu::handle_menu_event);
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(desktop_update::Installation::default())

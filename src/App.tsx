@@ -458,26 +458,34 @@ export function App() {
     onPickCodex: () => void pickCodexCli(),
     onOpenKeyModal: () => setDialog("receiving-keys"),
   };
+  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+  const settingsButton = (
+    <>
+      <button
+        ref={settingsButtonRef}
+        type="button"
+        className="nav-item migration-settings"
+        aria-label={t("Settings")}
+        title={t("Settings")}
+        aria-pressed={settingsOpen}
+        data-active={settingsOpen || undefined}
+        aria-describedby={updateNotice ? "update-notice" : undefined}
+        disabled={disabled}
+        onClick={() => settingsOpen ? closeSettings() : openSettings()}
+      >
+        <IconSettings size={15} />
+        {updateNotice && <span className="migration-update-dot" aria-hidden="true" />}
+      </button>
+      {updateNotice && <VisuallyHidden id="update-notice" role="status">{updateNotice}</VisuallyHidden>}
+    </>
+  );
   const modeNav = (
-    <div className="sidebar-chrome">
-      <div className="sidebar-brand-bar" data-tauri-drag-region>
-        <button
-          ref={settingsButtonRef}
-          type="button"
-          className="nav-item migration-settings"
-          aria-label={t("Settings")}
-          title={t("Settings")}
-          aria-pressed={settingsOpen}
-          data-active={settingsOpen || undefined}
-          aria-describedby={updateNotice ? "update-notice" : undefined}
-          disabled={disabled}
-          onClick={() => settingsOpen ? closeSettings() : openSettings()}
-        >
-          <IconSettings size={15} />
-          {updateNotice && <span className="migration-update-dot" aria-hidden="true" />}
-        </button>
-        {updateNotice && <VisuallyHidden id="update-notice" role="status">{updateNotice}</VisuallyHidden>}
-      </div>
+    <div className="sidebar-chrome" data-platform={isMac ? "macos" : "desktop"}>
+      {isMac && (
+        <div className="sidebar-brand-bar" data-tauri-drag-region>
+          {settingsButton}
+        </div>
+      )}
       <div className="sidebar-mode-nav">
         <nav className="migration-tabs" data-mode={view === "export" ? "export" : "import"} aria-label={t("Migration modes")}>
           <button type="button" className="nav-item" aria-pressed={view === "export"}
@@ -491,6 +499,7 @@ export function App() {
             {t("Import")}
           </button>
         </nav>
+        {!isMac && settingsButton}
       </div>
     </div>
   );
