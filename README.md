@@ -6,7 +6,7 @@ English · [简体中文](README.zh-CN.md)
 
 Move your Codex or Claude Code session with its Git workspace and uncommitted changes. ThreadTote bundles everything locally. You can also include skills and memory.
 
-**[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.4.8/ThreadTote-0.4.8-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.4.8/ThreadTote-0.4.8-windows-x64-setup.exe)** · **[All releases & CLI (macOS / Windows / Linux)](https://github.com/lee259/ThreadTote/releases/latest)**
+**[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.4.9/ThreadTote-0.4.9-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.4.9/ThreadTote-0.4.9-windows-x64-setup.exe)** · **[All releases & CLI (macOS / Windows / Linux)](https://github.com/lee259/ThreadTote/releases/latest)**
 
 [CLI quick start](#cli-quick-start) · [Use the Skill in your agent](#use-the-skill-in-your-agent) · [Desktop quick start](#desktop-quick-start)
 

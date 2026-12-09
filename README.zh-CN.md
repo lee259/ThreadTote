@@ -6,7 +6,7 @@
 
 把 Codex 或 Claude Code 的会话、Git 工作区和未提交改动一起搬到新电脑。迁移包在本地生成，也可以带上选中的 Skill 和记忆。
 
-**[下载 macOS 版（Apple Silicon）](https://github.com/lee259/ThreadTote/releases/download/v0.4.8/ThreadTote-0.4.8-macos-arm64.dmg)** · **[下载 Windows 版（x64）](https://github.com/lee259/ThreadTote/releases/download/v0.4.8/ThreadTote-0.4.8-windows-x64-setup.exe)** · **[全部发行版与跨平台 CLI（macOS / Windows / Linux）](https://github.com/lee259/ThreadTote/releases/latest)**
+**[下载 macOS 版（Apple Silicon）](https://github.com/lee259/ThreadTote/releases/download/v0.4.9/ThreadTote-0.4.9-macos-arm64.dmg)** · **[下载 Windows 版（x64）](https://github.com/lee259/ThreadTote/releases/download/v0.4.9/ThreadTote-0.4.9-windows-x64-setup.exe)** · **[全部发行版与跨平台 CLI（macOS / Windows / Linux）](https://github.com/lee259/ThreadTote/releases/latest)**
 
 [CLI 快速上手](#cli-快速上手) · [在 Agent 中使用 Skill](#在-agent-中使用-skill) · [桌面端快速上手](#桌面端快速上手)
 
