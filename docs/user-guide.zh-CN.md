@@ -26,7 +26,23 @@
 
 ## 安装
 
-**Apple Silicon Mac（arm64）** 可通过 Homebrew 安装 CLI：
+一行命令即可安装独立 CLI（自动核对 `SHA256SUMS` 并配置路径）：
+
+**macOS（Apple Silicon）与 Linux（x64）：**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lee259/ThreadTote/main/scripts/install.sh | sh
+threadtote --version
+```
+
+**Windows（PowerShell，x64）：**
+
+```powershell
+irm https://raw.githubusercontent.com/lee259/ThreadTote/main/scripts/install.ps1 | iex
+threadtote --version
+```
+
+**Apple Silicon Mac（arm64）** 也可以通过 Homebrew 安装：
 
 ```sh
 brew install lee259/threadtote/threadtote

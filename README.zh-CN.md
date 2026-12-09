@@ -14,16 +14,21 @@
 
 ## CLI 快速上手
 
-独立 CLI 支持 **macOS（Apple Silicon）**、**Windows（x64）** 和 **Linux（x64）**。
+一行命令安装独立 CLI（自动校验 SHA-256 并配置可执行路径），安装后运行 `threadtote tui`：
 
-在 macOS（Apple Silicon）上可通过 Homebrew 安装并打开交互式终端菜单：
+**macOS（Apple Silicon）与 Linux（x64）：**
 
 ```sh
-brew install lee259/threadtote/threadtote
-threadtote tui
+curl -fsSL https://raw.githubusercontent.com/lee259/ThreadTote/main/scripts/install.sh | sh
 ```
 
-在 **Windows（x64）** 和 **Linux（x64）**（或不使用 Homebrew 的 macOS）上，请前往 [GitHub Releases](https://github.com/lee259/ThreadTote/releases/latest) 下载对应压缩包（`threadtote-*-windows-x64.zip`、`threadtote-*-linux-x64.tar.gz` 或 `threadtote-*-macos-arm64.tar.gz`），解压后加入 `PATH` 并运行 `threadtote tui`。
+**Windows（PowerShell，x64）：**
+
+```powershell
+irm https://raw.githubusercontent.com/lee259/ThreadTote/main/scripts/install.ps1 | iex
+```
+
+macOS 也可以通过 Homebrew 安装：`brew install lee259/threadtote/threadtote`。
 
 在旧设备的终端菜单中选择「导出搬家包」，在新设备选择「导入搬家包」。Codex 和 Claude Code 可以一次导出成一个包。macOS 上也可以运行 `threadtote open move.zip`，把本机搬家包交给已安装的桌面端。
 
