@@ -426,9 +426,11 @@ export function useExportFlow({
     onWorkspacesChange: (includeWorkspaces, source = agent) => changeDraft(old => ({ ...old, includeWorkspaces }), source),
     onRecipientChange: value => { setRecipient(value); setPhase({ kind: "select" }); },
     onScan: () => void scan(),
-    onPreviewItem: (category, name, source = agent) => source === "codex"
-      ? desktop.previewItem(category, name)
-      : desktop.previewItem(category, name, source),
+    onPreviewItem: (category, name, source = agent, limit) => limit !== undefined
+      ? desktop.previewItem(category, name, source, limit)
+      : source === "codex"
+        ? desktop.previewItem(category, name)
+        : desktop.previewItem(category, name, source),
     onPreview: () => {
       if (!canExport) return;
       const seq = ++previewSeq.current;

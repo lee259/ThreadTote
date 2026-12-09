@@ -114,13 +114,232 @@ pub(super) fn session_meta(file: &Path, name: &str) -> Result<(String, String)> 
     Ok((session_id(name)?.to_string(), data.cwd))
 }
 
-pub(super) fn preview_session(file: &Path, name: &str) -> Result<Value> {
-    let file = File::open(file)?;
-    let scan_limited = file.metadata()?.len() > SCAN_LIMIT;
-    let data = metadata(file, name, true)?;
+pub(super) fn preview_session(file: &Path, name: &str, limit: Option<usize>) -> Result<Value> {
+    const DEFAULT_PREVIEW_MESSAGES: usize = 20;
+    const MAX_PREVIEW_MESSAGES: usize = 500;
+    const TURN_TEXT_LIMIT: usize = 1_600;
+    const EXTENDED_TURN_TEXT_LIMIT: usize = 4_000;
+    const THINKING_LIMIT: usize = 800;
+    const MAX_TOOLS_PER_TURN: usize = 12;
+
+    let max_messages = limit
+        .map(|n| n.clamp(1, MAX_PREVIEW_MESSAGES))
+        .unwrap_or(DEFAULT_PREVIEW_MESSAGES);
+    let extended = max_messages > DEFAULT_PREVIEW_MESSAGES;
+    let scan_limit = if extended { RECORD_LIMIT } else { SCAN_LIMIT };
+    let turn_text_limit = if extended {
+        EXTENDED_TURN_TEXT_LIMIT
+    } else {
+        TURN_TEXT_LIMIT
+    };
+
+    let id = session_id(name)?.to_string();
+    let opened = File::open(file)?;
+    let bytes = opened.metadata()?.len();
+    let scan_limited = bytes > scan_limit;
+
+    let mut cwd: Option<String> = None;
+    let mut session_timestamp: Option<String> = None;
+    let mut model: Option<String> = None;
+    let mut first_user: Option<(String, bool)> = None;
+    let mut messages: Vec<Value> = Vec::new();
+    let mut message_count: usize = 0;
+    let mut tool_count: usize = 0;
+    let mut last_turn: Option<(&'static str, String)> = None;
+    let mut pending_thinking: Option<String> = None;
+    let mut pending_tools: Vec<Value> = Vec::new();
+
+    let flush_pending = |messages: &mut Vec<Value>,
+                         message_count: &mut usize,
+                         pending_thinking: &mut Option<String>,
+                         pending_tools: &mut Vec<Value>,
+                         timestamp: Option<&str>| {
+        if pending_thinking.is_none() && pending_tools.is_empty() {
+            return;
+        }
+        *message_count += 1;
+        if messages.len() < max_messages {
+            messages.push(json!({
+                "role": "assistant",
+                "text": "",
+                "timestamp": timestamp,
+                "truncated": false,
+                "thinking": pending_thinking.take(),
+                "tools": std::mem::take(pending_tools),
+            }));
+        } else {
+            *pending_thinking = None;
+            pending_tools.clear();
+        }
+    };
+
+    let mut reader = BufReader::new(opened.take(scan_limit));
+    let mut line = Vec::new();
+    while reader.read_until(b'\n', &mut line)? != 0 {
+        if let Ok(row) = serde_json::from_slice::<Value>(&line) {
+            if row["sessionId"].as_str() == Some(&id)
+                && matches!(row["type"].as_str(), Some("user" | "assistant"))
+                && row["isSidechain"] != true
+            {
+                if cwd.is_none() {
+                    if let Some(found_cwd) = row["cwd"]
+                        .as_str()
+                        .filter(|value| split_absolute(value).is_some())
+                    {
+                        cwd = Some(found_cwd.to_owned());
+                        session_timestamp = row["timestamp"].as_str().map(str::to_owned);
+                    }
+                }
+                if model.is_none() {
+                    if let Some(found_model) = row["message"]["model"]
+                        .as_str()
+                        .filter(|m| !m.trim().is_empty())
+                    {
+                        model = Some(found_model.to_owned());
+                    }
+                }
+                if row["isMeta"] != true {
+                    let role = if row["type"] == "user" {
+                        "user"
+                    } else {
+                        "assistant"
+                    };
+                    let content = &row["message"]["content"];
+                    if role == "assistant" {
+                        if let Some(blocks) = content.as_array() {
+                            for block in blocks {
+                                match block["type"].as_str() {
+                                    Some("thinking") if pending_thinking.is_none() => {
+                                        if let Some(thought) = block["thinking"]
+                                            .as_str()
+                                            .map(str::trim)
+                                            .filter(|s| !s.is_empty())
+                                        {
+                                            let snippet: String =
+                                                thought.chars().take(THINKING_LIMIT).collect();
+                                            pending_thinking = Some(snippet);
+                                        }
+                                    }
+                                    Some("tool_use") => {
+                                        if let Some(tool_name) =
+                                            block["name"].as_str().filter(|n| !n.is_empty())
+                                        {
+                                            tool_count += 1;
+                                            if pending_tools.len() < MAX_TOOLS_PER_TURN {
+                                                let summary =
+                                                    super::item_preview::summarize_tool_args(
+                                                        &block["input"],
+                                                    );
+                                                pending_tools.push(json!({
+                                                    "name": tool_name,
+                                                    "summary": summary,
+                                                }));
+                                            }
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+
+                    let extracted =
+                        content
+                            .as_str()
+                            .map(|text| text.trim().to_owned())
+                            .or_else(|| {
+                                let joined = content
+                                    .as_array()?
+                                    .iter()
+                                    .filter(|item| item["type"] == "text")
+                                    .filter_map(|item| item["text"].as_str().map(str::trim))
+                                    .filter(|text| !text.is_empty())
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                (!joined.is_empty()).then_some(joined)
+                            });
+                    if let Some(text) = extracted.filter(|text| !text.is_empty()) {
+                        let duplicate = last_turn.as_ref().is_some_and(|(prev_role, prev_text)| {
+                            *prev_role == role && *prev_text == text
+                        });
+                        if !duplicate {
+                            if role == "user" {
+                                flush_pending(
+                                    &mut messages,
+                                    &mut message_count,
+                                    &mut pending_thinking,
+                                    &mut pending_tools,
+                                    row["timestamp"].as_str(),
+                                );
+                                if first_user.is_none() {
+                                    let (snippet, truncated) = match text.char_indices().nth(4_000)
+                                    {
+                                        Some((end, _)) => (text[..end].to_owned(), true),
+                                        None => (text.clone(), false),
+                                    };
+                                    first_user = Some((snippet, truncated));
+                                }
+                            }
+                            message_count += 1;
+                            if messages.len() < max_messages {
+                                let (snippet, truncated) =
+                                    match text.char_indices().nth(turn_text_limit) {
+                                        Some((end, _)) => (text[..end].to_owned(), true),
+                                        None => (text.clone(), false),
+                                    };
+                                let thinking = if role == "assistant" {
+                                    pending_thinking.take()
+                                } else {
+                                    None
+                                };
+                                let tools = if role == "assistant" {
+                                    std::mem::take(&mut pending_tools)
+                                } else {
+                                    Vec::new()
+                                };
+                                messages.push(json!({
+                                    "role": role,
+                                    "text": snippet,
+                                    "timestamp": row["timestamp"].as_str(),
+                                    "truncated": truncated,
+                                    "thinking": thinking,
+                                    "tools": tools,
+                                }));
+                            } else if role == "assistant" {
+                                pending_thinking = None;
+                                pending_tools.clear();
+                            }
+                            last_turn = Some((role, text));
+                        }
+                    }
+                }
+            }
+        }
+        line.clear();
+    }
+
+    flush_pending(
+        &mut messages,
+        &mut message_count,
+        &mut pending_thinking,
+        &mut pending_tools,
+        None,
+    );
+
+    let cwd = cwd.ok_or("No readable Claude Code message with a working directory was found")?;
     Ok(json!({
-        "kind": "session", "cwd": data.cwd, "text": data.text, "timestamp": data.timestamp,
-        "scanLimited": scan_limited, "truncated": data.text.as_ref().is_some_and(|text| text.chars().count() == 4_000),
+        "kind": "session",
+        "cwd": cwd,
+        "model": model,
+        "text": first_user.as_ref().map(|(text, _)| text),
+        "timestamp": session_timestamp,
+        "scanLimited": scan_limited,
+        "truncated": first_user.is_some_and(|(_, truncated)| truncated),
+        "bytes": bytes,
+        "messages": messages,
+        "messageCount": message_count,
+        "messagesTruncated": message_count > messages.len(),
+        "toolCount": tool_count,
     }))
 }
 
@@ -178,9 +397,14 @@ pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
                         .or_default()
                         .push(name.clone());
                     if let Some(slug) = data.slug {
-                        slug_sessions.entry(slug.clone()).or_default().push(name.clone());
+                        slug_sessions
+                            .entry(slug.clone())
+                            .or_default()
+                            .push(name.clone());
                         if let Some(root_str) = git_root_str.as_ref() {
-                            slug_workspaces.entry(slug).or_insert_with(|| root_str.clone());
+                            slug_workspaces
+                                .entry(slug)
+                                .or_insert_with(|| root_str.clone());
                         }
                     }
                     groups.entry(group).or_default().push(name.clone());
@@ -479,7 +703,12 @@ pub(super) fn restore(
         }
         let target = stage.join(native_path(cwd, &item.id)?);
         fs::create_dir_all(parent(&target))?;
-        rewrite_session_file(&disk_file(stage, &item.source)?, &target, projects, &manifest.source_os)?;
+        rewrite_session_file(
+            &disk_file(stage, &item.source)?,
+            &target,
+            projects,
+            &manifest.source_os,
+        )?;
         item.resume_command = Some(command(&home, cwd, Some(&item.id))?);
     }
     Ok(())
@@ -607,7 +836,10 @@ mod tests {
             .iter()
             .filter_map(Value::as_str)
             .collect();
-        assert_eq!(artifacts, vec!["paste-cache/snippet.txt", "plans/launch-plan.md"]);
+        assert_eq!(
+            artifacts,
+            vec!["paste-cache/snippet.txt", "plans/launch-plan.md"]
+        );
         assert!(allowed(&["claude", "plans", "launch-plan.md"]));
         assert!(allowed(&["claude", "paste-cache", "snippet.txt"]));
         assert!(!allowed(&["claude", "plans"]));

@@ -95,6 +95,50 @@ export const reviewBody = style({
   },
 });
 
+export const summaryGrid = style({
+  display: "grid",
+  gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+  gap: 10,
+  "@media": {
+    [windowWidth.compact]: {
+      gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    },
+  },
+});
+
+export const summaryTile = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: 4,
+  padding: "10px 12px",
+  borderRadius: 10,
+  border: `1px solid ${theme.border.subtle}`,
+  background: theme.surface.panel,
+  selectors: {
+    "&[data-tone='warning']": {
+      background: theme.warning.surface,
+    },
+  },
+});
+
+export const summaryLabel = style({
+  fontSize: 11.5,
+  fontWeight: 500,
+  color: theme.text.muted,
+});
+
+export const summaryValue = style({
+  fontSize: 15,
+  fontWeight: 600,
+  letterSpacing: "-0.015em",
+  color: theme.text.primary,
+  selectors: {
+    "&[data-tone='warning']": {
+      color: theme.warning.text,
+    },
+  },
+});
+
 export const providerSection = style({
   display: "flex",
   flexDirection: "column",
@@ -227,11 +271,10 @@ export const workspaceChevron = style({
 export const workspaceList = style({
   display: "flex",
   flexDirection: "column",
-  borderTop: `1px solid ${theme.border.subtle}`,
 });
 
 export const workspaceItem = style({
-  padding: "10px 14px",
+  padding: "12px 14px",
   display: "flex",
   flexDirection: "column",
   gap: 6,
@@ -241,10 +284,87 @@ export const workspaceItem = style({
   },
 });
 
+export const workspaceItemHeader = style({
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: 8,
+  flexWrap: "wrap",
+});
+
 export const workspaceItemTitle = style({
-  fontSize: 12.5,
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 7,
+  fontSize: 13,
   fontWeight: 600,
   color: theme.text.primary,
+});
+
+export const workspaceBranch = style({
+  fontSize: 11.5,
+  color: theme.text.muted,
+});
+
+export const workspaceToggleRow = style({
+  display: "flex",
+  alignItems: "center",
+  flexWrap: "wrap",
+  gap: 8,
+  marginTop: 2,
+});
+
+export const workspaceToggleBtn = style({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 5,
+  padding: "3px 8px",
+  borderRadius: theme.radius.small,
+  border: `1px solid ${theme.border.subtle}`,
+  background: theme.surface.subtle,
+  color: theme.text.secondary,
+  fontSize: 11.5,
+  fontWeight: 500,
+  cursor: "pointer",
+  selectors: {
+    "&:hover": {
+      background: theme.surface.hover,
+      color: theme.text.primary,
+    },
+    "&[data-tone='warning']": {
+      background: theme.warning.surface,
+      color: theme.warning.text,
+    },
+    "&:focus-visible": {
+      outline: `2px solid ${theme.accent.base}`,
+      outlineOffset: 1,
+    },
+  },
+});
+
+export const inlineFileListBox = style({
+  marginTop: 4,
+  borderRadius: theme.radius.small,
+  border: `1px solid ${theme.border.subtle}`,
+  overflow: "hidden",
+});
+
+export const categoryRow = style({
+  borderTop: `1px solid ${theme.border.subtle}`,
+  selectors: {
+    "&:first-child": { borderTop: "none" },
+  },
+});
+
+export const categoryHead = style({
+  padding: "9px 14px",
+  background: theme.surface.panel,
+  selectors: {
+    "&[data-open='true']": {
+      background: theme.surface.subtle,
+      borderBottom: `1px solid ${theme.border.subtle}`,
+    },
+  },
 });
 
 export const footerContent = style({

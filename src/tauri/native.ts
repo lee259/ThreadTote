@@ -44,7 +44,7 @@ export const desktop: Desktop = {
   },
   restartAfterUpdate: () => invoke<void>("restart_after_update"),
   pick: (kind) => pickers[kind](),
-  previewItem: (category, name, agent) => invoke<ItemPreview>("preview_item", { category, name, agent }),
+  previewItem: (category, name, agent, limit) => invoke<ItemPreview>("preview_item", { category, name, agent, limit }),
   previewExport: (selection, recipient, onProgress) => {
     const progress = onProgress && new Channel(onProgress);
     return invoke<ExportPreview>("preview_export", { selection, recipient, progress });

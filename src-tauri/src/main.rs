@@ -3,7 +3,6 @@
 mod desktop_menu;
 mod desktop_update;
 
-use threadtote_desktop::{auto_sync, hooks, migration};
 use migration::{PreviewCategory, Roots, Selection};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -11,9 +10,10 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use tauri::{AppHandle, Manager, State};
 #[cfg(target_os = "macos")]
 use tauri::Emitter;
+use tauri::{AppHandle, Manager, State};
+use threadtote_desktop::{auto_sync, hooks, migration};
 
 #[derive(Default)]
 struct PendingBundle(Mutex<Option<PathBuf>>);
@@ -66,9 +66,19 @@ async fn preview_item(
     category: PreviewCategory,
     name: String,
     agent: Option<migration::Agent>,
+    limit: Option<usize>,
 ) -> Result<Value, String> {
     let roots = roots(&app)?;
-    work(move || migration::preview_item_for(roots, agent.unwrap_or_default(), category, &name)).await
+    work(move || {
+        migration::preview_item_with_options(
+            roots,
+            agent.unwrap_or_default(),
+            category,
+            &name,
+            migration::PreviewOptions { limit },
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -164,9 +174,16 @@ async fn save_export_set(
     approved_plan: String,
 ) -> Result<Value, String> {
     let roots = roots(&app)?;
-    work(move || migration::export_set(
-        roots, selections, recipient.as_deref(), output, &approved_plan,
-    )).await
+    work(move || {
+        migration::export_set(
+            roots,
+            selections,
+            recipient.as_deref(),
+            output,
+            &approved_plan,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -215,7 +232,11 @@ async fn restore_history(dest: PathBuf) -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn rollback_sync(dest: PathBuf, operation: String, approved_plan: Option<String>) -> Result<Value, String> {
+async fn rollback_sync(
+    dest: PathBuf,
+    operation: String,
+    approved_plan: Option<String>,
+) -> Result<Value, String> {
     work(move || migration::rollback_sync(dest, &operation, approved_plan.as_deref())).await
 }
 
@@ -449,10 +470,7 @@ async fn test_auto_sync_connection(
 }
 
 #[tauri::command]
-async fn get_auto_sync_history(
-    app: AppHandle,
-    limit: Option<usize>,
-) -> Result<Value, String> {
+async fn get_auto_sync_history(app: AppHandle, limit: Option<usize>) -> Result<Value, String> {
     let home = app.path().home_dir().map_err(|error| error.to_string())?;
     let history = auto_sync::load_history(&home, limit.unwrap_or(20));
     let pending_conflicts = auto_sync::pending_conflicts(&home);
@@ -585,7 +603,11 @@ fn main() {
     app.run(|_app, _event| {
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Opened { urls } = _event {
-            let Some(path) = urls.iter().rev().find_map(threadtote_desktop::handoff::bundle_path) else {
+            let Some(path) = urls
+                .iter()
+                .rev()
+                .find_map(threadtote_desktop::handoff::bundle_path)
+            else {
                 return;
             };
             let pending = _app.state::<PendingBundle>();

@@ -17,55 +17,12 @@ import {
 } from "../shared/icons";
 import type { Agent, ExportPreview } from "../tauri/protocol";
 import { isValidRecipient } from "./selection";
-
-function PreviewFileGroup({
-  label,
-  paths,
-  collapsible,
-  tone,
-}: {
-  label: string;
-  paths: string[];
-  collapsible?: boolean;
-  tone?: "warning";
-}) {
-  const [open, setOpen] = useState(!collapsible);
-  if (!paths.length) return null;
-
-  return (
-    <section className={previewStyles.card}>
-      <div className={previewStyles.reviewGroupHead} data-open={open || undefined}>
-        {collapsible ? (
-          <button
-            type="button"
-            className="disclosure-btn"
-            aria-expanded={open}
-            onClick={() => setOpen(prev => !prev)}
-          >
-            {open ? <IconChevronDown size={15} /> : <IconChevronRight size={15} />}
-            <span>{label}</span>
-            <span className={pill()}>{paths.length}</span>
-          </button>
-        ) : (
-          <div className={previewStyles.reviewGroupTitle}>
-            <h3>{label}</h3>
-            <span className={pill({ tone: tone ?? "neutral" })}>{paths.length}</span>
-          </div>
-        )}
-      </div>
-
-      {open && (
-        <ul className="mono-file-list" aria-label={label}>
-          {paths.map((path, index) => (
-            <li key={`${index}:${path}`} className="mono">
-              {path}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
+import {
+  CategorizedFilesCard,
+  getWorkspaces,
+  PreviewFileGroup,
+  WorkspaceRow,
+} from "./ExportPreviewSections";
 
 function CollapsibleDependencies({ plan, disabled }: { plan: ExportPreview; disabled: boolean }) {
   const { t } = useLanguage();
@@ -124,6 +81,16 @@ export function ExportPreviewPanel({
     ? providerList
     : providerList.filter(item => (item.agent ?? source) === activeAgent);
 
+  const totalWorkspaces = visibleProviders.reduce(
+    (sum, provider) => sum + getWorkspaces(provider).length,
+    0,
+  );
+  const totalAttention = visibleProviders.reduce((sum, provider) => {
+    const archiveOnly = provider.session_plan?.filter(item => item.status === "archive_only").length ?? 0;
+    const uncommitted = getWorkspaces(provider).reduce((wsSum, ws) => wsSum + ws.changes.length, 0);
+    return sum + archiveOnly + uncommitted;
+  }, 0);
+
   return (
     <section className="view-shell" aria-label={t("Export preview")}>
       <div className={workbench.workbench}>
@@ -145,7 +112,7 @@ export function ExportPreviewPanel({
             )}
             {providerList.map(provider => {
               const agent = provider.agent ?? source;
-              const workspaceCount = provider.workspaces?.length ?? (provider.project ? 1 : 0);
+              const workspaceCount = getWorkspaces(provider).length;
               return (
                 <button
                   key={agent}
@@ -173,10 +140,37 @@ export function ExportPreviewPanel({
                 {providerList.map(item => agentName(item.agent ?? source)).join(" · ")} · {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
               </span>
             </div>
-            <span className={pill()}>{t("{0} selected", count)}</span>
+            <span className={`${pill()} tabular`}>{t("{0} selected", count)}</span>
           </header>
 
           <div className={previewStyles.reviewBody}>
+            <div className={previewStyles.summaryGrid}>
+              <div className={previewStyles.summaryTile}>
+                <span className={previewStyles.summaryLabel}>{t("Selected items")}</span>
+                <span className={`${previewStyles.summaryValue} tabular`}>{count}</span>
+              </div>
+              <div className={previewStyles.summaryTile}>
+                <span className={previewStyles.summaryLabel}>{t("Git workspaces")}</span>
+                <span className={`${previewStyles.summaryValue} tabular`}>{totalWorkspaces}</span>
+              </div>
+              <div className={previewStyles.summaryTile}>
+                <span className={previewStyles.summaryLabel}>{t("Bundle format")}</span>
+                <span className={previewStyles.summaryValue}>{encrypt ? ".age" : ".zip"}</span>
+              </div>
+              <div
+                className={previewStyles.summaryTile}
+                data-tone={totalAttention > 0 ? "warning" : undefined}
+              >
+                <span className={previewStyles.summaryLabel}>{t("Needs attention")}</span>
+                <span
+                  className={`${previewStyles.summaryValue} tabular`}
+                  data-tone={totalAttention > 0 ? "warning" : undefined}
+                >
+                  {totalAttention > 0 ? totalAttention : t("All clear")}
+                </span>
+              </div>
+            </div>
+
             {includesMemories && !encrypt && (
               <div className={inlineNote({ tone: "warning" })}>
                 <IconAlertTriangle size={15} />
@@ -186,7 +180,7 @@ export function ExportPreviewPanel({
 
             {plan.providers ? visibleProviders.map(provider => {
               const agent = provider.agent ?? source;
-              const workspaceCount = provider.workspaces?.length ?? (provider.project ? 1 : 0);
+              const workspaceCount = getWorkspaces(provider).length;
               return (
                 <section
                   id={`export-preview-${agent}`}
@@ -250,6 +244,7 @@ function ProviderExportDetails({ plan, disabled, onIncludeProject }: {
   onIncludeProject: (path: string) => void;
 }) {
   const { t } = useLanguage();
+  const workspaces = getWorkspaces(plan);
   const archiveOnly = plan.session_plan?.filter(item => item.status === "archive_only") ?? [];
   const mismatchedSessions = archiveOnly.filter(item => item.reason === "session_id_mismatch");
   const unmatchedDirectories = archiveOnly.length - mismatchedSessions.length;
@@ -292,62 +287,24 @@ function ProviderExportDetails({ plan, disabled, onIncludeProject }: {
         </div>
       )}
 
-      {plan.project && (
+      {workspaces.length > 0 && (
         <section className={previewStyles.card}>
-          <div className={previewStyles.projectBlock}>
-            <div className={previewStyles.reviewProjectHead}>
+          <div className={previewStyles.reviewGroupHead} data-open="true">
+            <div className={previewStyles.reviewGroupTitle}>
               <IconGitBranch size={15} />
-              <strong>{t("Git project scope")}</strong>
+              <h3>{t("Git project scope")}</h3>
+              <span className={`${pill()} tabular`}>{workspaces.length}</span>
             </div>
-            <div className={`mono ${previewStyles.reviewProjectPath}`}>{plan.project}</div>
-            {plan.project_head && (
-              <div className={`mono ${previewStyles.reviewProjectPath}`}>
-                {plan.project_branch} · {plan.project_head.slice(0, 12)}
-              </div>
-            )}
-            <p className="view-subtitle">{t("Includes the current commit and its reachable history.")}</p>
           </div>
-
-          {plan.workspaces && plan.workspaces.length > 1 && (
-            <details className={previewStyles.workspaceDisclosure}>
-              <summary className={previewStyles.workspaceSummary}>
-                <IconChevronRight size={14} className={previewStyles.workspaceChevron} />
-                <span>{t("Additional Git workspaces")}</span>
-                <span className={pill()}>{plan.workspaces.length - 1}</span>
-              </summary>
-              <div className={previewStyles.workspaceList}>
-                {plan.workspaces.slice(1).map(workspace => (
-                  <div key={workspace.source} className={previewStyles.workspaceItem}>
-                    <div className={previewStyles.workspaceItemTitle}>
-                      {pathName(workspace.source)} · {workspace.branch} · {workspace.head.slice(0, 12)}
-                    </div>
-                    <p className="view-subtitle item-preview-path">{workspace.source}</p>
-                    <PreviewFileGroup label={t("Tracked project files")} paths={workspace.tracked_files} collapsible />
-                    <PreviewFileGroup label={t("Uncommitted tracked changes")} paths={workspace.changes} tone="warning" />
-                  </div>
-                ))}
-              </div>
-            </details>
-          )}
+          <div className={previewStyles.workspaceList}>
+            {workspaces.map(workspace => (
+              <WorkspaceRow key={workspace.source} workspace={workspace} />
+            ))}
+          </div>
         </section>
       )}
 
-      <PreviewFileGroup
-        label={t("Explicitly selected files")}
-        paths={plan.files}
-        collapsible={plan.files.length > 4}
-      />
-
-      <PreviewFileGroup
-        label={t("Tracked project files")}
-        paths={plan.project_tracked_files.filter(Boolean)}
-        collapsible
-      />
-      <PreviewFileGroup
-        label={t("Uncommitted tracked changes")}
-        paths={plan.project_tracked_changes}
-        tone="warning"
-      />
+      <CategorizedFilesCard paths={plan.files} />
     </>
   );
 }

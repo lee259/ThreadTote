@@ -34,6 +34,7 @@ import {
   Trash2,
   TriangleAlert,
   Upload,
+  User,
   Webhook,
   X,
   type LucideIcon,
@@ -86,4 +87,5 @@ export const IconSun = decorativeIcon(Sun);
 export const IconSync = decorativeIcon(RefreshCcw);
 export const IconTerminal = decorativeIcon(Terminal);
 export const IconTrash = decorativeIcon(Trash2);
+export const IconUser = decorativeIcon(User);
 export const IconWebhook = decorativeIcon(Webhook);

@@ -34,7 +34,9 @@ pub use bundle_set::{export_set, preview_export_set, preview_export_set_cancella
 pub use configuration::{manage as manage_configuration, ConfigurationAction};
 pub use continuation::restored_project_directory;
 pub use history::{restore_history, rollback_sync};
-pub use item_preview::{preview_item, preview_item_for, PreviewCategory};
+pub use item_preview::{
+    preview_item, preview_item_for, preview_item_with_options, PreviewCategory, PreviewOptions,
+};
 pub use memory::verify_restored_memories;
 pub use reconnect::{check_reconnection, dependency_inventory, dependency_inventory_for};
 pub use session_sync::{sync_sessions, sync_with_options, SyncOptions};
@@ -308,42 +310,45 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         if let Some(modified) = session_modified(&file) {
             activity.insert(session, modified);
         }
-        let project =
-            session_meta(&file).ok().map(|(id, cwd)| {
-                if let Some(title) = titles.get(&id) {
-                    session_titles.insert(session, title);
-                }
-                let git_root = project_for_cwd
-                    .entry(cwd.clone())
-                    .or_insert_with(|| continuation::git_root(&cwd));
-                let within_codex_home = source_codex.as_deref()
-                    .is_some_and(|root| rebase_path(&cwd, root, Path::new("codex")).is_some());
-                let git_root_str = (!within_codex_home)
-                    .then(|| git_root.as_ref().and_then(|root| path_name(root).ok()))
-                    .flatten();
-                session_by_id.insert(id.clone(), (session.clone(), git_root_str));
-                locations.insert(session, json!({
+        let project = session_meta(&file).ok().map(|(id, cwd)| {
+            if let Some(title) = titles.get(&id) {
+                session_titles.insert(session, title);
+            }
+            let git_root = project_for_cwd
+                .entry(cwd.clone())
+                .or_insert_with(|| continuation::git_root(&cwd));
+            let within_codex_home = source_codex
+                .as_deref()
+                .is_some_and(|root| rebase_path(&cwd, root, Path::new("codex")).is_some());
+            let git_root_str = (!within_codex_home)
+                .then(|| git_root.as_ref().and_then(|root| path_name(root).ok()))
+                .flatten();
+            session_by_id.insert(id.clone(), (session.clone(), git_root_str));
+            locations.insert(
+                session,
+                json!({
                     "git_root": git_root,
                     "within_codex_home": within_codex_home,
-                }));
-                let assignment = &state["thread-project-assignments"][&id];
-                if assignment["projectKind"] == "local" {
-                    if let Some(root) = assignment["projectId"].as_str().and_then(|id| {
-                        state["local-projects"][id]["rootPaths"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(Value::as_str)
-                            .find(|root| split_absolute(root).is_some())
-                    }) {
-                        return root.to_owned();
-                    }
+                }),
+            );
+            let assignment = &state["thread-project-assignments"][&id];
+            if assignment["projectKind"] == "local" {
+                if let Some(root) = assignment["projectId"].as_str().and_then(|id| {
+                    state["local-projects"][id]["rootPaths"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .find(|root| split_absolute(root).is_some())
+                }) {
+                    return root.to_owned();
                 }
-                git_root
-                    .as_ref()
-                    .and_then(|root| path_name(root).ok())
-                    .unwrap_or(cwd)
-            });
+            }
+            git_root
+                .as_ref()
+                .and_then(|root| path_name(root).ok())
+                .unwrap_or(cwd)
+        });
         groups.entry(project).or_default().push(session);
     }
     let session_projects = groups
@@ -925,8 +930,7 @@ pub fn preview_export_cancellable(
         let next_index = AtomicUsize::new(0);
         let completed = AtomicUsize::new(0);
         let progress_lock = Mutex::new(on_progress);
-        let results: Mutex<Vec<Option<_>>> =
-            Mutex::new((0..total_files).map(|_| None).collect());
+        let results: Mutex<Vec<Option<_>>> = Mutex::new((0..total_files).map(|_| None).collect());
         let first_error: Mutex<Option<String>> = Mutex::new(None);
 
         let workers = std::thread::available_parallelism()
@@ -960,7 +964,9 @@ pub fn preview_export_cancellable(
                             name,
                             String::new(),
                             &mut io::sink(),
-                            relative.filter(|r| !r.ends_with(".jsonl.zst")).map(|_| &mut metadata),
+                            relative
+                                .filter(|r| !r.ends_with(".jsonl.zst"))
+                                .map(|_| &mut metadata),
                         )?;
                         let mut session_info = None;
                         if let Some(relative) = relative {

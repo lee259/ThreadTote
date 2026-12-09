@@ -105,10 +105,37 @@ export interface ExportPreview {
   }[];
 }
 
+export interface PreviewToolCall {
+  name: string;
+  summary?: string | null;
+}
+
+export interface PreviewMessage {
+  role: "user" | "assistant";
+  text: string;
+  timestamp?: string | null;
+  truncated?: boolean;
+  thinking?: string | null;
+  tools?: PreviewToolCall[];
+}
+
 export type ItemPreview =
-  | { kind: "session"; cwd: string; timestamp: string | null; text: string | null; truncated: boolean; scanLimited: boolean }
-  | { kind: "text"; text: string; truncated: boolean }
-  | { kind: "image"; mime: "image/png" | "image/jpeg" | "image/gif" | "image/webp"; data: string }
+  | {
+    kind: "session";
+    cwd: string;
+    timestamp: string | null;
+    model?: string | null;
+    text: string | null;
+    truncated: boolean;
+    scanLimited: boolean;
+    bytes?: number;
+    messages?: PreviewMessage[];
+    messageCount?: number;
+    messagesTruncated?: boolean;
+    toolCount?: number;
+  }
+  | { kind: "text"; text: string; truncated: boolean; bytes?: number; lineCount?: number }
+  | { kind: "image"; mime: "image/png" | "image/jpeg" | "image/gif" | "image/webp"; data: string; bytes?: number }
   | { kind: "metadata"; fileType: string | null; bytes: number; imageTooLarge?: boolean };
 
 export interface SavedBundle {
@@ -399,7 +426,7 @@ export interface Desktop {
   installUpdate(version: string, onProgress: (progress: UpdateDownloadProgress) => void): Promise<void>;
   restartAfterUpdate(): Promise<void>;
   pick(kind: Pick): Promise<string | null>;
-  previewItem(category: "skills" | "sessions" | "artifacts" | "guidance" | "memories" | "configuration", name: string, agent?: Agent): Promise<ItemPreview>;
+  previewItem(category: "skills" | "sessions" | "artifacts" | "guidance" | "memories" | "configuration", name: string, agent?: Agent, limit?: number): Promise<ItemPreview>;
   previewExport(selection: Selection, recipient?: string, onProgress?: (progress: ExportPreviewProgress) => void): Promise<ExportPreview>;
   saveExport(selection: Selection, approvedPlan: string, recipient?: string): Promise<SavedBundle | null>;
   previewExportSet(selections: Selection[], recipient?: string, onProgress?: (progress: ExportPreviewProgress) => void): Promise<ExportPreview>;

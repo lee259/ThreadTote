@@ -62,8 +62,10 @@ export function ExportView({
   const { t } = useLanguage();
   const [itemPreview, setItemPreview] = useState<{
     item: PreviewItem;
+    agent?: Agent;
     result?: ItemPreview;
     error?: string;
+    loadingMore?: boolean;
   }>();
 
   useEffect(() => {
@@ -71,15 +73,39 @@ export function ExportView({
   }, [exportHeading, exportPreview, savedPath]);
 
   async function openItemPreview(item: PreviewItem, source?: Agent) {
-    setItemPreview({ item });
+    setItemPreview({ item, agent: source });
     try {
       const result = await onPreviewItem(item.category, item.path, source);
-      setItemPreview(current => current?.item === item ? { item, result } : current);
+      setItemPreview(current => current?.item === item ? { item, agent: source, result } : current);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      setItemPreview(current => current?.item === item ? { item, error: message } : current);
+      setItemPreview(current => current?.item === item ? { item, agent: source, error: message } : current);
     }
   }
+
+  async function loadMoreItemPreview(nextLimit: number) {
+    const active = itemPreview;
+    if (!active || active.loadingMore) return;
+    setItemPreview(current => current?.item === active.item ? { ...current, loadingMore: true } : current);
+    try {
+      const result = await onPreviewItem(active.item.category, active.item.path, active.agent, nextLimit);
+      setItemPreview(current => current?.item === active.item
+        ? { item: active.item, agent: active.agent, result, loadingMore: false }
+        : current);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setItemPreview(current => current?.item === active.item
+        ? { ...current, error: message, loadingMore: false }
+        : current);
+    }
+  }
+
+  const previewAgentScope = itemPreview?.agent
+    ? agentScopes.find(scope => scope.agent === itemPreview.agent)
+    : undefined;
+  const previewItemIncluded = itemPreview && previewAgentScope
+    ? previewAgentScope.selected[itemPreview.item.category].includes(itemPreview.item.path)
+    : undefined;
 
   const trimmedRecipient = recipient.trim();
   const recipientError =
@@ -185,7 +211,18 @@ export function ExportView({
         onPreview={onPreview}
         onPreviewItem={(item, source) => void openItemPreview(item, source)}
       />
-      <ItemPreviewModal preview={itemPreview} onClose={() => setItemPreview(undefined)} />
+      <ItemPreviewModal
+        preview={itemPreview}
+        included={previewItemIncluded}
+        onLoadMore={nextLimit => void loadMoreItemPreview(nextLimit)}
+        onToggleInclude={itemPreview?.agent && previewItemIncluded !== undefined
+          ? () => {
+            if (!itemPreview.agent) return;
+            onToggleFile(itemPreview.item.category, itemPreview.item.path, !previewItemIncluded, itemPreview.agent);
+          }
+          : undefined}
+        onClose={() => setItemPreview(undefined)}
+      />
     </>
   );
 }

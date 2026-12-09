@@ -12,9 +12,20 @@ use std::{
 };
 
 const TEXT_LIMIT: usize = 64 * 1024;
+const MAX_TEXT_LIMIT: usize = 1024 * 1024;
 const IMAGE_LIMIT: u64 = 8 * 1024 * 1024;
 const SESSION_SCAN_LIMIT: u64 = 4 * 1024 * 1024;
+const EXTENDED_SESSION_SCAN_LIMIT: u64 = 32 * 1024 * 1024;
 const MESSAGE_LIMIT: usize = 4_000;
+const TURN_TEXT_LIMIT: usize = 1_600;
+const EXTENDED_TURN_TEXT_LIMIT: usize = 4_000;
+const MAX_PREVIEW_MESSAGES: usize = 20;
+const MAX_ALLOWED_PREVIEW_MESSAGES: usize = 500;
+
+#[derive(Default, Clone, Copy)]
+pub struct PreviewOptions {
+    pub limit: Option<usize>,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -31,7 +42,26 @@ pub fn preview_item(roots: Roots, category: PreviewCategory, name: &str) -> Resu
     preview_item_for(roots, Agent::Codex, category, name)
 }
 
-pub fn preview_item_for(roots: Roots, agent: Agent, category: PreviewCategory, name: &str) -> Result<Value> {
+pub fn preview_item_for(
+    roots: Roots,
+    agent: Agent,
+    category: PreviewCategory,
+    name: &str,
+) -> Result<Value> {
+    preview_item_with_options(roots, agent, category, name, PreviewOptions::default())
+}
+
+pub fn preview_item_with_options(
+    roots: Roots,
+    agent: Agent,
+    category: PreviewCategory,
+    name: &str,
+    options: PreviewOptions,
+) -> Result<Value> {
+    let text_limit = options
+        .limit
+        .map(|n| n.clamp(TEXT_LIMIT, MAX_TEXT_LIMIT))
+        .unwrap_or(TEXT_LIMIT);
     if agent == Agent::ClaudeCode {
         let path = match category {
             PreviewCategory::Configuration => {
@@ -47,18 +77,27 @@ pub fn preview_item_for(roots: Roots, agent: Agent, category: PreviewCategory, n
             PreviewCategory::Sessions => {
                 super::claude::session_id(name)?;
                 let file = disk_file(&roots.claude.canonicalize()?, name)?;
-                return super::claude::preview_session(&file, name);
+                return super::claude::preview_session(&file, name, options.limit);
             }
-            PreviewCategory::Guidance if name == "CLAUDE.md" => disk_file(&roots.claude.canonicalize()?, name)?,
+            PreviewCategory::Guidance if name == "CLAUDE.md" => {
+                disk_file(&roots.claude.canonicalize()?, name)?
+            }
             PreviewCategory::Artifacts
                 if super::claude::ARTIFACT_ROOTS.contains(&parts(name)?[0]) =>
             {
                 disk_file(&roots.claude.canonicalize()?, name)?
             }
-            PreviewCategory::Skills => disk_file(&skill_directory(&roots.claude.join("skills"), name)?, "SKILL.md")?,
+            PreviewCategory::Skills => disk_file(
+                &skill_directory(&roots.claude.join("skills"), name)?,
+                "SKILL.md",
+            )?,
             _ => return Err("This item cannot be previewed".into()),
         };
-        return preview_file(&path, matches!(category, PreviewCategory::Artifacts));
+        return preview_file(
+            &path,
+            matches!(category, PreviewCategory::Artifacts),
+            text_limit,
+        );
     }
     let path = match category {
         PreviewCategory::Configuration => return super::configuration::preview(&roots.codex, name),
@@ -78,15 +117,22 @@ pub fn preview_item_for(roots: Roots, agent: Agent, category: PreviewCategory, n
         PreviewCategory::Sessions
             if SESSION_ROOTS.contains(&parts(name)?[0]) && is_rollout(name) =>
         {
-            return preview_session(&disk_file(&roots.codex.canonicalize()?, name)?);
+            return preview_session_with_limit(
+                &disk_file(&roots.codex.canonicalize()?, name)?,
+                options.limit,
+            );
         }
         _ => return Err("This item cannot be previewed".into()),
     };
 
-    preview_file(&path, matches!(category, PreviewCategory::Artifacts))
+    preview_file(
+        &path,
+        matches!(category, PreviewCategory::Artifacts),
+        text_limit,
+    )
 }
 
-fn preview_file(path: &Path, artifact: bool) -> Result<Value> {
+fn preview_file(path: &Path, artifact: bool, text_limit: usize) -> Result<Value> {
     let file = File::open(path)?;
     let bytes = file.metadata()?.len();
     let mut reader = BufReader::new(file);
@@ -99,9 +145,12 @@ fn preview_file(path: &Path, artifact: bool) -> Result<Value> {
                 let mut image = Vec::new();
                 reader.take(IMAGE_LIMIT + 1).read_to_end(&mut image)?;
                 if image.len() as u64 <= IMAGE_LIMIT {
-                    return Ok(
-                        json!({ "kind": "image", "mime": mime, "data": STANDARD.encode(image) }),
-                    );
+                    return Ok(json!({
+                        "kind": "image",
+                        "mime": mime,
+                        "data": STANDARD.encode(image),
+                        "bytes": bytes,
+                    }));
                 }
             }
             return Ok(
@@ -112,10 +161,10 @@ fn preview_file(path: &Path, artifact: bool) -> Result<Value> {
 
     let mut buffer = Vec::new();
     reader
-        .take(TEXT_LIMIT as u64 + 1)
+        .take(text_limit as u64 + 1)
         .read_to_end(&mut buffer)?;
-    let truncated = buffer.len() > TEXT_LIMIT;
-    buffer.truncate(TEXT_LIMIT);
+    let truncated = buffer.len() > text_limit;
+    buffer.truncate(text_limit);
     let text = match std::str::from_utf8(&buffer) {
         Ok(text) => Some(text),
         Err(error) if truncated && error.error_len().is_none() => {
@@ -128,7 +177,18 @@ fn preview_file(path: &Path, artifact: bool) -> Result<Value> {
             .chars()
             .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
     }) {
-        return Ok(json!({ "kind": "text", "text": text, "truncated": truncated }));
+        let line_count = if text.is_empty() {
+            0
+        } else {
+            text.lines().count()
+        };
+        return Ok(json!({
+            "kind": "text",
+            "text": text,
+            "truncated": truncated,
+            "bytes": bytes,
+            "lineCount": line_count,
+        }));
     }
 
     let file_type = path
@@ -148,15 +208,127 @@ fn image_mime(header: &[u8]) -> Option<&'static str> {
     }
 }
 
+fn truncate_chars(text: &str, limit: usize) -> (String, bool) {
+    match text.char_indices().nth(limit) {
+        Some((end, _)) => (text[..end].to_owned(), true),
+        None => (text.to_owned(), false),
+    }
+}
+
+pub(super) fn summarize_tool_args(args: &Value) -> Option<String> {
+    let parsed_owned;
+    let obj = match args {
+        Value::Object(map) => Some(map),
+        Value::String(raw) => {
+            parsed_owned = serde_json::from_str::<Value>(raw).ok();
+            parsed_owned.as_ref().and_then(Value::as_object)
+        }
+        _ => None,
+    };
+    let candidate = obj.and_then(|map| {
+        [
+            "command",
+            "cmd",
+            "file_path",
+            "path",
+            "pattern",
+            "query",
+            "url",
+            "description",
+            "title",
+        ]
+        .iter()
+        .find_map(|key| {
+            map.get(*key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+    });
+    let raw = candidate.or_else(|| {
+        args.as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.starts_with('{'))
+    })?;
+    let single_line = raw.lines().next().unwrap_or(raw).trim();
+    if single_line.is_empty() {
+        return None;
+    }
+    let (snippet, truncated) = truncate_chars(single_line, 120);
+    Some(if truncated {
+        format!("{snippet}…")
+    } else {
+        snippet
+    })
+}
+
+#[cfg(test)]
 fn preview_session(path: &Path) -> Result<Value> {
+    preview_session_with_limit(path, None)
+}
+
+fn preview_session_with_limit(path: &Path, limit: Option<usize>) -> Result<Value> {
+    const THINKING_LIMIT: usize = 800;
+    const MAX_TOOLS_PER_TURN: usize = 12;
+
+    let max_messages = limit
+        .map(|n| n.clamp(1, MAX_ALLOWED_PREVIEW_MESSAGES))
+        .unwrap_or(MAX_PREVIEW_MESSAGES);
+    let extended = max_messages > MAX_PREVIEW_MESSAGES;
+    let scan_limit = if extended {
+        EXTENDED_SESSION_SCAN_LIMIT
+    } else {
+        SESSION_SCAN_LIMIT
+    };
+    let turn_text_limit = if extended {
+        EXTENDED_TURN_TEXT_LIMIT
+    } else {
+        TURN_TEXT_LIMIT
+    };
+
     let bytes = std::fs::metadata(path)?.len();
-    let mut reader = BufReader::new(super::open_session_reader(path)?.take(SESSION_SCAN_LIMIT));
+    let mut reader = BufReader::new(super::open_session_reader(path)?.take(scan_limit));
     let mut line = Vec::new();
     reader.read_until(b'\n', &mut line)?;
     let meta: Value = serde_json::from_slice(&line)?;
     let (_, cwd) = session_meta_record(&meta)?;
 
-    let mut message = None;
+    let mut model: Option<String> = meta["payload"]["model"]
+        .as_str()
+        .or_else(|| meta["payload"]["model_provider"].as_str())
+        .map(str::to_owned);
+    let mut first_user: Option<(String, bool)> = None;
+    let mut messages: Vec<Value> = Vec::new();
+    let mut message_count: usize = 0;
+    let mut tool_count: usize = 0;
+    let mut last_turn: Option<(&'static str, String)> = None;
+    let mut pending_thinking: Option<String> = None;
+    let mut pending_tools: Vec<Value> = Vec::new();
+
+    let flush_pending = |messages: &mut Vec<Value>,
+                         message_count: &mut usize,
+                         pending_thinking: &mut Option<String>,
+                         pending_tools: &mut Vec<Value>,
+                         timestamp: Option<String>| {
+        if pending_thinking.is_none() && pending_tools.is_empty() {
+            return;
+        }
+        *message_count += 1;
+        if messages.len() < max_messages {
+            messages.push(json!({
+                "role": "assistant",
+                "text": "",
+                "timestamp": timestamp,
+                "truncated": false,
+                "thinking": pending_thinking.take(),
+                "tools": std::mem::take(pending_tools),
+            }));
+        } else {
+            *pending_thinking = None;
+            pending_tools.clear();
+        }
+    };
+
     loop {
         line.clear();
         if reader.read_until(b'\n', &mut line)? == 0 {
@@ -165,23 +337,134 @@ fn preview_session(path: &Path) -> Result<Value> {
         let Ok(record) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
-        message = first_user_text(&record);
-        if message.is_some() {
-            break;
+        let payload = &record["payload"];
+        if model.is_none() {
+            if let Some(found) = payload["model"].as_str().filter(|m| !m.trim().is_empty()) {
+                model = Some(found.to_owned());
+            }
         }
+        match (record["type"].as_str(), payload["type"].as_str()) {
+            (Some("response_item"), Some("function_call" | "custom_tool_call")) => {
+                if let Some(name) = payload["name"].as_str().filter(|n| !n.is_empty()) {
+                    tool_count += 1;
+                    if pending_tools.len() < MAX_TOOLS_PER_TURN {
+                        let summary = summarize_tool_args(&payload["arguments"])
+                            .or_else(|| summarize_tool_args(&payload["input"]));
+                        pending_tools.push(json!({
+                            "name": name,
+                            "summary": summary,
+                        }));
+                    }
+                }
+                continue;
+            }
+            (Some("event_msg"), Some("agent_reasoning")) => {
+                if pending_thinking.is_none() {
+                    if let Some(text) = payload["text"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let (snippet, _) = truncate_chars(text, THINKING_LIMIT);
+                        pending_thinking = Some(snippet);
+                    }
+                }
+                continue;
+            }
+            (Some("response_item"), Some("reasoning")) => {
+                if pending_thinking.is_none() {
+                    if let Some(summary) = payload["summary"].as_array() {
+                        let joined = summary
+                            .iter()
+                            .filter_map(|item| item["text"].as_str().map(str::trim))
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        if !joined.is_empty() {
+                            let (snippet, _) = truncate_chars(&joined, THINKING_LIMIT);
+                            pending_thinking = Some(snippet);
+                        }
+                    }
+                }
+                continue;
+            }
+            _ => {}
+        }
+
+        let Some((role, text, timestamp)) = session_turn(&record) else {
+            continue;
+        };
+        if last_turn
+            .as_ref()
+            .is_some_and(|(prev_role, prev_text)| *prev_role == role && *prev_text == text)
+        {
+            continue;
+        }
+        if role == "user" {
+            flush_pending(
+                &mut messages,
+                &mut message_count,
+                &mut pending_thinking,
+                &mut pending_tools,
+                timestamp.clone(),
+            );
+            if first_user.is_none() {
+                first_user = Some(truncate_chars(&text, MESSAGE_LIMIT));
+            }
+        }
+        message_count += 1;
+        if messages.len() < max_messages {
+            let (snippet, truncated) = truncate_chars(&text, turn_text_limit);
+            let thinking = if role == "assistant" {
+                pending_thinking.take()
+            } else {
+                None
+            };
+            let tools = if role == "assistant" {
+                std::mem::take(&mut pending_tools)
+            } else {
+                Vec::new()
+            };
+            messages.push(json!({
+                "role": role,
+                "text": snippet,
+                "timestamp": timestamp,
+                "truncated": truncated,
+                "thinking": thinking,
+                "tools": tools,
+            }));
+        } else if role == "assistant" {
+            pending_thinking = None;
+            pending_tools.clear();
+        }
+        last_turn = Some((role, text));
     }
+
+    flush_pending(
+        &mut messages,
+        &mut message_count,
+        &mut pending_thinking,
+        &mut pending_tools,
+        None,
+    );
 
     Ok(json!({
         "kind": "session",
         "cwd": cwd,
         "timestamp": meta["payload"]["timestamp"].as_str().or_else(|| meta["timestamp"].as_str()),
-        "text": message.as_ref().map(|(text, _)| text),
-        "truncated": message.is_some_and(|(_, truncated)| truncated),
-        "scanLimited": bytes > SESSION_SCAN_LIMIT,
+        "model": model,
+        "text": first_user.as_ref().map(|(text, _)| text),
+        "truncated": first_user.is_some_and(|(_, truncated)| truncated),
+        "scanLimited": bytes > scan_limit,
+        "bytes": bytes,
+        "messages": messages,
+        "messageCount": message_count,
+        "messagesTruncated": message_count > messages.len(),
+        "toolCount": tool_count,
     }))
 }
 
-fn first_user_text(record: &Value) -> Option<(String, bool)> {
+fn session_turn(record: &Value) -> Option<(&'static str, String, Option<String>)> {
     let payload = &record["payload"];
     let is_user_text = |text: &&str| {
         !text.is_empty()
@@ -190,29 +473,55 @@ fn first_user_text(record: &Value) -> Option<(String, bool)> {
             && !text.starts_with("<permissions instructions>")
             && !text.starts_with("<user_instructions>")
     };
-    let text = match (record["type"].as_str(), payload["type"].as_str()) {
-        (Some("event_msg"), Some("user_message")) => payload["message"]
-            .as_str()
-            .map(str::trim)
-            .filter(is_user_text)?
-            .to_owned(),
-        (Some("response_item"), Some("message")) if payload["role"] == "user" => payload["content"]
-            .as_array()?
-            .iter()
-            .filter(|item| item["type"] == "input_text")
-            .filter_map(|item| item["text"].as_str().map(str::trim))
-            .filter(is_user_text)
-            .collect::<Vec<_>>()
-            .join("\n"),
+    let (role, text) = match (record["type"].as_str(), payload["type"].as_str()) {
+        (Some("event_msg"), Some("user_message")) => (
+            "user",
+            payload["message"]
+                .as_str()
+                .map(str::trim)
+                .filter(is_user_text)?
+                .to_owned(),
+        ),
+        (Some("event_msg"), Some("agent_message")) => (
+            "assistant",
+            payload["message"]
+                .as_str()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())?
+                .to_owned(),
+        ),
+        (Some("response_item"), Some("message")) if payload["role"] == "user" => (
+            "user",
+            payload["content"]
+                .as_array()?
+                .iter()
+                .filter(|item| item["type"] == "input_text")
+                .filter_map(|item| item["text"].as_str().map(str::trim))
+                .filter(is_user_text)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        (Some("response_item"), Some("message")) if payload["role"] == "assistant" => (
+            "assistant",
+            payload["content"]
+                .as_array()?
+                .iter()
+                .filter(|item| matches!(item["type"].as_str(), Some("output_text" | "text")))
+                .filter_map(|item| item["text"].as_str().map(str::trim))
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
         _ => return None,
     };
     if text.is_empty() {
         return None;
     }
-    match text.char_indices().nth(MESSAGE_LIMIT) {
-        Some((end, _)) => Some((text[..end].to_owned(), true)),
-        None => Some((text, false)),
-    }
+    let timestamp = record["timestamp"]
+        .as_str()
+        .or_else(|| payload["timestamp"].as_str())
+        .map(str::to_owned);
+    Some((role, text, timestamp))
 }
 
 #[cfg(test)]
@@ -309,6 +618,17 @@ mod tests {
         assert_eq!(preview["cwd"], "/work/demo");
         assert_eq!(preview["text"], "首条用户消息\n第二段文字");
         assert_eq!(preview["truncated"], false);
+        assert_eq!(preview["messageCount"], 3);
+        assert_eq!(preview["messagesTruncated"], false);
+        let messages = preview["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[0]["role"], "assistant");
+        assert_eq!(messages[0]["text"], "Assistant output");
+        assert_eq!(messages[1]["role"], "user");
+        assert_eq!(messages[1]["text"], "首条用户消息\n第二段文字");
+        assert_eq!(messages[2]["role"], "user");
+        assert_eq!(messages[2]["text"], "后续消息");
+        assert!(preview["bytes"].as_u64().unwrap() > 0);
         Ok(())
     }
 
@@ -332,7 +652,9 @@ mod tests {
 
         let inv = super::super::inventory(roots.clone())?;
         let sessions = inv["sessions"].as_array().unwrap();
-        assert!(sessions.iter().any(|item| item.as_str() == Some(rel.as_str())));
+        assert!(sessions
+            .iter()
+            .any(|item| item.as_str() == Some(rel.as_str())));
         let projects = inv["session_projects"].as_array().unwrap();
         assert!(projects.iter().any(|group| {
             group["project"] == "/work/old-repo"
@@ -345,7 +667,9 @@ mod tests {
         assert_eq!(preview["cwd"], "/work/old-repo");
         assert_eq!(preview["text"], "Compressed hello");
 
-        let target = temp.path().join(format!("out/rollout-2026-04-16T17-17-31-{id}.jsonl.zst"));
+        let target = temp
+            .path()
+            .join(format!("out/rollout-2026-04-16T17-17-31-{id}.jsonl.zst"));
         let (rewritten_id, mapped) = super::super::rewrite_session(
             &file_path,
             &target,
