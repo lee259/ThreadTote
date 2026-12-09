@@ -727,7 +727,7 @@ pub fn preview_export_cancellable(
     chosen: Selection,
     recipient: Option<&str>,
     cancel: &std::sync::atomic::AtomicBool,
-    on_progress: &mut dyn FnMut(ExportPreviewProgress),
+    on_progress: &mut (dyn FnMut(ExportPreviewProgress) + Send),
 ) -> Result<Value> {
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("Export preview cancelled.".into());
@@ -753,49 +753,122 @@ pub fn preview_export_cancellable(
         on_progress,
     )?;
     let primary = workspace_plan.first();
+    let file_items: Vec<(&String, &PathBuf)> = selected.files.iter().collect();
+    let total_files = file_items.len();
+    let agent = selected.agent;
+
     let mut entries = BTreeMap::new();
     let mut sessions = Vec::new();
-    let total_files = selected.files.len();
-    for (index, (name, file)) in selected.files.iter().enumerate() {
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+
+    if total_files > 0 {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Mutex,
+        };
+
+        let next_index = AtomicUsize::new(0);
+        let completed = AtomicUsize::new(0);
+        let progress_lock = Mutex::new(on_progress);
+        let results: Mutex<Vec<Option<_>>> =
+            Mutex::new((0..total_files).map(|_| None).collect());
+        let first_error: Mutex<Option<String>> = Mutex::new(None);
+
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .min(8)
+            .min(total_files);
+
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    if cancel.load(Ordering::Relaxed)
+                        || first_error.lock().map(|e| e.is_some()).unwrap_or(true)
+                    {
+                        break;
+                    }
+                    let index = next_index.fetch_add(1, Ordering::Relaxed);
+                    if index >= total_files {
+                        break;
+                    }
+                    let (name, file) = file_items[index];
+                    let step_result = (|| -> Result<_> {
+                        let relative = if agent == Agent::Codex {
+                            name.strip_prefix("original/")
+                        } else {
+                            None
+                        };
+                        let mut metadata = Vec::new();
+                        let entry = export_entry(
+                            file,
+                            name,
+                            String::new(),
+                            &mut io::sink(),
+                            relative.filter(|r| !r.ends_with(".jsonl.zst")).map(|_| &mut metadata),
+                        )?;
+                        let mut session_info = None;
+                        if let Some(relative) = relative {
+                            let (id, cwd) = if relative.ends_with(".jsonl.zst") {
+                                session_meta(file)?
+                            } else {
+                                session_meta_record(&serde_json::from_slice(&metadata)?)?
+                            };
+                            session_info = Some((relative, id, cwd));
+                        } else if let Some(relative) = name.strip_prefix(claude::ORIGINAL) {
+                            let (id, cwd) = claude::session_meta(file, relative)?;
+                            session_info = Some((relative, id, cwd));
+                        }
+                        Ok((name.clone(), entry, session_info))
+                    })();
+
+                    match step_result {
+                        Ok(item) => {
+                            if let Ok(mut guard) = results.lock() {
+                                guard[index] = Some(item);
+                            }
+                            let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
+                            if done == 1 || done % 25 == 0 || done == total_files {
+                                if let Ok(mut cb) = progress_lock.lock() {
+                                    (*cb)(ExportPreviewProgress {
+                                        provider_index: 0,
+                                        provider_total: 1,
+                                        phase: "files".into(),
+                                        completed: done,
+                                        total: total_files,
+                                        detail: None,
+                                    });
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            if let Ok(mut guard) = first_error.lock() {
+                                if guard.is_none() {
+                                    *guard = Some(error.to_string());
+                                }
+                            }
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+
+        if cancel.load(Ordering::Relaxed) {
             return Err("Export preview cancelled.".into());
         }
-        if index == 0 || (index + 1) % 20 == 0 || index + 1 == total_files {
-            on_progress(ExportPreviewProgress {
-                provider_index: 0,
-                provider_total: 1,
-                phase: "files".into(),
-                completed: index + 1,
-                total: total_files,
-                detail: None,
-            });
+        if let Some(error) = first_error.into_inner().ok().flatten() {
+            return Err(error.into());
         }
-        let relative = if selected.agent == Agent::Codex {
-            name.strip_prefix("original/")
-        } else {
-            None
-        };
-        let mut metadata = Vec::new();
-        let entry = export_entry(
-            file,
-            name,
-            String::new(),
-            &mut io::sink(),
-            relative.map(|_| &mut metadata),
-        )?;
-        if let Some(relative) = relative {
-            let (id, cwd) = if relative.ends_with(".jsonl.zst") {
-                session_meta(file)?
-            } else {
-                session_meta_record(&serde_json::from_slice(&metadata)?)?
-            };
-            sessions.push((relative, id, cwd));
+        let slots = results
+            .into_inner()
+            .map_err(|_| "Export preview interrupted")?;
+        for slot in slots {
+            let (name, entry, session_info) = slot.ok_or("Export preview cancelled.")?;
+            if let Some(info) = session_info {
+                sessions.push(info);
+            }
+            entries.insert(name, entry);
         }
-        if let Some(relative) = name.strip_prefix(claude::ORIGINAL) {
-            let (id, cwd) = claude::session_meta(file, relative)?;
-            sessions.push((relative, id, cwd));
-        }
-        entries.insert(name.clone(), entry);
     }
     let session_plan = match selected.agent {
         Agent::Codex => continuation::export_sessions(&selected, sessions)?,

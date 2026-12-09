@@ -170,39 +170,115 @@ pub(super) fn snapshot_projects_cancellable(
     cache: &TempDir,
     include_bundle: bool,
     cancel: &std::sync::atomic::AtomicBool,
-    on_progress: &mut dyn FnMut(super::ExportPreviewProgress),
+    on_progress: &mut (dyn FnMut(super::ExportPreviewProgress) + Send),
 ) -> Result<WorkspaceSnapshots> {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex,
+    };
+
+    let total = selected.projects.len();
+    if total == 0 {
+        return Ok(WorkspaceSnapshots {
+            primary: None,
+            additional: Vec::new(),
+            preview: Vec::new(),
+        });
+    }
+
+    let has_claude_memory = selected.agent == Agent::ClaudeCode
+        && selected
+            .files
+            .keys()
+            .any(|name| name.starts_with(claude_profile::MEMORY));
+    let projects_ref = &selected.projects;
+    let next_index = AtomicUsize::new(0);
+    let completed = AtomicUsize::new(0);
+    let progress_lock = Mutex::new(on_progress);
+    let results: Mutex<Vec<Option<(Project, Vec<String>, String, BTreeMap<String, PathBuf>)>>> =
+        Mutex::new((0..total).map(|_| None).collect());
+    let first_error: Mutex<Option<String>> = Mutex::new(None);
+
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(8)
+        .min(total);
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                if cancel.load(Ordering::Relaxed)
+                    || first_error.lock().map(|e| e.is_some()).unwrap_or(true)
+                {
+                    break;
+                }
+                let index = next_index.fetch_add(1, Ordering::Relaxed);
+                if index >= total {
+                    break;
+                }
+                let path = &projects_ref[index];
+                let temp = cache.path().join(format!("workspace-snapshot-{index}"));
+                let step_result = (|| -> Result<_> {
+                    fs::create_dir(&temp)?;
+                    let mut files = BTreeMap::new();
+                    let (mut project, tracked, changes) =
+                        snapshot(path, &temp, &mut files, include_bundle)?;
+                    if has_claude_memory {
+                        project.claude_memory_key = Some(claude_profile::workspace_key(path)?);
+                    }
+                    Ok((project, tracked, changes, files))
+                })();
+
+                match step_result {
+                    Ok(item) => {
+                        if let Ok(mut guard) = results.lock() {
+                            guard[index] = Some(item);
+                        }
+                        let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
+                        if let Ok(mut cb) = progress_lock.lock() {
+                            (*cb)(super::ExportPreviewProgress {
+                                provider_index: 0,
+                                provider_total: 1,
+                                phase: "workspaces".into(),
+                                completed: done,
+                                total,
+                                detail: path
+                                    .file_name()
+                                    .and_then(|name| name.to_str())
+                                    .map(str::to_owned),
+                            });
+                        }
+                    }
+                    Err(error) => {
+                        if let Ok(mut guard) = first_error.lock() {
+                            if guard.is_none() {
+                                *guard = Some(error.to_string());
+                            }
+                        }
+                        break;
+                    }
+                }
+            });
+        }
+    });
+
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Export preview cancelled.".into());
+    }
+    if let Some(error) = first_error.into_inner().ok().flatten() {
+        return Err(error.into());
+    }
+
     let mut primary = None;
     let mut workspaces = Vec::new();
     let mut plan = Vec::new();
-    let total = selected.projects.len();
-    for (index, path) in selected.projects.iter().enumerate() {
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err("Export preview cancelled.".into());
-        }
-        on_progress(super::ExportPreviewProgress {
-            provider_index: 0,
-            provider_total: 1,
-            phase: "workspaces".into(),
-            completed: index + 1,
-            total,
-            detail: path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .map(str::to_owned),
-        });
-        let temp = cache.path().join(format!("workspace-snapshot-{index}"));
-        fs::create_dir(&temp)?;
-        let mut files = BTreeMap::new();
-        let (mut project, tracked, changes) = snapshot(path, &temp, &mut files, include_bundle)?;
-        if selected.agent == Agent::ClaudeCode
-            && selected
-                .files
-                .keys()
-                .any(|name| name.starts_with(claude_profile::MEMORY))
-        {
-            project.claude_memory_key = Some(claude_profile::workspace_key(path)?);
-        }
+    let slots = results
+        .into_inner()
+        .map_err(|_| "Workspace snapshot interrupted")?;
+    for (index, slot) in slots.into_iter().enumerate() {
+        let (project, tracked, changes, files) =
+            slot.ok_or("Export preview cancelled.")?;
         let prefix = workspace_prefix(index);
         selected.files.extend(
             files
@@ -300,17 +376,19 @@ fn snapshot(
         fs::write(&patch, git(project, args)?)?;
         files.insert(format!("git/{name}.diff"), patch);
     }
-    for (name, args) in &patches {
-        if fs::read(temp.join(format!("{name}.diff")))? != git(project, args)? {
-            return Err("The working changes were modified during export. Try again.".into());
+    if include_bundle {
+        for (name, args) in &patches {
+            if fs::read(temp.join(format!("{name}.diff")))? != git(project, args)? {
+                return Err("The working changes were modified during export. Try again.".into());
+            }
         }
-    }
-    if head != read_head()?
-        || branch != read_branch()?
-        || status != changes(project)?
-        || stage != git(project, &["ls-files", "-z", "--stage"])?
-    {
-        return Err("The project changed during export. Try again.".into());
+        if head != read_head()?
+            || branch != read_branch()?
+            || status != changes(project)?
+            || stage != git(project, &["ls-files", "-z", "--stage"])?
+        {
+            return Err("The project changed during export. Try again.".into());
+        }
     }
     Ok((
         Project {

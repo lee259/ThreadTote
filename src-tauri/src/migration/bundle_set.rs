@@ -55,7 +55,7 @@ fn prepared_cancellable(
     selections: &[Selection],
     recipient: Option<&str>,
     cancel: &std::sync::atomic::AtomicBool,
-    on_progress: &mut dyn FnMut(super::ExportPreviewProgress),
+    on_progress: &mut (dyn FnMut(super::ExportPreviewProgress) + Send),
 ) -> Result<(String, Vec<Value>)> {
     bundle::export_recipient(recipient)?;
     let mut providers = BTreeMap::new();
@@ -118,7 +118,7 @@ pub fn preview_export_set_cancellable(
     selections: Vec<Selection>,
     recipient: Option<&str>,
     cancel: &std::sync::atomic::AtomicBool,
-    on_progress: &mut dyn FnMut(super::ExportPreviewProgress),
+    on_progress: &mut (dyn FnMut(super::ExportPreviewProgress) + Send),
 ) -> Result<Value> {
     if selections.len() <= 1 {
         let selection = selections
