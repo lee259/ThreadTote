@@ -803,7 +803,7 @@ fn remap_path_string(value: &str, mappings: &[(String, String)]) -> Option<Strin
         if let Some(rest) = value.strip_prefix(remote_prefix.as_str()) {
             let next_char = rest.chars().next();
             if matches!(next_char, Some('/') | Some('\\')) {
-                let local_is_windows = local_prefix.contains('\\') && !local_prefix.contains('/');
+                let local_is_windows = local_prefix.contains('\\');
                 let adjusted_rest = if local_is_windows {
                     rest.replace('/', "\\")
                 } else {
@@ -2693,11 +2693,26 @@ mod tests {
         fs::create_dir_all(home_a.join(".codex/sessions/2026/04/01")).unwrap();
         fs::create_dir_all(home_b.join(".codex/sessions/2026/04/01")).unwrap();
 
-        let repo_a = format!("{}/work/demo", home_a.to_string_lossy());
-        let repo_b = format!("{}/work/demo", home_b.to_string_lossy());
+        let repo_a = home_a
+            .join("work")
+            .join("demo")
+            .to_string_lossy()
+            .into_owned();
+        let repo_b = home_b
+            .join("work")
+            .join("demo")
+            .to_string_lossy()
+            .into_owned();
         let session_rel = "sessions/2026/04/01/rollout-2026-04-01T10-00-00-22222222-2222-4222-8222-222222222222.jsonl";
         let turn1_a = format!(
-            "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"22222222-2222-4222-8222-222222222222\",\"cwd\":\"{repo_a}\"}}}}\n"
+            "{}\n",
+            json!({
+                "type": "session_meta",
+                "payload": {
+                    "id": "22222222-2222-4222-8222-222222222222",
+                    "cwd": repo_a,
+                }
+            })
         );
         let turn2 =
             "{\"type\":\"response_item\",\"payload\":{\"role\":\"user\",\"content\":\"next\"}}\n";
@@ -2710,7 +2725,13 @@ mod tests {
         fs::create_dir_all(home_a.join(".claude/projects").join(&key_a).join("memory")).unwrap();
         let claude_session_rel = format!("projects/{key_a}/{claude_sid}.jsonl");
         let claude_turn = format!(
-            "{{\"type\":\"user\",\"sessionId\":\"{claude_sid}\",\"cwd\":\"{repo_a}\",\"message\":{{\"role\":\"user\",\"content\":\"hi\"}}}}\n"
+            "{}\n",
+            json!({
+                "type": "user",
+                "sessionId": claude_sid,
+                "cwd": repo_a,
+                "message": { "role": "user", "content": "hi" }
+            })
         );
         fs::write(
             home_a.join(".claude").join(&claude_session_rel),
@@ -2754,11 +2775,12 @@ mod tests {
 
         // Codex session on Bob has Bob's cwd
         let bob_codex = fs::read_to_string(home_b.join(".codex").join(session_rel)).unwrap();
-        assert!(
-            bob_codex.contains(&repo_b),
-            "expected {repo_b} in {bob_codex}"
+        let bob_codex_json: Value =
+            serde_json::from_str(bob_codex.lines().next().unwrap()).unwrap();
+        assert_eq!(
+            bob_codex_json["payload"]["cwd"].as_str(),
+            Some(repo_b.as_str())
         );
-        assert!(!bob_codex.contains(&repo_a));
 
         // Claude session and memory landed under Bob's encoded project directory with Bob's cwd
         let bob_claude_session = home_b
@@ -2766,9 +2788,10 @@ mod tests {
             .join(&key_b)
             .join(format!("{claude_sid}.jsonl"));
         assert!(bob_claude_session.is_file());
-        assert!(fs::read_to_string(&bob_claude_session)
-            .unwrap()
-            .contains(&repo_b));
+        let bob_claude_text = fs::read_to_string(&bob_claude_session).unwrap();
+        let bob_claude_json: Value =
+            serde_json::from_str(bob_claude_text.lines().next().unwrap()).unwrap();
+        assert_eq!(bob_claude_json["cwd"].as_str(), Some(repo_b.as_str()));
         assert!(home_b
             .join(".claude/projects")
             .join(&key_b)
@@ -2795,7 +2818,12 @@ mod tests {
         assert_eq!(pull_b2.pulled_updated, 1);
         assert!(pull_b2.conflicts.is_empty());
         let bob_codex2 = fs::read_to_string(home_b.join(".codex").join(session_rel)).unwrap();
-        assert!(bob_codex2.contains(&repo_b));
+        let bob_codex2_json: Value =
+            serde_json::from_str(bob_codex2.lines().next().unwrap()).unwrap();
+        assert_eq!(
+            bob_codex2_json["payload"]["cwd"].as_str(),
+            Some(repo_b.as_str())
+        );
         assert!(bob_codex2.contains("next"));
     }
 
@@ -2883,11 +2911,36 @@ mod tests {
         fs::create_dir_all(home_a.join(".codex/sessions/2026/04/01")).unwrap();
         fs::create_dir_all(home_b.join(".codex/sessions/2026/04/01")).unwrap();
 
-        let remote_root = format!("{}/company-monorepo", home_a.to_string_lossy());
-        let local_root = format!("{}/personal/code", home_b.to_string_lossy());
+        let remote_root = home_a
+            .join("company-monorepo")
+            .to_string_lossy()
+            .into_owned();
+        let local_root = home_b
+            .join("personal")
+            .join("code")
+            .to_string_lossy()
+            .into_owned();
+        let remote_app = home_a
+            .join("company-monorepo")
+            .join("app")
+            .to_string_lossy()
+            .into_owned();
+        let local_app = home_b
+            .join("personal")
+            .join("code")
+            .join("app")
+            .to_string_lossy()
+            .into_owned();
         let session_rel = "sessions/2026/04/01/rollout-2026-04-01T10-00-00-55555555-5555-4555-8555-555555555555.jsonl";
         let turn = format!(
-            "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"55555555-5555-4555-8555-555555555555\",\"cwd\":\"{remote_root}/app\"}}}}\n"
+            "{}\n",
+            json!({
+                "type": "session_meta",
+                "payload": {
+                    "id": "55555555-5555-4555-8555-555555555555",
+                    "cwd": remote_app,
+                }
+            })
         );
         fs::write(home_a.join(".codex").join(session_rel), &turn).unwrap();
 
@@ -2909,7 +2962,7 @@ mod tests {
             device_id: "home-mac".into(),
             path_mappings: vec![PathMapping {
                 remote_prefix: remote_root,
-                local_prefix: local_root.clone(),
+                local_prefix: local_root,
             }],
             ..cfg_a.clone()
         };
@@ -2919,7 +2972,8 @@ mod tests {
             run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
         assert_eq!(pull.pulled_new, 1);
         let content = fs::read_to_string(home_b.join(".codex").join(session_rel)).unwrap();
-        assert!(content.contains(&format!("{local_root}/app")));
+        let parsed: Value = serde_json::from_str(content.lines().next().unwrap()).unwrap();
+        assert_eq!(parsed["payload"]["cwd"].as_str(), Some(local_app.as_str()));
     }
 
     #[test]
