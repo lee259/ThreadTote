@@ -32,10 +32,27 @@ The [theme contract](src/shared/theme.css.ts) gives typed styles access to that 
 
 ## Window layout and actions
 
-- Keep Export and Import as the two fixed navigation entries. Settings is a separate control in the same bar. Show source agent logos in the migration checklist. Keep session sync and existing restore folders inside Import. Show a compact Settings indicator when an update is available or a restart is required. Keep receiving keys reachable from the encrypted restore flow.
+- Keep Sync, Import, and Export as fixed workbench navigation entries. Settings is a separate control in the same bar. Show source agent logos in the migration checklist. Keep incremental sync from a migration bundle and existing restore folders accessible from Import. Show a compact Settings indicator when an update is available or a restart is required. Keep receiving keys reachable from the encrypted restore flow.
 - Open Move out when the local scan finds migratable content. When all supported agents have been checked and the inventory is empty, open Move in. Keep a visible scan error and rescan action when detection fails.
 - Give each stage one primary action. Use secondary controls for choosing files, reviewing details, and revisiting the other direction.
 - The current minimum window is `720 × 560`. Check long paths, English and Chinese labels, scrollable content, and footer actions at that size. Keep the primary action reachable and any blocking reason discoverable. Keep keyboard focus visible as it moves through scrollable regions.
+
+## Shared migration workbench
+
+Use the same navigation, sidebar, scrollable main pane, and fixed action bar for Sync, Import, and Export. Keep the header focused on the current view and its controls. Place task progress and results near the top of the main pane. Keep the source and destination visible where the workflow has resolved them. Reuse the existing file selection, grouping, and detail controls where their behavior matches the task.
+
+| Phase | Interaction |
+| --- | --- |
+| Prepare | Show the current scope and prerequisites. Import starts with a bundle, Export with local selection, and Sync with a configured destination. |
+| Preview | Show the scope before writing. Import and Export use the validated migration plan. Manual Sync starts directly for additions and updates. If the operation would remove files from the sync destination, show those removals and require confirmation. Check for changes from other devices during execution. |
+| Run | Show the active operation and provide cancellation when supported. Keep the same action area and allow navigation away while a migration task is running. The task continues and its status is available when the user returns. |
+| Result | Preserve the outcome in the workbench. Distinguish files written, items left pending, conflicts, and verification failures. |
+
+Show a progress bar only when the current operation reports a bounded measurement. Label it with the operation being measured. Use an indeterminate indicator when connecting, scanning without totals, pushing a Git batch, pulling, verifying, or saving without transfer metrics. Keep prepared files distinct from confirmed pushes. Preserve confirmed progress across phase changes and cancellation. For a synchronized folder, describe local writes as such because the cloud provider manages replication.
+
+Keep task status in a compact row with the detail action at the end. During a run, keep the action in place as progress events change. Open details in a popover so the file list keeps its position.
+
+File-level sync stores files over 64 MiB as verified parts, up to 256 MiB per source file. Show pending chunked sync for those files and an explicit size-limit status above that ceiling. Receivers must support chunked sync and verify the complete file before applying it.
 
 ## Move out
 

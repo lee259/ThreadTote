@@ -1,10 +1,12 @@
+import { WorkbenchTask } from "../shared/WorkbenchTask";
+import { WorkbenchFooter, WorkbenchLayout, WorkbenchRoute } from "../shared/Workbench";
 import { inlineNote, pill, surfaceIcon } from "../shared/appearance.css";
 import * as styles from "./RestoreView.css";
 import { ClaudeProfile, ConfigurationPanel, LinkedCheckout, ReferenceList } from "./RestoreDetails";
 import { CopyCommand, MemoryPanel, SessionVerificationPanel, VerificationList } from "./RestoreVerification";
 import { DependencyPanel } from "./DependencyPanel";
 import { useLanguage } from "../i18n/i18n";
-import { Button, Progress } from "@mantine/core";
+import { Button } from "@mantine/core";
 import { type ReactNode, useEffect, useRef } from "react";
 import { ProviderRestoreList } from "./ProviderRestoreList";
 import { RestoreSetup } from "./RestoreSetup";
@@ -31,7 +33,7 @@ export interface RestoreViewProps {
   bundleEncrypted: boolean;
   dragging: boolean;
   restorePreview?: RestoreReport;
-  restoreOperation?: { progress?: RestoreProgress };
+  restoreOperation?: { progress?: RestoreProgress; previewing: boolean };
   restoreError?: string;
   restored?: RestoreReport;
   configuration?: ConfigurationPlan;
@@ -121,24 +123,14 @@ export function RestoreView({
 
   return (
     <section className="view-shell" aria-label={t("Restore bundle")}>
-      <div className={workbench.workbench}>
+      <WorkbenchLayout>
         <div className={workbench.sidebar}>
           {modeNav}
           <aside className={styles.sidebarContent} aria-label={t(restorePreview ? "Restore folder" : "Restore tools")}>
-            {report && (
-              <dl className={styles.previewRoute}>
-                {paths.bundle && (
-                  <div className={styles.routeItem}>
-                    <dt>{t("Migration bundle")}</dt>
-                    <dd className={styles.routeValue} title={paths.bundle}>{pathName(paths.bundle)}</dd>
-                  </div>
-                )}
-                <div className={styles.routeItem}>
-                  <dt>{t("Restore folder")}</dt>
-                  <dd className={styles.routeValue + " mono"}>{report.destination}</dd>
-                </div>
-              </dl>
-            )}
+            {(report || restoreOperation) && <WorkbenchRoute
+              source={{ label: t("Migration bundle"), value: pathName(paths.bundle), path: true }}
+              destination={{ label: t("Restore folder"), value: report?.destination ?? paths.destination, path: true }}
+            />}
             {!restorePreview && (
               <div>
                 <div className={workbench.sectionLabel}>{t("Restore tools")}</div>
@@ -191,7 +183,7 @@ export function RestoreView({
           </header>
           <div className={styles.body}>
             {restoreOperation ? (
-              <RestoreProgressPanel progress={restoreOperation.progress} />
+              <RestoreProgressPanel {...restoreOperation} />
             ) : !restored && !restorePreview && (
               <div className={styles.content}>
                 <RestoreSetup
@@ -262,7 +254,12 @@ export function RestoreView({
                   </>}
               </div>
             ) : restored ? (
-              <div className={styles.content}>
+              <div>
+                <WorkbenchTask label={t("Files restored")} tone="success"
+                  meta={t("Files: {0}", restored.providers
+                    ? restored.providers.reduce((count, provider) => count + provider.selected_files.length, 0)
+                    : restored.selected_files.length)} />
+                <div className={styles.content}>
                   {restored.providers ? (
                     <ProviderRestoreList providers={restored.providers} disabled={disabled} onOpen={onOpenProvider} />
                   ) : <>
@@ -372,14 +369,14 @@ export function RestoreView({
                     </section>
                   )}
                   </>}
+                </div>
               </div>
             ) : null}
           </div>
         </div>
-      </div>
+      </WorkbenchLayout>
       {(!restored || needsVerification) && (
-        <footer className="stage-footer">
-          <div className={workbench.footerContent}>
+        <WorkbenchFooter>
               {restorePreview
                 ? <Button size="compact-sm" variant="subtle" disabled={disabled} onClick={onReset}>{t("Edit restore settings")}</Button>
                 : <span className={stage.metadata}>{needsVerification
@@ -402,14 +399,13 @@ export function RestoreView({
                   <Button rightSection={<IconArrowRight size={15} />} disabled={disabled} onClick={onPickBundle}>{t("Choose file")}</Button>
                 )}
               </div>
-          </div>
-        </footer>
+      </WorkbenchFooter>
       )}
     </section>
   );
 }
 
-function RestoreProgressPanel({ progress }: { progress?: RestoreProgress }) {
+function RestoreProgressPanel({ progress, previewing }: NonNullable<RestoreViewProps["restoreOperation"]>) {
   const { t } = useLanguage();
   let label: string;
   switch (progress?.phase) {
@@ -420,26 +416,6 @@ function RestoreProgressPanel({ progress }: { progress?: RestoreProgress }) {
     default: label = t("Opening the migration bundle…");
   }
   const percent = progress && "percent" in progress ? progress.percent : undefined;
-  return (
-    <div className={styles.content}>
-      <div className={styles.progressStatus}>
-        <span role="status">{label}</span>
-        {percent !== undefined && <span aria-hidden="true">{percent}%</span>}
-      </div>
-      <Progress.Root
-        size={6}
-        transitionDuration={0}
-        role="progressbar"
-        aria-label={label}
-        aria-valuenow={percent}
-        classNames={{ root: styles.progressTrack, section: styles.progressFill }}
-      >
-        <Progress.Section
-          value={percent ?? 100}
-          animated={percent === undefined}
-          withAria={false}
-        />
-      </Progress.Root>
-    </div>
-  );
+  return <WorkbenchTask label={label} running percent={percent}
+    meta={previewing ? t("Preparing the restore preview…") : undefined} />;
 }

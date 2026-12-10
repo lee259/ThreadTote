@@ -69,12 +69,21 @@ threadtote auto-sync test
 
 # 2. Run incremental push & pull now
 threadtote auto-sync run
+# Inspect sync files or push only the Agent files in an export-set selection
+threadtote auto-sync status --files
+threadtote auto-sync push-selection --selection selections.json
+
+# Remote copies are retained until you confirm the removal preview
+threadtote auto-sync preview-removals
+threadtote auto-sync run --push-only --apply-removals PLAN_ID
 
 # 3. Optional: install native OS background schedule + Agent Stop hooks
 threadtote auto-sync scheduler install
 threadtote auto-sync install-codex-hook
 threadtote auto-sync install-claude-hook
 ```
+
+Files over 64 MiB are synced in parts up to a source size of 256 MiB. Upgrade both devices to a build that supports chunked sync before receiving these files.
 
 For scripts, use `threadtote inventory`, `threadtote export` / `threadtote restore` (preview first, then `--apply PLAN_ID`), and `threadtote verify RESTORED_FOLDER`. All commands output JSON. [Copyable CLI examples](docs/user-guide.md#cli-quick-start) · [Build from source](docs/user-guide.md#build-from-source)
 

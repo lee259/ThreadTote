@@ -22,6 +22,42 @@ struct PendingBundle(Mutex<Option<PathBuf>>);
 #[derive(Default)]
 struct ExportPreviewCancel(Mutex<Option<Arc<AtomicBool>>>);
 
+#[derive(Default)]
+pub(crate) struct AutoSyncCancel(Mutex<Option<(String, Arc<AtomicBool>)>>);
+
+impl AutoSyncCancel {
+    pub(crate) fn begin(&self, run_id: &str) -> Arc<AtomicBool> {
+        let token = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = Some((run_id.to_owned(), Arc::clone(&token)));
+        }
+        token
+    }
+
+    fn cancel(&self, run_id: Option<&str>) -> Result<(), String> {
+        let guard = self.0.lock().map_err(|error| error.to_string())?;
+        let Some((_, token)) = guard
+            .as_ref()
+            .filter(|(active_id, _)| run_id.is_none_or(|id| id == active_id))
+        else {
+            return Err("This sync task is no longer active.".into());
+        };
+        token.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub(crate) fn end(&self, run_id: &str) {
+        if let Ok(mut guard) = self.0.lock() {
+            if guard
+                .as_ref()
+                .is_some_and(|(active_id, _)| active_id == run_id)
+            {
+                *guard = None;
+            }
+        }
+    }
+}
+
 impl ExportPreviewCancel {
     fn begin(&self) -> Arc<AtomicBool> {
         let token = Arc::new(AtomicBool::new(false));
@@ -380,6 +416,7 @@ async fn get_auto_sync_config(app: AppHandle) -> Result<Value, String> {
     Ok(serde_json::json!({
         "config_path": auto_sync::config_path(&home),
         "config": config,
+        "icloud_folder": auto_sync::detect_icloud_sync_folder(&home),
     }))
 }
 
@@ -399,28 +436,135 @@ async fn save_auto_sync_config(
 }
 
 #[tauri::command]
-async fn run_auto_sync(
+fn cancel_auto_sync(
+    cancel_state: State<'_, AutoSyncCancel>,
+    run_id: Option<String>,
+) -> Result<(), String> {
+    cancel_state.cancel(run_id.as_deref())
+}
+
+#[tauri::command]
+async fn push_selection_to_remote(
     app: AppHandle,
-    direction: Option<auto_sync::SyncDirection>,
+    cancel_state: State<'_, AutoSyncCancel>,
+    selections: Vec<Selection>,
+    run_id: Option<String>,
 ) -> Result<Value, String> {
+    let Some(guard) = desktop_tray::try_acquire_sync_guard(&app, "export", run_id) else {
+        return Err("Another ThreadTote sync is already running for this destination.".into());
+    };
     let home = app.path().home_dir().map_err(|error| error.to_string())?;
     let roots = Roots::new(&home);
-    let dir = direction.unwrap_or(auto_sync::SyncDirection::Both);
+    let cancel = cancel_state.begin(guard.run_id());
+    let events = guard.events();
+    let progress = events.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let config = auto_sync::load_config(&home)?;
-        let report = auto_sync::run_auto_sync(&home, roots, &config, dir)?;
-        serde_json::to_value(report).map_err(|error| error.to_string())
+        auto_sync::push_selection_with_controls(
+            &home,
+            roots,
+            &config,
+            &selections,
+            &cancel,
+            &mut |update| progress.emit(update),
+        )
     })
     .await
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| error.to_string())
+    .and_then(|result| result);
+    events.finish(&result);
     match &result {
         Ok(_) => app.state::<desktop_tray::TrayState>().set_last_error(None),
+        Err(error) if error == "Sync cancelled." => {}
         Err(error) => app
             .state::<desktop_tray::TrayState>()
             .set_last_error(Some(error.clone())),
     }
     desktop_tray::refresh_tray_menu(&app);
-    result
+    result.and_then(|report| serde_json::to_value(report).map_err(|error| error.to_string()))
+}
+
+#[tauri::command]
+async fn run_auto_sync(
+    app: AppHandle,
+    cancel_state: State<'_, AutoSyncCancel>,
+    direction: Option<auto_sync::SyncDirection>,
+    approved_plan: Option<String>,
+    run_id: Option<String>,
+) -> Result<Value, String> {
+    execute_auto_sync(app, cancel_state, direction, approved_plan, run_id, false).await
+}
+
+#[tauri::command]
+async fn run_workbench_sync(
+    app: AppHandle,
+    cancel_state: State<'_, AutoSyncCancel>,
+    approved_removals: Option<String>,
+    run_id: String,
+) -> Result<Value, String> {
+    execute_auto_sync(
+        app,
+        cancel_state,
+        None,
+        approved_removals,
+        Some(run_id),
+        true,
+    )
+    .await
+}
+
+async fn execute_auto_sync(
+    app: AppHandle,
+    cancel_state: State<'_, AutoSyncCancel>,
+    direction: Option<auto_sync::SyncDirection>,
+    approved_plan: Option<String>,
+    run_id: Option<String>,
+    review_removals: bool,
+) -> Result<Value, String> {
+    let Some(guard) = desktop_tray::try_acquire_sync_guard(&app, "manual", run_id) else {
+        return Err("Another ThreadTote sync is already running for this destination.".into());
+    };
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let roots = Roots::new(&home);
+    let dir = direction.unwrap_or(auto_sync::SyncDirection::Both);
+    let cancel = cancel_state.begin(guard.run_id());
+    let events = guard.events();
+    let progress = events.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let config = auto_sync::load_config(&home)?;
+        if review_removals {
+            return auto_sync::run_workbench_sync(
+                &home,
+                roots,
+                &config,
+                approved_plan.as_deref(),
+                &cancel,
+                &mut |update| progress.emit(update),
+            );
+        }
+        auto_sync::run_auto_sync_with_plan(
+            &home,
+            roots,
+            &config,
+            dir,
+            approved_plan.as_deref(),
+            &cancel,
+            &mut |update| progress.emit(update),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())
+    .and_then(|result| result);
+    events.finish(&result);
+    match &result {
+        Ok(_) => app.state::<desktop_tray::TrayState>().set_last_error(None),
+        Err(error) if error == "Sync cancelled." => {}
+        Err(error) => app
+            .state::<desktop_tray::TrayState>()
+            .set_last_error(Some(error.clone())),
+    }
+    desktop_tray::refresh_tray_menu(&app);
+    result.and_then(|report| serde_json::to_value(report).map_err(|error| error.to_string()))
 }
 
 #[tauri::command]
@@ -522,6 +666,29 @@ async fn resolve_auto_sync_conflict(
 }
 
 #[tauri::command]
+async fn get_auto_sync_status(
+    app: AppHandle,
+    preview: Option<bool>,
+    removals_only: Option<bool>,
+) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let roots = Roots::new(&home);
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = auto_sync::load_config(&home)?;
+        let snapshot = if removals_only.unwrap_or(false) {
+            auto_sync::preview_sync_removals(roots, &config)?
+        } else if preview.unwrap_or(false) {
+            auto_sync::preview_auto_sync(&home, roots, &config)?
+        } else {
+            auto_sync::inspect_auto_sync_status(&home, roots, &config)?
+        };
+        serde_json::to_value(snapshot).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 async fn get_auto_sync_scheduler(app: AppHandle) -> Result<Value, String> {
     let home = app.path().home_dir().map_err(|error| error.to_string())?;
     let status = auto_sync::scheduler_status(&home);
@@ -589,6 +756,7 @@ fn main() {
         .manage(desktop_tray::TrayState::default())
         .manage(PendingBundle::default())
         .manage(ExportPreviewCancel::default())
+        .manage(AutoSyncCancel::default())
         .setup(|app| {
             let handle = app.handle();
             let _ = desktop_tray::setup_tray(handle);
@@ -640,7 +808,11 @@ fn main() {
             get_hook_logs,
             get_auto_sync_config,
             save_auto_sync_config,
+            get_auto_sync_status,
             run_auto_sync,
+            run_workbench_sync,
+            push_selection_to_remote,
+            cancel_auto_sync,
             install_claude_sync_hook,
             install_codex_sync_hook,
             test_auto_sync_connection,

@@ -959,15 +959,31 @@ pub fn preview_export_cancellable(
                             None
                         };
                         let mut metadata = Vec::new();
-                        let entry = export_entry(
-                            file,
-                            name,
-                            String::new(),
-                            &mut io::sink(),
-                            relative
-                                .filter(|r| !r.ends_with(".jsonl.zst"))
-                                .map(|_| &mut metadata),
-                        )?;
+                        let mut attempts = 0usize;
+                        let entry = loop {
+                            metadata.clear();
+                            match export_entry(
+                                file,
+                                name,
+                                String::new(),
+                                &mut io::sink(),
+                                relative
+                                    .filter(|r| !r.ends_with(".jsonl.zst"))
+                                    .map(|_| &mut metadata),
+                            ) {
+                                Ok(entry) => break entry,
+                                Err(err)
+                                    if attempts < 3
+                                        && err.to_string().starts_with(
+                                            "The source file changed during export:",
+                                        ) =>
+                                {
+                                    attempts += 1;
+                                    std::thread::sleep(std::time::Duration::from_millis(80));
+                                }
+                                Err(err) => return Err(err),
+                            }
+                        };
                         let mut session_info = None;
                         if let Some(relative) = relative {
                             let (id, cwd) = if relative.ends_with(".jsonl.zst") {

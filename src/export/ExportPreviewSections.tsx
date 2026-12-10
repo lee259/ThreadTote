@@ -4,6 +4,7 @@ import { pill } from "../shared/appearance.css";
 import { pathName } from "../shared/format";
 import {
   IconBrain,
+  IconCheck,
   IconChevronDown,
   IconChevronRight,
   IconFileText,
@@ -14,7 +15,7 @@ import {
   IconSliders,
   IconSparkles,
 } from "../shared/icons";
-import type { ExportPreview } from "../tauri/protocol";
+import type { Agent, AutoSyncProgress, ExportPreview } from "../tauri/protocol";
 import * as previewStyles from "./ExportPreviewPanel.css";
 
 export interface NormalizedWorkspace {
@@ -160,7 +161,19 @@ export function PreviewFileGroup({
   );
 }
 
-export function CategorizedFilesCard({ paths }: { paths: string[] }) {
+export function CategorizedFilesCard({
+  paths,
+  agent,
+  syncingRemote,
+  remoteSyncProgress,
+  remoteSyncDone,
+}: {
+  paths: string[];
+  agent?: Agent;
+  syncingRemote?: boolean;
+  remoteSyncProgress?: AutoSyncProgress;
+  remoteSyncDone?: boolean;
+}) {
   const { t } = useLanguage();
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   if (!paths.length) return null;
@@ -173,6 +186,7 @@ export function CategorizedFilesCard({ paths }: { paths: string[] }) {
     grouped.set(key, list);
   }
   const activeGroups = fileGroupMeta.filter(meta => (grouped.get(meta.key)?.length ?? 0) > 0);
+  const categoryMap = remoteSyncProgress?.category_progress;
 
   return (
     <section className={previewStyles.card} aria-label={t("Explicitly selected files")}>
@@ -187,6 +201,19 @@ export function CategorizedFilesCard({ paths }: { paths: string[] }) {
           const items = grouped.get(group.key) ?? [];
           const defaultOpen = activeGroups.length === 1 && items.length <= 4;
           const isOpen = openGroups[group.key] ?? defaultOpen;
+          const catProgress = agent && categoryMap ? categoryMap[`${agent}/${group.key}`] : undefined;
+          const isActiveCategory = Boolean(
+            syncingRemote
+            && remoteSyncProgress?.current_agent === agent
+            && remoteSyncProgress?.current_category === group.key,
+          );
+          const isDoneCategory = Boolean(
+            (remoteSyncDone && !syncingRemote)
+            || (syncingRemote && catProgress && catProgress.total > 0 && catProgress.done >= catProgress.total),
+          );
+          const showLiveBadge = Boolean(
+            agent && group.key !== "other" && (syncingRemote || remoteSyncDone),
+          );
           return (
             <div key={group.key} className={previewStyles.categoryRow}>
               <div className={previewStyles.categoryHead} data-open={isOpen || undefined}>
@@ -200,6 +227,20 @@ export function CategorizedFilesCard({ paths }: { paths: string[] }) {
                   {group.icon}
                   <span>{t(group.label)}</span>
                   <span className={`${pill()} tabular`}>{items.length}</span>
+                  {showLiveBadge && (
+                    isDoneCategory ? (
+                      <span className={previewStyles.syncBadge} data-state="done">
+                        <IconCheck size={11} />
+                        <span>{t("Synced")}</span>
+                      </span>
+                    ) : isActiveCategory || (catProgress && catProgress.done > 0) ? (
+                      <span className={`${previewStyles.syncBadge} tabular`} data-state="active">
+                        {catProgress ? `${catProgress.done}/${catProgress.total}` : t("Syncing…")}
+                      </span>
+                    ) : syncingRemote ? (
+                      <span className={previewStyles.syncBadge}>{t("Waiting")}</span>
+                    ) : null
+                  )}
                 </button>
               </div>
               {isOpen && (
@@ -222,7 +263,7 @@ export function CategorizedFilesCard({ paths }: { paths: string[] }) {
 export function WorkspaceRow({ workspace }: { workspace: NormalizedWorkspace }) {
   const { t } = useLanguage();
   const [showTracked, setShowTracked] = useState(false);
-  const [showChanges, setShowChanges] = useState(workspace.changes.length > 0 && workspace.changes.length <= 6);
+  const [showChanges, setShowChanges] = useState(false);
 
   return (
     <div className={previewStyles.workspaceItem}>

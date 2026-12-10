@@ -28,7 +28,7 @@ interface RestoredState {
 
 type RestorePhase =
   | { status: "editing" }
-  | { status: "running"; progress?: RestoreProgress }
+  | { status: "running"; progress?: RestoreProgress; previewing: boolean }
   | { status: "preview"; report: RestoreReport; request: RestoreRequest }
   | { status: "failed"; message: string }
   | RestoredState;
@@ -93,13 +93,14 @@ export function useRestoreFlow({
 
   async function requestRestore(request: RestoreRequest, plan?: string) {
     let active = true;
-    setPhase({ status: "running" });
+    const previewing = plan === undefined;
+    setPhase({ status: "running", previewing });
     try {
       return await desktop.restore(
         request.bundle, request.identity, request.destination, plan,
         request.project || Object.keys(request.links).length ? request.links : undefined,
         request.project || undefined,
-        progress => { if (active) setPhase({ status: "running", progress }); },
+        progress => { if (active) setPhase({ status: "running", progress, previewing }); },
       );
     } finally {
       active = false;
@@ -181,7 +182,7 @@ export function useRestoreFlow({
       showRestored(await desktop.loadRestoreReport(destination), restoredReport);
     }),
     onBackToCombined: combinedReport ? () => showRestored(combinedReport) : undefined,
-    onPreview: () => void work(t("Checking the bundle…"), () => preview(relinks), { onError: fail }),
+    onPreview: () => void work(t("Checking the bundle…"), () => preview(relinks), { onError: fail, allowNavigation: true }),
     onRelink: reference => void work(t("Waiting for a location…"), async () => {
       const path = await desktop.pick("reference");
       if (!path) return;
@@ -193,7 +194,7 @@ export function useRestoreFlow({
       if (phase.status !== "preview") return;
       void work(t("Restoring the workspace…"), async () => {
         showRestored(await requestRestore(phase.request, phase.report.plan_id));
-      }, { onError: fail });
+      }, { onError: fail, allowNavigation: true });
     },
     onOpenProject: index => {
       if (!restored) return;

@@ -3,7 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { AutoSyncConfig, AutoSyncConfigResponse, AutoSyncReport, AutostartStatus, HookLogsResponse, HookRule, HookRunRecord, HooksConfigResponse, ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, MenuAction, Pick, RestoreProgress, RestoreReport, SavedBundle, SessionVerification, SyncReport, UpdateDownloadProgress, UpdateStatus } from "./protocol";
+import type { AutoSyncConfig, AutoSyncConfigResponse, AutoSyncProgress, AutoSyncReport, AutoSyncStatusSnapshot, AutostartStatus, HookLogsResponse, HookRule, HookRunRecord, HooksConfigResponse, ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, MenuAction, Pick, RestoreProgress, RestoreReport, SavedBundle, SessionVerification, SyncReport, UpdateDownloadProgress, UpdateStatus } from "./protocol";
 
 const t = (message: string) => translate(currentLanguage(), message);
 const pickers: Record<Pick, () => Promise<string | null>> = {
@@ -88,7 +88,11 @@ export const desktop: Desktop = {
   getHookLogs: limit => invoke<HookLogsResponse>("get_hook_logs", { limit }),
   getAutoSyncConfig: () => invoke<AutoSyncConfigResponse>("get_auto_sync_config"),
   saveAutoSyncConfig: config => invoke<AutoSyncConfigResponse>("save_auto_sync_config", { config }),
-  runAutoSync: direction => invoke<AutoSyncReport>("run_auto_sync", { direction }),
+  getAutoSyncStatus: (preview, removalsOnly) => invoke<AutoSyncStatusSnapshot>("get_auto_sync_status", { preview, removalsOnly }),
+  runWorkbenchSync: (approvedRemovals, runId) => invoke<AutoSyncReport>("run_workbench_sync", { approvedRemovals, runId }),
+  runAutoSync: (direction, approvedPlan, runId) => invoke<AutoSyncReport>("run_auto_sync", { direction, approvedPlan, runId }),
+  pushSelectionToRemote: (selections, runId) => invoke<AutoSyncReport>("push_selection_to_remote", { selections, runId }),
+  cancelAutoSync: runId => invoke<void>("cancel_auto_sync", { runId }),
   installClaudeSyncHook: options => invoke<{ settings_path: string; installed: boolean }>("install_claude_sync_hook", options ?? {}),
   installCodexSyncHook: options => invoke<{ settings_path: string; installed: boolean }>("install_codex_sync_hook", options ?? {}),
   testAutoSyncConnection: config => invoke("test_auto_sync_connection", { config }),
@@ -106,6 +110,9 @@ export const desktop: Desktop = {
   getAutostartStatus: () => invoke<AutostartStatus>("get_autostart_status"),
   setAutostartEnabled: enabled => invoke<AutostartStatus>("set_autostart_enabled", { enabled }),
   onAutoSyncCompleted: handler => listen<AutoSyncReport>("auto-sync-completed", event => {
+    handler(event.payload);
+  }),
+  onAutoSyncProgress: handler => listen<AutoSyncProgress>("auto-sync-progress", event => {
     handler(event.payload);
   }),
 };

@@ -1,6 +1,6 @@
 ---
 name: threadtote
-description: Guide interactive ThreadTote migration for Codex and Claude Code. Use when someone wants to export, import, or sync an agent environment from a terminal, or automate a migration with ThreadTote.
+description: Use ThreadTote to migrate Codex and Claude Code with bundles or sync them across devices through private Git or a shared folder. Covers terminal workflows, pull-only runs, and reviewed remote removals.
 ---
 
 # ThreadTote
@@ -40,3 +40,13 @@ If the user wants to continue in ThreadTote Desktop on the current Mac, run `thr
 ## Sync later history
 
 Use the existing restore folder and a new bundle. Run `threadtote sync BUNDLE --dest RESTORE_FOLDER` and summarize what will be added or advanced, which sessions are unchanged, and any conflicts. Ask the user to close Codex sessions using that folder before applying. Repeat the command with the exact `--apply PLAN_ID` returned as `plan_id` when authorized. If the plan expires, preview again and surface any change to the write scope before applying. Use `--identity` in both steps for encrypted bundles, and report verification failures from the returned JSON.
+
+
+## Sync across devices
+
+Use `threadtote auto-sync` for an ongoing Git or shared-folder sync. Use `threadtote sync BUNDLE --dest RESTORE_FOLDER` for a new bundle arriving at an existing Codex restore folder.
+
+1. Configure both devices with the same private Git repository and branch or the same shared folder. Choose a distinct `--device` on each. For Git, use `threadtote auto-sync init --transport git --repo REPOSITORY --branch BRANCH --device DEVICE_ID`. For a shared folder, use `--transport folder --folder PATH --device DEVICE_ID`. Set `--identity LOCAL_KEY_PATH` on a receiver when the source uses age encryption. Use `auto-sync test` to verify the connection.
+2. Run `auto-sync status --files` to inspect pending changes. Use `auto-sync run` for both directions, `--pull-only` for receiving without pushing, or `--push-only` for sending without pulling. To push only selected files, use `auto-sync push-selection --selection SELECTIONS.json` with the same provider selection schema as `export-set` (for example, `[{"agent":"codex","sessions":[],"artifacts":[],"skills":[],"guidance":true,"projectFiles":[]}]` selects Codex instructions). Selected pushes cover syncable agent files such as sessions and skills. Git workspaces and extra project files travel in bundles.
+3. Regular runs, Hooks, and scheduled jobs preserve remote files awaiting removal. Read `pending_removals` from the report. When the user wants to remove remote copies, use `auto-sync preview-removals`, show the listed paths and destination, then pass its exact `plan_id` to `auto-sync run --push-only --apply-removals PLAN_ID` after approval. For a stale plan, get a fresh preview and confirm any changes before applying.
+4. Report actual pushes, pulls, deferred removals, and conflicts separately. Use `auto-sync history` for pending conflicts. Check `auto-sync resolve --help` and confirm which version the user wants to retain before resolving a conflict.

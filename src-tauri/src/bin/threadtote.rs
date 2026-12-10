@@ -187,7 +187,18 @@ enum HooksCommand {
 #[derive(Subcommand)]
 enum AutoSyncCommand {
     /// Show the current auto-sync configuration and paths.
-    Status,
+    Status {
+        /// Include the file-level sync snapshot.
+        #[arg(long)]
+        files: bool,
+    },
+    /// Review remote removals without changing the sync destination.
+    PreviewRemovals,
+    /// Push the files selected in an export-set JSON document.
+    PushSelection {
+        #[arg(long, value_name = "JSON_PATH")]
+        selection: PathBuf,
+    },
     /// Configure private Git repository or shared folder auto-sync.
     Init {
         /// Transport backend: git or folder.
@@ -227,6 +238,9 @@ enum AutoSyncCommand {
         push_only: bool,
         #[arg(long, conflicts_with = "push_only")]
         pull_only: bool,
+        /// Apply the exact plan ID from auto-sync preview-removals.
+        #[arg(long, value_name = "PLAN_ID", conflicts_with = "pull_only")]
+        apply_removals: Option<String>,
     },
     /// Install or update a Claude Code hook that triggers ThreadTote sync.
     InstallClaudeHook {
@@ -525,12 +539,32 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
         Action::AutoSync { command } => {
             let home = home_dir()?;
             match command {
-                AutoSyncCommand::Status => {
+                AutoSyncCommand::Status { files } => {
                     let config = auto_sync::load_config(&home)?;
-                    Ok(json!({
+                    let mut report = json!({
                         "config_path": auto_sync::config_path(&home),
                         "config": config,
-                    }))
+                    });
+                    if files {
+                        report["snapshot"] = serde_json::to_value(
+                            auto_sync::inspect_auto_sync_status(&home, roots()?, &config)?
+                        )?;
+                    }
+                    Ok(report)
+                }
+                AutoSyncCommand::PreviewRemovals => {
+                    let config = auto_sync::load_config(&home)?;
+                    let review = auto_sync::preview_sync_removals(roots()?, &config)?;
+                    Ok(serde_json::to_value(review)?)
+                }
+                AutoSyncCommand::PushSelection { selection } => {
+                    let config = auto_sync::load_config(&home)?;
+                    let selections: Vec<Selection> = serde_json::from_reader(std::fs::File::open(selection)?)?;
+                    let report = auto_sync::push_selection_with_controls(
+                        &home, roots()?, &config, &selections,
+                        &std::sync::atomic::AtomicBool::new(false), &mut |_| {},
+                    )?;
+                    Ok(serde_json::to_value(report)?)
                 }
                 AutoSyncCommand::Init {
                     transport,
@@ -594,6 +628,7 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
                 AutoSyncCommand::Run {
                     push_only,
                     pull_only,
+                    apply_removals,
                 } => {
                     let config = auto_sync::load_config(&home)?;
                     let direction = if push_only {
@@ -603,7 +638,12 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
                     } else {
                         SyncDirection::Both
                     };
-                    let report = auto_sync::run_auto_sync(&home, roots()?, &config, direction)?;
+                    let roots = roots()?;
+                    let report = if let Some(plan) = apply_removals {
+                        auto_sync::run_auto_sync_with_removal_plan(&home, roots, &config, direction, &plan)?
+                    } else {
+                        auto_sync::run_auto_sync(&home, roots, &config, direction)?
+                    };
                     Ok(serde_json::to_value(report)?)
                 }
                 AutoSyncCommand::InstallClaudeHook {

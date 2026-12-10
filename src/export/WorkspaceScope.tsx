@@ -1,13 +1,20 @@
-import { ActionIcon, Button, Checkbox, CloseButton, TextInput, VisuallyHidden } from "@mantine/core";
+import { WorkspaceFileRow } from "./WorkspaceFileRow";
+import { SyncPreviewFiles } from "../sync/SyncPreviewFiles";
+import { WorkbenchTask } from "../shared/WorkbenchTask";
+import { RemoteSyncProgress } from "../sync/RemoteSyncProgress";
+import { WorkbenchFooter, WorkbenchLayout, WorkbenchRoute } from "../shared/Workbench";
+import { ActionIcon, Button, Checkbox, CloseButton, Switch, TextInput, VisuallyHidden } from "@mantine/core";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { agentLogos, agentName } from "../shared/agents";
+import { pill } from "../shared/appearance.css";
 import { formatSize, pathName } from "../shared/format";
 import {
-  IconArrowRight, IconBot, IconBrain, IconCommand, IconFileText, IconFolder, IconLock, IconMessage,
-  IconPaperclip, IconPlug, IconPuzzle, IconRefresh, IconSearch, IconSettings, IconShieldCheck, IconSliders, IconSparkles, IconWebhook,
+  IconArrowRight, IconBot, IconBrain, IconCheck, IconCommand, IconFileText, IconFolder, IconGitBranch, IconLock, IconMessage,
+  IconPaperclip, IconPlug, IconPuzzle, IconRefresh, IconSearch, IconSettings, IconShieldCheck, IconSliders, IconSparkles, IconSync, IconWebhook,
 } from "../shared/icons";
-import type { Agent, Dependency } from "../tauri/protocol";
+import type { Agent, AutoSyncConfig, AutoSyncItemStatus, AutoSyncStatusItem, AutoSyncProgress, AutoSyncReport, Dependency } from "../tauri/protocol";
+import * as previewStyles from "./ExportPreviewPanel.css";
 import type { ExportViewProps } from "./ExportView.types";
 import type { PreviewItem } from "./ItemPreviewModal";
 import { CATEGORIES, type CategoryKey } from "./selection";
@@ -57,6 +64,31 @@ const CATEGORY_ICONS: Record<Exclude<CategoryKey, "sessions">, typeof IconFolder
   configuration: IconSliders,
 };
 
+export interface WorkspaceSyncMode {
+  destinationLabel: string;
+  destinationKind: "git" | "folder";
+  destinationWebUrl?: string | null;
+  backgroundEnabled: boolean;
+  activity: ReactNode;
+  statusFilter: "all" | "pending" | "synced";
+  onStatusFilterChange: (next: "all" | "pending" | "synced") => void;
+  itemStatus: (agent: Agent, category: CategoryKey, path: string) => AutoSyncItemStatus | "syncing" | undefined;
+  syncing: boolean;
+  cancelling: boolean;
+  progress?: AutoSyncProgress | null;
+  confirmedPushes?: number;
+  previewing: boolean;
+  previewPending?: number;
+  previewItems?: AutoSyncStatusItem[];
+  result?: ReactNode;
+  onSyncNow: () => void;
+  onBackToSync: () => void;
+  onCancelSync: () => void;
+  onConfigure: () => void;
+  onToggleBackground: (enabled: boolean) => void;
+  onOpenRepo?: () => void;
+}
+
 export function WorkspaceScope(props: Pick<ExportViewProps,
   "agentScopes" | "includedAgents" | "disabled" | "scanning" | "canExport" |
   "onToggleAgent" | "onToggleFile" | "onBatchToggleFiles" | "onToggleWorkspace" | "missingBundleWorkspaces" | "exportHeading" |
@@ -68,6 +100,17 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   needsKey: boolean;
   encryption: ReactNode;
   modeNav?: ReactNode;
+  task?: ReactNode;
+  onCancelTask?: () => void;
+  syncMode?: WorkspaceSyncMode;
+  remoteConfig?: AutoSyncConfig | null;
+  lastRemoteSyncReport?: AutoSyncReport;
+  syncingRemote?: boolean;
+  remoteSyncCancelling?: boolean;
+  remoteSyncProgress?: AutoSyncProgress;
+  onSyncToRemote?: () => void;
+  onOpenRemoteSetup?: () => void;
+  onCancelRemoteSync?: () => void;
   onPreviewItem: (item: PreviewItem, agent: Agent) => void;
 }) {
   const { t, language } = useLanguage();
@@ -77,8 +120,16 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
     exportHeading, onToggleAgent, onToggleWorkspace, onToggleFile, onBatchToggleFiles,
     onClearAgents, onSelectAllAgents, onWorkspacesChange, onDependenciesChange, onToggleDependency, onBatchToggleDependencies, onPickProject,
     onRemoveProject, onPickKnowledge, onRemoveKnowledge, onExtrasChange, onScan, onPreview,
-    encrypted, needsKey, encryption, modeNav, onPreviewItem,
+    encrypted, needsKey, encryption, modeNav, syncMode, lastRemoteSyncReport, task, onCancelTask,
+    syncingRemote, remoteSyncCancelling, remoteSyncProgress,
+    onCancelRemoteSync, onPreviewItem,
   } = props;
+  const isSyncPreview = syncMode?.previewPending !== undefined;
+  const effectiveSyncing = syncMode ? syncMode.syncing : Boolean(syncingRemote);
+  const effectiveCancelling = syncMode ? syncMode.cancelling : Boolean(remoteSyncCancelling);
+  const effectiveProgress = syncMode ? syncMode.progress ?? undefined : remoteSyncProgress;
+  const remoteSyncDone = Boolean(lastRemoteSyncReport && !effectiveSyncing);
+  const agentProgressMap = effectiveProgress?.agent_progress;
   const { filter, query, section, activeGroup } = scopeEditor;
   const [sectionFilters, setSectionFilters] = useState<Record<string, string>>({});
   const searchInput = useRef<HTMLInputElement>(null);
@@ -91,6 +142,8 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   const terms = term ? term.split(/\s+/) : [];
   const active = (agent: Agent) => includedAgents.includes(agent);
   const matchesTerms = (haystack: string) => terms.every(part => haystack.includes(part));
+  const visiblePending = (item: AutoSyncStatusItem) => (filter === "all" || item.agent === filter)
+    && matchesTerms(`${agentName(item.agent)} ${item.relative_path}`.toLowerCase());
   const visible = (items: ScopeItem[], groupContext = "") => items.filter(item => {
     if (filter !== "all" && item.agent !== filter) return false;
     if (!terms.length) return true;
@@ -222,6 +275,14 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
     onScopeEditorChange(previous => ({ ...previous, section: "global", activeGroup: OPTIONS_KEY }));
   }
 
+  function clearFilters() {
+    onScopeEditorChange(previous => ({ ...previous, query: "", filter: "all" }));
+    syncMode?.onStatusFilterChange("all");
+    if (currentGroup) {
+      setSectionFilters(prev => ({ ...prev, [currentGroup.key]: "all" }));
+    }
+  }
+
   function renderNavGroup(group: SidebarGroup) {
     const selectedCount = group.items.filter(item => item.selected && active(item.agent)).length;
     const isCurrent = currentGroup?.key === group.key;
@@ -255,11 +316,19 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   const activeSectionKey = hasSectionPills && currentSections.some(item => item.key === rawSectionFilter)
     ? rawSectionFilter!
     : "all";
-  const displayedItems = currentGroup
+  const sectionItems = currentGroup
     ? (activeSectionKey === "all"
       ? currentGroup.items
       : currentSections.find(item => item.key === activeSectionKey)?.items ?? currentGroup.items)
     : [];
+  const displayedItems = syncMode
+    ? sectionItems.filter(item => {
+      if (syncMode.statusFilter === "all") return true;
+      const st = syncMode.itemStatus(item.agent, item.category, item.path);
+      if (syncMode.statusFilter === "synced") return st === "synced";
+      return st !== "synced";
+    })
+    : sectionItems;
   const currentSelectable = displayedItems.filter(item => active(item.agent));
   const currentSelectedCount = currentSelectable.filter(item => item.selected).length;
   const allCurrentSelected = currentSelectable.length > 0 && currentSelectedCount === currentSelectable.length;
@@ -290,26 +359,26 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   );
 
   return (
-    <section className="view-shell" aria-label={t("Bundle export")}>
+    <section className="view-shell" aria-label={syncMode ? t("Auto-sync") : t("Bundle export")}>
       <VisuallyHidden>
-        <h1 tabIndex={-1} ref={exportHeading}>{t("Move out")}</h1>
+        <h1 tabIndex={-1} ref={exportHeading}>{syncMode ? t("Sync") : t("Move out")}</h1>
       </VisuallyHidden>
 
-      <div className={styles.workbench}>
+      <WorkbenchLayout>
         <aside className={styles.sidebar} aria-label={t("Scope groups")}>
           {modeNav}
-          <div className={styles.agentPanel} role="group" aria-label={t("Bundle scope")}>
+          <div className={styles.agentPanel} role="group" aria-label={syncMode ? t("Sync scope") : t("Bundle scope")}>
             <div className={styles.agentPanelHead}>
-              <span>{t("Bundle scope")}</span>
+              <span>{syncMode ? t("Sync scope") : t("Bundle scope")}</span>
               <div className={styles.agentPanelActions}>
-                {filteredActiveAgents.length > 0 && (
+                {!syncMode && filteredActiveAgents.length > 0 && (
                   <Button size="compact-xs" variant="subtle" color="gray" disabled={disabled}
                     onClick={() => filteredSelectedTotal > 0 ? onClearAgents(filteredActiveAgents) : onSelectAllAgents(filteredActiveAgents)}>
                     {filteredSelectedTotal > 0 ? t("Clear all") : t("Select all")}
                   </Button>
                 )}
-                <ActionIcon size="xs" variant="subtle" color="gray" disabled={disabled}
-                  aria-label={t("Rescan")} title={t("Rescan")} onClick={onScan}>
+                <ActionIcon size="xs" variant="subtle" color="gray" disabled={disabled || effectiveSyncing}
+                  aria-label={syncMode ? t("Refresh sync status") : t("Rescan")} title={syncMode ? t("Refresh sync status") : t("Rescan")} onClick={onScan}>
                   <IconRefresh size={13} />
                 </ActionIcon>
               </div>
@@ -320,13 +389,15 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
               const focused = filter === scope.agent;
               return (
                 <div key={scope.agent} className={styles.agentRow} data-active={focused || undefined}>
-                  <Checkbox
-                    size="xs"
-                    checked={included}
-                    disabled={disabled}
-                    aria-label={t("Include {0} in the bundle", name)}
-                    onChange={() => onToggleAgent(scope.agent)}
-                  />
+                  {!syncMode && (
+                    <Checkbox
+                      size="xs"
+                      checked={included}
+                      disabled={disabled}
+                      aria-label={t("Include {0} in the bundle", name)}
+                      onChange={() => onToggleAgent(scope.agent)}
+                    />
+                  )}
                   <button
                     type="button"
                     className={styles.agentFilterBtn}
@@ -339,25 +410,56 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                   >
                     <img className={styles.agentLogo} width={16} height={16} src={agentLogos[scope.agent]} alt="" />
                     <span>{name}</span>
-                    <span
-                      className={styles.agentCount}
-                      title={!showSkeleton && scope.inventory
-                        ? t(
-                          "{0} sessions · {1} workspaces · {2} other items",
-                          scope.selected.sessions.length,
-                          scope.projects.length,
-                          Math.max(0, scope.count - scope.selected.sessions.length - scope.projects.length),
-                        )
-                        : undefined}
-                    >
-                      {showSkeleton ? <span className={styles.skeletonCount} aria-hidden="true" /> : (scope.inventory ? scope.count : 0)}
-                    </span>
+                    {(() => {
+                      if (isSyncPreview) {
+                        const pending = syncMode.previewItems?.filter(item => item.agent === scope.agent).length ?? 0;
+                        return <span className={styles.agentCount}>{pending}</span>;
+                      }
+                      const agentProg = agentProgressMap?.[scope.agent];
+                      const isDone = Boolean(
+                        remoteSyncDone && included
+                        || (effectiveSyncing && agentProg && agentProg.total > 0 && agentProg.done >= agentProg.total),
+                      );
+                      const isActive = Boolean(
+                        effectiveSyncing && (effectiveProgress?.current_agent === scope.agent || (agentProg && agentProg.done > 0)),
+                      );
+                      if (isDone) {
+                        return (
+                          <span className={previewStyles.sidebarSyncDone} aria-label={t("Synced")}>
+                            <IconCheck size={13} />
+                          </span>
+                        );
+                      }
+                      if (isActive && agentProg) {
+                        return (
+                          <span className={`${previewStyles.sidebarSyncActive} tabular`}>
+                            {agentProg.done}/{agentProg.total}
+                          </span>
+                        );
+                      }
+                      return (
+                        <span
+                          className={styles.agentCount}
+                          title={!showSkeleton && scope.inventory
+                            ? t(
+                              "{0} sessions · {1} workspaces · {2} other items",
+                              scope.selected.sessions.length,
+                              scope.projects.length,
+                              Math.max(0, scope.count - scope.selected.sessions.length - scope.projects.length),
+                            )
+                            : undefined}
+                        >
+                          {showSkeleton ? <span className={styles.skeletonCount} aria-hidden="true" /> : (scope.inventory ? scope.count : 0)}
+                        </span>
+                      );
+                    })()}
                   </button>
                 </div>
               );
             })}
           </div>
 
+          {!isSyncPreview && <>
           <div className={styles.sidebarTabs} role="tablist" aria-label={t("Scope groups")}>
             <span className={styles.sidebarTabIndicator} data-tab={activeTab} aria-hidden="true" />
             <button type="button" role="tab" aria-selected={activeTab === "workspaces"}
@@ -389,7 +491,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
             ) : (
               <div className={styles.sidebarSection}>
                 {globalGroups.map(renderNavGroup)}
-                {depGroupSummaries.map(group => {
+                {!syncMode && depGroupSummaries.map(group => {
                   const isCurrent = activeDepGroup?.key === group.key;
                   const partial = group.selectedTotal > 0 && group.selectedTotal < group.total;
                   const DepIcon = group.icon;
@@ -410,19 +512,22 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                     </button>
                   );
                 })}
-                <button
-                  type="button"
-                  className={styles.navButton}
-                  data-active={showingOptions || undefined}
-                  aria-current={showingOptions ? "page" : undefined}
-                  onClick={() => selectGroup(OPTIONS_KEY)}
-                >
-                  <IconSettings size={14} className={styles.navIcon} />
-                  <span className={styles.navLabel}>{t("Options & extra files")}</span>
-                </button>
+                {!syncMode && (
+                  <button
+                    type="button"
+                    className={styles.navButton}
+                    data-active={showingOptions || undefined}
+                    aria-current={showingOptions ? "page" : undefined}
+                    onClick={() => selectGroup(OPTIONS_KEY)}
+                  >
+                    <IconSettings size={14} className={styles.navIcon} />
+                    <span className={styles.navLabel}>{t("Options & extra files")}</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
+          </>}
         </aside>
 
         <div className={styles.scopeMain}>
@@ -437,7 +542,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                 ) : (
                   <>
                     <h2 className={styles.mainTitle}>
-                      {showingOptions ? t("Options & extra files")
+                      {isSyncPreview ? t("Pending remote removals") : showingOptions ? t("Options & extra files")
                         : activeDepGroup ? t(activeDepGroup.label)
                           : currentGroup?.label ?? t("No matching content")}
                     </h2>
@@ -451,7 +556,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                         {t(activeDepGroup.description)}
                       </p>
                     )}
-                    {!showingCustomPanel && currentGroup?.sublabel && (
+                    {!isSyncPreview && !showingCustomPanel && currentGroup?.sublabel && (
                       <p className={currentGroup.workspace ? `${styles.mainPath} mono` : styles.mainPath} title={currentGroup.sublabel}>{currentGroup.sublabel}</p>
                     )}
                   </>
@@ -480,7 +585,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                       </Button>
                     )}
                   </>
-                ) : !showingCustomPanel && currentGroup && (
+                ) : !syncMode && !showingCustomPanel && currentGroup && (
                   <>
                     <span className={`${stage.metadata} tabular`}>{t("{0} selected", currentSelectedCount)}</span>
                     {currentSelectable.length > 0 && (
@@ -493,10 +598,15 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                     )}
                   </>
                 ))}
+                {syncMode && syncMode.destinationWebUrl && syncMode.onOpenRepo && (
+                  <Button size="compact-xs" variant="subtle" onClick={syncMode.onOpenRepo}>
+                    {t("Open repo ↗")}
+                  </Button>
+                )}
                 {!showingOptions && searchControl}
               </div>
             </div>
-            {!showSkeleton && !showingCustomPanel && currentGroup?.workspace && (
+            {!syncMode && !showSkeleton && !showingCustomPanel && currentGroup?.workspace && (
               <div className={styles.workspaceBar}>
                 <Checkbox
                   size="xs"
@@ -510,36 +620,95 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                 <span className={stage.metadata}>{t("Includes the current commit and its reachable history.")}</span>
               </div>
             )}
-            {!showSkeleton && !showingCustomPanel && currentGroup && hasSectionPills && (
-              <div className={styles.sectionPills} role="group" aria-label={t("Scope groups")}>
-                <button
-                  type="button"
-                  className={styles.sectionPill}
-                  data-active={activeSectionKey === "all" || undefined}
-                  aria-pressed={activeSectionKey === "all"}
-                  onClick={() => setSectionFilters(prev => ({ ...prev, [currentGroup.key]: "all" }))}
-                >
-                  <span>{t("All")}</span>
-                  <span className={styles.sectionPillCount}>{currentGroup.items.length}</span>
-                </button>
-                {currentSections.map(itemSection => (
-                  <button
-                    key={itemSection.key}
-                    type="button"
-                    className={styles.sectionPill}
-                    data-active={activeSectionKey === itemSection.key || undefined}
-                    aria-pressed={activeSectionKey === itemSection.key}
-                    onClick={() => setSectionFilters(prev => ({ ...prev, [currentGroup.key]: itemSection.key }))}
-                  >
-                    <span>{itemSection.label}</span>
-                    <span className={styles.sectionPillCount}>{itemSection.items.length}</span>
-                  </button>
-                ))}
+            {!showSkeleton && !isSyncPreview && !showingCustomPanel && currentGroup && (hasSectionPills || syncMode) && (
+              <div className={styles.sectionPills} role={syncMode ? "tablist" : "group"} aria-label={syncMode ? t("Sync status filter") : t("Scope groups")}>
+                {syncMode ? (
+                  <>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={syncMode.statusFilter === "all"}
+                      className={styles.sectionPill}
+                      data-active={syncMode.statusFilter === "all" || undefined}
+                      onClick={() => syncMode.onStatusFilterChange("all")}
+                    >
+                      <span>{t("All")}</span>
+                      <span className={styles.sectionPillCount}>{sectionItems.length}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={syncMode.statusFilter === "pending"}
+                      className={styles.sectionPill}
+                      data-active={syncMode.statusFilter === "pending" || undefined}
+                      onClick={() => syncMode.onStatusFilterChange("pending")}
+                    >
+                      <span>{t("Pending sync")}</span>
+                      <span className={styles.sectionPillCount}>
+                        {sectionItems.filter(item => syncMode.itemStatus(item.agent, item.category, item.path) !== "synced").length}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={syncMode.statusFilter === "synced"}
+                      className={styles.sectionPill}
+                      data-active={syncMode.statusFilter === "synced" || undefined}
+                      onClick={() => syncMode.onStatusFilterChange("synced")}
+                    >
+                      <span>{t("Synced")}</span>
+                      <span className={styles.sectionPillCount}>
+                        {sectionItems.filter(item => syncMode.itemStatus(item.agent, item.category, item.path) === "synced").length}
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.sectionPill}
+                      data-active={activeSectionKey === "all" || undefined}
+                      aria-pressed={activeSectionKey === "all"}
+                      onClick={() => setSectionFilters(prev => ({ ...prev, [currentGroup.key]: "all" }))}
+                    >
+                      <span>{t("All")}</span>
+                      <span className={styles.sectionPillCount}>{currentGroup.items.length}</span>
+                    </button>
+                    {currentSections.map(itemSection => (
+                      <button
+                        key={itemSection.key}
+                        type="button"
+                        className={styles.sectionPill}
+                        data-active={activeSectionKey === itemSection.key || undefined}
+                        aria-pressed={activeSectionKey === itemSection.key}
+                        onClick={() => setSectionFilters(prev => ({ ...prev, [currentGroup.key]: itemSection.key }))}
+                      >
+                        <span>{itemSection.label}</span>
+                        <span className={styles.sectionPillCount}>{itemSection.items.length}</span>
+                      </button>
+                    ))}
+                  </>
+                )}
               </div>
             )}
+            {!showSkeleton && <WorkbenchRoute
+              source={{ label: t("Source"), value: syncMode ? t("This device and other devices") : t("Local agent files") }}
+              destination={{ label: t("Destination"), value: syncMode?.destinationLabel || t("Choose when saving"), path: Boolean(syncMode) }}
+            />}
           </div>
 
-          {showSkeleton ? (
+          {effectiveSyncing ? <RemoteSyncProgress progress={effectiveProgress} cancelling={effectiveCancelling} confirmed={syncMode?.confirmedPushes} />
+            : syncMode?.previewing ? <WorkbenchTask label={t("Checking remote removals…")} running />
+              : syncMode?.previewPending !== undefined ? <WorkbenchTask label={t("Review remote removals")}
+                meta={t("{0} files to remove from {1}", syncMode.previewPending, syncMode.destinationLabel)}
+                detail={t("These files are absent locally. Confirm to remove their copies at the sync destination.")} />
+                : syncMode?.result ?? task}
+
+          {isSyncPreview ? (
+            <div className={styles.mainScroll}>
+              <SyncPreviewFiles items={(syncMode?.previewItems ?? []).filter(visiblePending)} disabled={disabled} onPreview={onPreviewItem} />
+            </div>
+          ) : showSkeleton ? (
             <div className={styles.mainScroll} role="status" aria-live="polite">
               <VisuallyHidden>{t("Scanning local data…")}</VisuallyHidden>
               <div className={styles.listCard} aria-hidden="true">
@@ -609,49 +778,42 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                       const activityLabel = item.activityMs !== undefined
                         ? new Date(item.activityMs).toLocaleString(language, { dateStyle: "short", timeStyle: "short" })
                         : undefined;
+                      const syncStatus = syncMode?.itemStatus(item.agent, item.category, item.path);
                       return (
-                        <li key={`${item.agent}:${item.category}:${item.path}`} className={styles.itemRow}>
-                          <Checkbox
-                            size="xs"
-                            classNames={styles.itemCheckbox}
-                            checked={isChecked}
-                            disabled={disabled || !active(item.agent)}
-                            aria-label={item.title}
-                            onChange={event => onToggleFile(item.category, item.path, event.currentTarget.checked, item.agent)}
-                            label={
-                              <>
-                                <span className={styles.itemTitle} title={item.path}>{item.title}</span>
-                                <span className={styles.itemMeta}>
-                                  {filter === "all" && <span>{agentName(item.agent)}</span>}
-                                  {activityLabel && <span className="tabular">{activityLabel}</span>}
-                                  {item.linkedSessionTitle && (
-                                    <span className={styles.linkedSession} title={item.linkedSessionTitle}>
-                                      {t("Linked to: {0}", item.linkedSessionTitle)}
-                                    </span>
-                                  )}
-                                  {!activityLabel && item.path !== item.title && (
-                                    <span className={`${styles.itemSubpath} mono`}>{item.path}</span>
-                                  )}
-                                  {item.sizeBytes !== undefined && <span className="tabular">{formatSize(item.sizeBytes)}</span>}
-                                  {item.needsWorkspace && isChecked && (
-                                    <span className={styles.warning}>{t("Workspace needed to resume")}</span>
-                                  )}
-                                </span>
-                              </>
-                            }
-                          />
-                          <Button className={styles.previewBtn} size="compact-xs" variant="subtle" color="gray"
-                            disabled={disabled} aria-label={t("Preview {0}", item.path)}
-                            onClick={() => onPreviewItem({
-                              category: item.category,
-                              path: item.path,
-                              displayPath: item.displayPath,
-                              name: item.title,
-                              project: item.project,
-                            }, item.agent)}>
-                            {t("Preview")}
-                          </Button>
-                        </li>
+                        <WorkspaceFileRow key={`${item.agent}:${item.category}:${item.path}`}
+                          title={item.title}
+                          path={item.path}
+                          disabled={disabled}
+                          metadata={<>
+                            {filter === "all" && <span>{agentName(item.agent)}</span>}
+                            {activityLabel && <span className="tabular">{activityLabel}</span>}
+                            {item.linkedSessionTitle && (
+                              <span className={styles.linkedSession} title={item.linkedSessionTitle}>
+                                {t("Linked to: {0}", item.linkedSessionTitle)}
+                              </span>
+                            )}
+                            {!activityLabel && item.path !== item.title && (
+                              <span className={`${styles.itemSubpath} mono`}>{item.path}</span>
+                            )}
+                            {item.sizeBytes !== undefined && <span className="tabular">{formatSize(item.sizeBytes)}</span>}
+                            {!syncMode && item.needsWorkspace && isChecked && (
+                              <span className={styles.warning}>{t("Workspace needed to resume")}</span>
+                            )}
+                          </>}
+                          status={syncMode ? syncStatus ?? "pending_new" : undefined}
+                          selection={syncMode ? undefined : {
+                            checked: isChecked,
+                            disabled: disabled || !active(item.agent),
+                            onChange: checked => onToggleFile(item.category, item.path, checked, item.agent),
+                          }}
+                          onPreview={() => onPreviewItem({
+                            category: item.category,
+                            path: item.path,
+                            displayPath: item.displayPath,
+                            name: item.title,
+                            project: item.project,
+                          }, item.agent)}
+                        />
                       );
                     })}
                   </ul>
@@ -659,6 +821,11 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
               ) : (
                 <div className={styles.emptyState}>
                   <span>{t("No matching content")}</span>
+                  {(term || filter !== "all" || activeSectionKey !== "all" || (syncMode && syncMode.statusFilter !== "all")) && (
+                    <Button size="compact-xs" variant="subtle" onClick={clearFilters}>
+                      {t("Clear filter")}
+                    </Button>
+                  )}
                 </div>
               )}
             </div>
@@ -666,26 +833,78 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
             <div className={styles.emptyState}>
               <IconSearch size={22} />
               <span>{t("No matching content")}</span>
+              {(term || filter !== "all") && (
+                <Button size="compact-xs" variant="subtle" onClick={clearFilters}>
+                  {t("Clear filter")}
+                </Button>
+              )}
             </div>
           )}
         </div>
-      </div>
+      </WorkbenchLayout>
 
-      <footer className="stage-footer">
-        <div className={styles.footerContent}>
-          <BundleTotals bundleCount={bundleCount} bundleWorkspaceCount={bundleWorkspaceCount}
-            sourceBytes={sourceBytes} incompleteSourceSize={incompleteSourceSize} />
+      <WorkbenchFooter>
+          {syncMode ? syncMode.activity : (
+            <BundleTotals bundleCount={bundleCount} bundleWorkspaceCount={bundleWorkspaceCount}
+              sourceBytes={sourceBytes} incompleteSourceSize={incompleteSourceSize} />
+          )}
           <div className={styles.footerActions}>
-            <Button size="xs" variant="subtle" color={needsKey ? "orange" : "gray"} disabled={disabled}
-              leftSection={encrypted ? <IconLock size={13} /> : undefined} onClick={openOptions}>
-              {t(needsKey ? "Recipient public key required" : encrypted ? "Encrypted · .age" : "ZIP, unencrypted")}
-            </Button>
-            <Button rightSection={<IconArrowRight size={15} />} disabled={disabled || !canExport} onClick={onPreview}>
-              {t("Preview export")}
-            </Button>
+            {effectiveSyncing ? (
+              <Button variant="subtle" color="red" disabled={effectiveCancelling} onClick={syncMode ? syncMode.onCancelSync : onCancelRemoteSync}>
+                {effectiveCancelling ? t("Cancelling…") : t("Cancel")}
+              </Button>
+            ) : onCancelTask ? (
+              <Button variant="subtle" onClick={onCancelTask}>{t("Cancel")}</Button>
+            ) : syncMode?.previewPending !== undefined ? (
+              <>
+                <Button variant="subtle" onClick={syncMode.onBackToSync}>{t("Back")}</Button>
+                <Button disabled={disabled} leftSection={<IconSync size={14} />} onClick={syncMode.onSyncNow}>
+                  {t("Confirm removals and sync")}
+                </Button>
+              </>
+            ) : syncMode ? (
+              <>
+                <Switch
+                  size="xs"
+                  label={t("Background sync")}
+                  checked={syncMode.backgroundEnabled}
+                  disabled={disabled}
+                  onChange={e => syncMode.onToggleBackground(e.currentTarget.checked)}
+                />
+                <Button
+                  size="xs"
+                  variant="subtle"
+                  color="gray"
+                  disabled={disabled}
+                  leftSection={syncMode.destinationKind === "git" ? <IconGitBranch size={13} /> : <IconFolder size={13} />}
+                  onClick={syncMode.onConfigure}
+                >
+                  {syncMode.destinationLabel}
+                </Button>
+                <Button
+                  leftSection={<IconSync size={14} />}
+                  disabled={disabled || syncMode.previewing}
+                  onClick={syncMode.onSyncNow}
+                >
+                  {t("Sync now")}
+                </Button>
+              </>
+            ) : (
+              <>
+                {!canExport && !needsKey && bundleCount === 0 && !scanning && (
+                  <span className={stage.metadata} role="status">{t("Select at least one item to create a bundle.")}</span>
+                )}
+                <Button size="xs" variant="subtle" color={needsKey ? "orange" : "gray"} disabled={disabled}
+                  leftSection={encrypted ? <IconLock size={13} /> : undefined} onClick={openOptions}>
+                  {t(needsKey ? "Recipient public key required" : encrypted ? "Encrypted · .age" : "ZIP, unencrypted")}
+                </Button>
+                <Button rightSection={<IconArrowRight size={15} />} disabled={disabled || !canExport} onClick={onPreview}>
+                  {t("Preview export")}
+                </Button>
+              </>
+            )}
           </div>
-        </div>
-      </footer>
+      </WorkbenchFooter>
     </section>
   );
 }

@@ -5,12 +5,12 @@ import "./shared/flow.css";
 import { MantineProvider, VisuallyHidden, createTheme } from "@mantine/core";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ExportView } from "./export/ExportView";
-import { ExportPreviewProgressModal } from "./export/ExportPreviewProgressModal";
 import { useExportFlow } from "./export/useExportFlow";
 import { RestoreView } from "./restore/RestoreView";
 import { KeyModal } from "./security/KeyModal";
 import { useRestoreFlow } from "./restore/useRestoreFlow";
 import { SettingsView, type SettingsSection } from "./settings/SettingsView";
+import { AutoSyncWorkbench } from "./sync/AutoSyncWorkbench";
 import { SyncView } from "./sync/SyncView";
 import { useSyncFlow } from "./sync/useSyncFlow";
 import { UpdateBanner } from "./updates/UpdateBanner";
@@ -24,6 +24,7 @@ import {
   IconExport,
   IconRestore,
   IconSettings,
+  IconSync,
 } from "./shared/icons";
 import { desktop } from "./tauri/native";
 import type { BundleDrag, MenuAction } from "./tauri/protocol";
@@ -38,8 +39,8 @@ const theme = createTheme({
     'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace',
 });
 
-type View = "export" | "restore" | "sync";
-type Operation = { kind: "picker" } | { kind: "work"; label: string; onCancel?: () => void };
+type View = "export" | "restore" | "sync" | "auto-sync";
+type Operation = { kind: "picker" } | { kind: "work"; label: string; allowNavigation?: boolean; onCancel?: () => void };
 
 export function App() {
   const { language, t, errorText } = useLanguage();
@@ -63,10 +64,17 @@ export function App() {
   const [operation, setOperation] = useState<Operation>();
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const [toastPaused, setToastPaused] = useState(false);
+  const [autoSyncConfigVersion, setAutoSyncConfigVersion] = useState(0);
+
+  function clearNotice() {
+    setToastPaused(false);
+    setNotice(undefined);
+  }
 
   const busy = operation?.kind === "work" ? operation.label : undefined;
   const hasWork = operation !== undefined;
   const disabled = hasWork || incomingBundle !== undefined;
+  const navigationDisabled = incomingBundle !== undefined || (hasWork && !(operation.kind === "work" && operation.allowNavigation));
 
   const working = useRef(false);
   const workSeq = useRef(0);
@@ -83,8 +91,8 @@ export function App() {
     if (working.current) return;
     working.current = true;
     const seq = ++workSeq.current;
-    setNotice(undefined);
-    setOperation(options?.isPicker ? { kind: "picker" } : { kind: "work", label, onCancel: options?.onCancel });
+    clearNotice();
+    setOperation(options?.isPicker ? { kind: "picker" } : { kind: "work", label, allowNavigation: options?.allowNavigation, onCancel: options?.onCancel });
     try {
       await task();
     } catch (error) {
@@ -110,9 +118,10 @@ export function App() {
     disabled,
     work,
     onEmpty: () => setView(previous => previous === "export" ? "restore" : previous),
+    notify: text => setNotice({ text }),
   });
 
-  const suppressFloatingStatus = (view === "export" && (exportViewProps.scanning || exportViewProps.preparingPreview))
+  const suppressFloatingStatus = ((view === "export" || view === "auto-sync") && (exportViewProps.scanning || (view === "export" && (exportViewProps.preparingPreview || exportViewProps.saving || exportViewProps.syncingRemote))))
     || (view === "restore" && Boolean(restore.viewProps.restoreOperation))
     || settingsOpen;
   const [delayedBusy, setDelayedBusy] = useState<string>();
@@ -144,22 +153,21 @@ export function App() {
         closeSettings();
         return;
       }
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || disabled) return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
       if (dialog || settingsOpen) return;
-      const target = event.target as HTMLElement | null;
-      const editing = target?.matches("input, textarea, select, [contenteditable='true']");
-      if (event.key === "1") {
+      const target = event.target;
+      const editing = target instanceof HTMLElement && target.matches("input, textarea, select, [contenteditable='true']");
+      if (event.key === "1" && !navigationDisabled) {
         event.preventDefault();
-        setView("export");
-        setNotice(undefined);
-      } else if (event.key === "2") {
+        navigate("auto-sync");
+      } else if (event.key === "2" && !navigationDisabled) {
         event.preventDefault();
-        setView("restore");
-        setNotice(undefined);
-      } else if (event.key === "3") {
+        navigate("export");
+      } else if (event.key === "3" && !navigationDisabled) {
         event.preventDefault();
-        setView("sync");
-        setNotice(undefined);
+        navigate("restore");
+      } else if (disabled) {
+        return;
       } else if (event.key === ",") {
         event.preventDefault();
         openSettings();
@@ -178,7 +186,7 @@ export function App() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [disabled, dialog, settingsOpen, view, exportViewProps, operation]);
+  }, [disabled, navigationDisabled, dialog, settingsOpen, view, exportViewProps, operation]);
 
   const reportHandoffError = useEffectEvent((error: unknown) => {
     setNotice({ text: errorText(String(error)), error: true });
@@ -228,6 +236,20 @@ export function App() {
       error: true,
     });
   });
+
+  useEffect(() => {
+    let active = true;
+    void desktop.getAutoSyncConfig?.()?.then(res => {
+      if (!active || !res?.config?.enabled) return;
+      const hasDest = res.config.transport.kind === "git"
+        ? res.config.transport.repo_url.trim().length > 0
+        : res.config.transport.path.trim().length > 0;
+      if (hasDest) {
+        setView(prev => prev === "export" ? "auto-sync" : prev);
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -354,7 +376,7 @@ export function App() {
   }, [incomingBundle, hasWork]);
 
   const [draggingBundle, setDraggingBundle] = useState(false);
-  const canDropBundle = (view === "restore" || view === "sync") && !dialog && !disabled;
+  const canDropBundle = !dialog && !settingsOpen && !disabled;
   const handleBundleDrag = useEffectEvent((event: BundleDrag) => {
     if (event.type === "leave") {
       setDraggingBundle(false);
@@ -412,7 +434,7 @@ export function App() {
   function navigate(next: View) {
     setSettingsOpen(false);
     setView(next);
-    setNotice(undefined);
+    clearNotice();
   }
 
   function openSettings(section: SettingsSection = "general") {
@@ -462,14 +484,23 @@ export function App() {
         </div>
       )}
       <div className="sidebar-mode-nav">
-        <nav className="migration-tabs" data-mode={view === "export" ? "export" : "import"} aria-label={t("Migration modes")}>
+        <nav
+          className="migration-tabs"
+          data-mode={view === "auto-sync" ? "auto-sync" : view === "export" ? "export" : "import"}
+          aria-label={t("Migration modes")}
+        >
+          <button type="button" className="nav-item" aria-pressed={view === "auto-sync"}
+            data-active={view === "auto-sync" || undefined} disabled={navigationDisabled} onClick={() => navigate("auto-sync")}>
+            <IconSync size={13} />
+            {t("Sync")}
+          </button>
           <button type="button" className="nav-item" aria-pressed={view === "export"}
-            data-active={view === "export" || undefined} disabled={disabled} onClick={() => navigate("export")}>
+            data-active={view === "export" || undefined} disabled={navigationDisabled} onClick={() => navigate("export")}>
             <IconExport size={13} />
             {t("Export")}
           </button>
           <button type="button" className="nav-item" aria-pressed={view === "restore" || view === "sync"}
-            data-active={view === "restore" || view === "sync" || undefined} disabled={disabled} onClick={() => navigate("restore")}>
+            data-active={view === "restore" || view === "sync" || undefined} disabled={navigationDisabled} onClick={() => navigate("restore")}>
             <IconRestore size={13} />
             {t("Import")}
           </button>
@@ -489,7 +520,7 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <main className="app-main" aria-busy={Boolean(busy)}>
+      <main className="app-main" aria-busy={Boolean(busy && !suppressFloatingStatus)}>
         {delayedBusy && !suppressFloatingStatus && (
           <div className="floating-status" role="status" aria-live="polite">
             <div className="floating-status-row">
@@ -532,15 +563,28 @@ export function App() {
               type="button"
               className="toast-close"
               aria-label={t("Dismiss notification")}
-              onClick={() => setNotice(undefined)}
+              onClick={clearNotice}
             >
               <IconClose size={14} />
             </button>
           </div>
         )}
 
+        {draggingBundle && view !== "restore" && view !== "sync" && (
+          <div className="bundle-drop-overlay" role="status" aria-live="polite">
+            <div className="bundle-drop-card">
+              <IconRestore size={20} />
+              <div>
+                <strong>{t("Drop a migration bundle here")}</strong>
+                <span>{t("Select a .zip or .age migration bundle")}</span>
+              </div>
+            </div>
+          </div>
+        )}
+
         {view === "export" && <ExportView
           {...exportViewProps}
+          onCancelTask={cancelActiveWork}
           modeNav={modeNav}
           onRestore={bundlePath => {
             if (!bundlePath) {
@@ -571,24 +615,30 @@ export function App() {
             restore.viewProps.onOpenRestoreFolder();
           }}
         />}
+        <AutoSyncWorkbench
+          active={view === "auto-sync"}
+          configVersion={autoSyncConfigVersion}
+          modeNav={modeNav}
+          disabled={disabled}
+          agentScopes={exportViewProps.agentScopes}
+          includedAgents={exportViewProps.includedAgents}
+          scanning={exportViewProps.scanning}
+          onScan={exportViewProps.onScan}
+          onPreviewItem={exportViewProps.onPreviewItem}
+          onNotify={(text, error) => setNotice({ text, error })}
+        />
 
         {settingsOpen && <SettingsView
           key={settingsSection}
           initialSection={settingsSection}
           onClose={closeSettings}
-          onLanguageChange={() => setNotice(undefined)}
+          onLanguageChange={clearNotice}
           onOpenKeys={() => setDialog("settings-keys")}
+          onAutoSyncConfigChange={() => setAutoSyncConfigVersion(version => version + 1)}
           disabled={disabled}
           version={update.state.phase === "ready" && update.state.status && "current_version" in update.state.status ? update.state.status.current_version : undefined}
           updates={<UpdateControls disabled={disabled} work={work} update={update} />}
         />}
-
-        <ExportPreviewProgressModal
-          active={view === "export" && exportViewProps.preparingPreview}
-          providers={exportViewProps.previewProviders}
-          progress={exportViewProps.previewProgress}
-          onCancel={cancelActiveWork}
-        />
 
         <KeyModal
           opened={dialog === "receiving-keys" || dialog === "settings-keys"}

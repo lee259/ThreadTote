@@ -34,18 +34,16 @@ type LanguageContextValue = {
   errorText: (message: string) => string;
 };
 
-const hotData = import.meta.hot?.data as { LanguageContext?: Context<LanguageContextValue> } | undefined;
-const LanguageContext = hotData?.LanguageContext ?? createContext<LanguageContextValue>({
-  language: "en",
-  setLanguage: () => {},
-  errorText: message => message,
-  t: (message, ...args) => translate("en", message, ...args),
-});
-if (import.meta.hot) {
-  import.meta.hot.dispose(data => {
-    data.LanguageContext = LanguageContext;
-  });
-}
+const globalStore = globalThis as typeof globalThis & {
+  __threadtoteLanguageContext?: Context<LanguageContextValue>;
+};
+const LanguageContext = globalStore.__threadtoteLanguageContext
+  ?? (globalStore.__threadtoteLanguageContext = createContext<LanguageContextValue>({
+    language: "en",
+    setLanguage: () => {},
+    errorText: message => message,
+    t: (message, ...args) => translate("en", message, ...args),
+  }));
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, updateLanguage] = useState(currentLanguage);

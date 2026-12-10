@@ -69,12 +69,21 @@ threadtote auto-sync test
 
 # 2. 立即执行一次增量推送与拉取
 threadtote auto-sync run
+# 检查逐文件状态，或仅把迁移包清单中的 Agent 文件推送到同步目标
+threadtote auto-sync status --files
+threadtote auto-sync push-selection --selection selections.json
+
+# 待移除的远端副本会保留，明确确认后再应用预览中的 plan_id
+threadtote auto-sync preview-removals
+threadtote auto-sync run --push-only --apply-removals PLAN_ID
 
 # 3. 可选：安装系统后台定时服务 + Agent 对话结束自动触发 Hook
 threadtote auto-sync scheduler install
 threadtote auto-sync install-codex-hook
 threadtote auto-sync install-claude-hook
 ```
+
+超过 64 MiB 的文件会分片同步，单个源文件上限为 256 MiB。接收这类文件前，请把两台设备都升级到支持分片的版本。
 
 脚本自动化可使用 `threadtote inventory`、`threadtote export` / `threadtote restore`（先预览再带 `--apply PLAN_ID` 写入）以及 `threadtote verify RESTORED_FOLDER`，全部输出标准 JSON。[可复制的 CLI 示例](docs/user-guide.zh-CN.md#cli-快速上手) · [从源码构建](docs/user-guide.zh-CN.md#开发与构建)
 

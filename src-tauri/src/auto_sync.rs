@@ -1,9 +1,14 @@
+mod mirror_file;
+mod source_cache;
+
 use crate::hooks::{self, HookContext, HookEvent, HookRunRecord};
-use crate::migration::{self, Agent, Roots};
+use crate::migration::{self, Agent, Roots, Selection};
 use age::secrecy::ExposeSecret;
+use mirror_file::{MAX_SOURCE_BYTES, SINGLE_FILE_BYTES};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use source_cache::SourceCache;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, OpenOptions},
@@ -11,15 +16,17 @@ use std::{
     path::{Component, Path, PathBuf},
     process::Command,
     str::FromStr,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 
 const DEFAULT_BRANCH: &str = "main";
 const DEFAULT_INTERVAL_MINUTES: u64 = 15;
-const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const STALE_LOCK_SECS: u64 = 30 * 60;
+const GIT_PUSH_BATCH_FILES: usize = 150;
+const GIT_PUSH_BATCH_BYTES: u64 = 10 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -224,6 +231,8 @@ pub struct AutoSyncHistoryEntry {
     pub pushed_added: usize,
     pub pushed_updated: usize,
     pub pushed_removed: usize,
+    #[serde(default)]
+    pub pending_removals: usize,
     pub pushed_unchanged: usize,
     pub pulled_new: usize,
     pub pulled_updated: usize,
@@ -276,6 +285,423 @@ pub struct AutostartStatus {
     pub detail: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgressCount {
+    pub done: usize,
+    pub total: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AutoSyncProgress {
+    pub stage: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<AutoSyncReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub completed: Option<usize>,
+    pub total: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_agent: Option<Agent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uploaded_files: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_progress: Option<BTreeMap<String, ProgressCount>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category_progress: Option<BTreeMap<String, ProgressCount>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synced_keys: Option<Vec<String>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoSyncItemStatus {
+    Synced,
+    PendingNew,
+    PendingUpdate,
+    PendingChunked,
+    ExcludedSize,
+    PendingRemoval,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AutoSyncStatusItem {
+    pub key: String,
+    pub agent: Agent,
+    pub category: String,
+    pub relative_path: String,
+    pub bytes: u64,
+    pub status: AutoSyncItemStatus,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AutoSyncStatusSnapshot {
+    pub configured: bool,
+    pub total: usize,
+    pub synced: usize,
+    pub pending_new: usize,
+    pub pending_update: usize,
+    #[serde(default)]
+    pub pending_removal: usize,
+    #[serde(default)]
+    pub excluded_size: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_config: Option<AutoSyncConfig>,
+    pub last_sync_at: Option<u64>,
+    pub items: Vec<AutoSyncStatusItem>,
+}
+
+pub fn inspect_auto_sync_status(
+    home: &Path,
+    roots: Roots,
+    config: &AutoSyncConfig,
+) -> Result<AutoSyncStatusSnapshot, String> {
+    inspect_auto_sync_snapshot(home, roots, config, false)
+}
+
+pub fn preview_auto_sync(
+    home: &Path,
+    roots: Roots,
+    config: &AutoSyncConfig,
+) -> Result<AutoSyncStatusSnapshot, String> {
+    inspect_auto_sync_snapshot(home, roots, config, true)
+}
+
+type LocalSyncFile = (Agent, String, String, PathBuf);
+
+pub const SYNC_REMOVAL_REVIEW_REQUIRED: &str = "Review remote removals before syncing.";
+
+const STALE_SYNC_PREVIEW: &str = "The sync preview is stale. Preview sync again.";
+
+fn source_is_missing(roots: &Roots, entry: &SyncFileEntry) -> Result<bool, String> {
+    fn missing(path: &Path) -> bool {
+        fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    }
+
+    let base = match entry.agent {
+        Agent::Codex => &roots.codex,
+        Agent::ClaudeCode => &roots.claude,
+    };
+    if !base.is_dir() {
+        return Ok(false);
+    }
+    let path = local_destination_path(
+        roots,
+        entry.agent,
+        &entry.category,
+        &entry.relative_path,
+        &[],
+    )?;
+    if entry.agent == Agent::Codex && entry.category == "skills" {
+        let legacy_path = roots
+            .codex
+            .join("skills")
+            .join(safe_relative_path(&entry.relative_path)?);
+        return Ok(missing(&path) && missing(&legacy_path));
+    }
+    Ok(missing(&path))
+}
+
+fn sync_removals(
+    roots: &Roots,
+    config: &AutoSyncConfig,
+    previous: &DeviceIndex,
+    local_files: &[LocalSyncFile],
+) -> Result<BTreeSet<String>, String> {
+    let seen: BTreeSet<_> = local_files
+        .iter()
+        .map(|(agent, category, relative_path, _)| logical_key(*agent, category, relative_path))
+        .collect();
+    let mut removals = BTreeSet::new();
+    for (key, entry) in &previous.files {
+        if !seen.contains(key)
+            && config.agents.contains(&entry.agent)
+            && source_is_missing(roots, entry)?
+        {
+            removals.insert(key.clone());
+        }
+    }
+    Ok(removals)
+}
+
+fn hash_sync_sources(
+    local_files: &[LocalSyncFile],
+    cancel: &AtomicBool,
+) -> Result<BTreeMap<String, String>, String> {
+    local_files
+        .iter()
+        .map(|(agent, category, relative_path, path)| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Sync cancelled.".into());
+            }
+            let bytes = mirror_file::read_limited(path, MAX_SOURCE_BYTES).map_err(|error| {
+                format!("Could not read sync source {}: {error}", path.display())
+            })?;
+            Ok((
+                logical_key(*agent, category, relative_path),
+                sha256_hex(&bytes),
+            ))
+        })
+        .collect()
+}
+
+fn sync_plan_id(
+    config: &AutoSyncConfig,
+    previous: &DeviceIndex,
+    hashes: &BTreeMap<String, String>,
+    removals: &BTreeSet<String>,
+) -> Result<String, String> {
+    serde_json::to_vec(&(config, previous, hashes, removals))
+        .map(|bytes| sha256_hex(&bytes))
+        .map_err(|error| format!("Could not build sync preview: {error}"))
+}
+
+fn read_sync_index(config: &AutoSyncConfig, device_id: &str) -> DeviceIndex {
+    let configured = config.has_destination();
+    let index_path = format!("devices/{device_id}/index.json");
+    let index = match &config.transport {
+        _ if !configured => None,
+        SyncTransport::Folder { path } => fs::read_to_string(path.join(&index_path)).ok(),
+        SyncTransport::Git {
+            branch,
+            local_clone,
+            repo_url,
+        } if local_clone.join(".git").exists() => {
+            // A cancelled push can leave a newer index in the working tree.
+            let origin = run_git(local_clone, &["config", "--get", "remote.origin.url"]).ok();
+            let remote_index = format!("refs/remotes/origin/{branch}:{index_path}");
+            origin
+                .filter(|origin| origin == repo_url.trim())
+                .and_then(|_| run_git(local_clone, &["show", &remote_index]).ok())
+        }
+        SyncTransport::Git { .. } => None,
+    };
+    index
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn removal_plan_id(
+    config: &AutoSyncConfig,
+    previous: &DeviceIndex,
+    removals: &BTreeSet<String>,
+) -> Result<String, String> {
+    serde_json::to_vec(&(config, previous, removals))
+        .map(|bytes| sha256_hex(&bytes))
+        .map_err(|error| format!("Could not build removal review: {error}"))
+}
+
+pub fn preview_sync_removals(
+    roots: Roots,
+    config: &AutoSyncConfig,
+) -> Result<AutoSyncStatusSnapshot, String> {
+    let previous = read_sync_index(config, &sanitize_device_id(&config.device_id));
+    let local_files = collect_local_files(&roots, &config.agents)?;
+    let removals = sync_removals(&roots, config, &previous, &local_files)?;
+    let items = removals
+        .iter()
+        .filter_map(|key| {
+            previous.files.get(key).map(|entry| AutoSyncStatusItem {
+                key: key.clone(),
+                agent: entry.agent,
+                category: entry.category.clone(),
+                relative_path: entry.relative_path.clone(),
+                bytes: entry.bytes,
+                status: AutoSyncItemStatus::PendingRemoval,
+            })
+        })
+        .collect();
+    Ok(AutoSyncStatusSnapshot {
+        configured: config.has_destination(),
+        total: local_files.len(),
+        synced: 0,
+        pending_new: 0,
+        pending_update: 0,
+        pending_removal: removals.len(),
+        excluded_size: 0,
+        plan_id: Some(removal_plan_id(config, &previous, &removals)?),
+        preview_config: Some(config.clone()),
+        last_sync_at: None,
+        items,
+    })
+}
+
+fn inspect_auto_sync_snapshot(
+    home: &Path,
+    roots: Roots,
+    config: &AutoSyncConfig,
+    preview: bool,
+) -> Result<AutoSyncStatusSnapshot, String> {
+    let configured = config.has_destination();
+    let sync_cfg_path = config_path(home);
+    let state = load_state(&state_path(&sync_cfg_path));
+    let source_cache = SourceCache::load(&sync_cfg_path);
+    let device_id = sanitize_device_id(&config.device_id);
+    let encrypt_recipient = config
+        .recipient
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let encrypted = encrypt_recipient.is_some();
+
+    let previous_index = read_sync_index(config, &device_id);
+
+    let local_files = collect_local_files(&roots, &config.agents)?;
+    let removals = sync_removals(&roots, config, &previous_index, &local_files)?;
+    let hashes = if preview {
+        Some(hash_sync_sources(
+            &local_files
+                .iter()
+                .filter(|(_, _, _, path)| within_sync_limit(path))
+                .cloned()
+                .collect::<Vec<_>>(),
+            &AtomicBool::new(false),
+        )?)
+    } else {
+        None
+    };
+    let plan_id = hashes
+        .as_ref()
+        .map(|hashes| sync_plan_id(config, &previous_index, hashes, &removals))
+        .transpose()?;
+    let mut items = Vec::with_capacity(local_files.len() + removals.len());
+    let mut synced = 0usize;
+    let mut pending_new = 0usize;
+    let mut pending_update = 0usize;
+    let mut excluded_size = 0usize;
+
+    for (agent, category, relative_path, disk_path) in local_files {
+        let Ok(meta) = fs::metadata(&disk_path) else {
+            continue;
+        };
+        let bytes = meta.len();
+        let key = logical_key(agent, &category, &relative_path);
+        let pending_status = |status| {
+            if bytes > SINGLE_FILE_BYTES {
+                AutoSyncItemStatus::PendingChunked
+            } else {
+                status
+            }
+        };
+        let status = if bytes > MAX_SOURCE_BYTES {
+            excluded_size += 1;
+            AutoSyncItemStatus::ExcludedSize
+        } else {
+            match previous_index.files.get(&key) {
+                None => {
+                    pending_new += 1;
+                    pending_status(AutoSyncItemStatus::PendingNew)
+                }
+                Some(prev) => {
+                    let mtime_secs = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs());
+                    let expected_path = mirror_file::stored_path(
+                        &key,
+                        &prev.source_sha256,
+                        bytes,
+                        encrypt_recipient,
+                    );
+                    let matches = if prev.encrypted != encrypted
+                        || prev.bytes != bytes
+                        || prev.stored_path != expected_path
+                    {
+                        false
+                    } else if let Some(hashes) = hashes.as_ref() {
+                        hashes.get(&key) == Some(&prev.source_sha256)
+                    } else if source_cache.matches(&disk_path, &meta, &prev.source_sha256) {
+                        true
+                    } else if previous_index.updated_at > 0
+                        && mtime_secs.is_some_and(|m| m < previous_index.updated_at)
+                    {
+                        true
+                    } else if let Ok(plain) = fs::read(&disk_path) {
+                        sha256_hex(&plain) == prev.source_sha256
+                    } else {
+                        false
+                    };
+                    if matches {
+                        synced += 1;
+                        AutoSyncItemStatus::Synced
+                    } else {
+                        pending_update += 1;
+                        pending_status(AutoSyncItemStatus::PendingUpdate)
+                    }
+                }
+            }
+        };
+        items.push(AutoSyncStatusItem {
+            key,
+            agent,
+            category,
+            relative_path,
+            bytes,
+            status,
+        });
+    }
+
+    let total = items.len();
+    items.extend(removals.iter().filter_map(|key| {
+        previous_index
+            .files
+            .get(key)
+            .map(|entry| AutoSyncStatusItem {
+                key: key.clone(),
+                agent: entry.agent,
+                category: entry.category.clone(),
+                relative_path: entry.relative_path.clone(),
+                bytes: entry.bytes,
+                status: AutoSyncItemStatus::PendingRemoval,
+            })
+    }));
+    items.sort_by(|a, b| {
+        let rank = |s: AutoSyncItemStatus| match s {
+            AutoSyncItemStatus::PendingUpdate => 0u8,
+            AutoSyncItemStatus::PendingNew | AutoSyncItemStatus::PendingChunked => 1u8,
+            AutoSyncItemStatus::PendingRemoval => 2u8,
+            AutoSyncItemStatus::ExcludedSize => 3u8,
+            AutoSyncItemStatus::Synced => 4u8,
+        };
+        rank(a.status)
+            .cmp(&rank(b.status))
+            .then_with(|| a.key.cmp(&b.key))
+    });
+
+    Ok(AutoSyncStatusSnapshot {
+        configured,
+        total,
+        synced,
+        pending_new,
+        pending_update,
+        pending_removal: removals.len(),
+        excluded_size,
+        plan_id,
+        preview_config: preview.then(|| config.clone()),
+        last_sync_at: state.last_sync_at,
+        items,
+    })
+}
+
+fn agent_id_str(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Codex => "codex",
+        Agent::ClaudeCode => "claude-code",
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AutoSyncReport {
     pub timestamp: u64,
@@ -284,6 +710,8 @@ pub struct AutoSyncReport {
     pub pushed_added: usize,
     pub pushed_updated: usize,
     pub pushed_removed: usize,
+    #[serde(default)]
+    pub pending_removals: usize,
     pub pushed_unchanged: usize,
     pub pulled_new: usize,
     pub pulled_updated: usize,
@@ -355,6 +783,25 @@ pub fn default_clone_dir(home: &Path) -> PathBuf {
         .join("share")
         .join("threadtote")
         .join("git-sync-repo")
+}
+
+/// Returns the default iCloud Drive ThreadTote sync folder on macOS when iCloud Drive is present.
+pub fn detect_icloud_sync_folder(home: &Path) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let icloud_root = home
+            .join("Library")
+            .join("Mobile Documents")
+            .join("com~apple~CloudDocs");
+        if icloud_root.is_dir() {
+            return Some(icloud_root.join("ThreadTote"));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = home;
+    }
+    None
 }
 
 fn default_backup_root(home: &Path) -> PathBuf {
@@ -647,45 +1094,107 @@ impl Drop for DirLock {
     }
 }
 
-fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
+fn run_git_cancellable(dir: &Path, args: &[&str], cancel: &AtomicBool) -> Result<String, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Sync cancelled.".into());
+    }
+    let mut child = Command::new("git")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .args(["-c", "core.autocrlf=false"])
         .args(args)
         .current_dir(dir)
-        .output()
+        .spawn()
         .map_err(|error| format!("Failed to run git {}: {error}", args.join(" ")))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+
+    let stdout_handle = child.stdout.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+
+    let status = loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(h) = stdout_handle {
+                let _ = h.join();
+            }
+            if let Some(h) = stderr_handle {
+                let _ = h.join();
+            }
+            return Err("Sync cancelled.".into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "Failed while waiting for git {}: {error}",
+                    args.join(" ")
+                ));
+            }
+        }
+    };
+
+    let stdout_bytes = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr_bytes = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_owned();
+        let stdout = String::from_utf8_lossy(&stdout_bytes).trim().to_owned();
         let detail = if !stderr.is_empty() { stderr } else { stdout };
         return Err(format!("git {} failed: {detail}", args.join(" ")));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    Ok(String::from_utf8_lossy(&stdout_bytes).trim().to_owned())
 }
 
-fn prepare_git_workspace(repo_url: &str, branch: &str, local_clone: &Path) -> Result<(), String> {
+fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let never = AtomicBool::new(false);
+    run_git_cancellable(dir, args, &never)
+}
+
+fn prepare_git_workspace(
+    repo_url: &str,
+    branch: &str,
+    local_clone: &Path,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
     if repo_url.trim().is_empty() {
         return Err("Git sync repository URL is not configured.".into());
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Sync cancelled.".into());
     }
     if !local_clone.join(".git").exists() {
         if let Some(parent) = local_clone.parent() {
             fs::create_dir_all(parent)
                 .map_err(|error| format!("Could not create clone parent directory: {error}"))?;
         }
-        let clone = Command::new("git")
-            .args([
-                "clone",
-                "-c",
-                "core.autocrlf=false",
-                repo_url,
-                &local_clone.to_string_lossy(),
-            ])
-            .output()
-            .map_err(|error| format!("Failed to clone sync repository: {error}"))?;
-        if !clone.status.success() {
-            let detail = String::from_utf8_lossy(&clone.stderr).trim().to_owned();
-            return Err(format!("Could not clone sync repository: {detail}"));
-        }
+        let parent = local_clone.parent().unwrap_or_else(|| Path::new("."));
+        run_git_cancellable(
+            parent,
+            &["clone", repo_url, &local_clone.to_string_lossy()],
+            cancel,
+        )
+        .map_err(|error| format!("Could not clone sync repository: {error}"))?;
         // Checkout or create target branch.
         if run_git(local_clone, &["rev-parse", "--verify", branch]).is_ok() {
             let _ = run_git(local_clone, &["checkout", branch]);
@@ -707,26 +1216,76 @@ fn prepare_git_workspace(repo_url: &str, branch: &str, local_clone: &Path) -> Re
 
     let _ = run_git(local_clone, &["config", "core.autocrlf", "false"]);
     let _ = run_git(local_clone, &["remote", "set-url", "origin", repo_url]);
-    let _ = run_git(local_clone, &["fetch", "origin"]);
+    // Clean any uncommitted leftovers from an earlier interrupted run so they never bloat the next batch.
+    if run_git(local_clone, &["rev-parse", "--verify", "HEAD"]).is_ok() {
+        let _ = run_git(local_clone, &["reset", "--hard", "HEAD"]);
+    }
+    let _ = run_git(local_clone, &["clean", "-fd", "--", "devices"]);
+
+    run_git_cancellable(local_clone, &["fetch", "--prune", "origin"], cancel)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Sync cancelled.".into());
+    }
     if run_git(
         local_clone,
         &["rev-parse", "--verify", &format!("origin/{branch}")],
     )
     .is_ok()
     {
-        if run_git(local_clone, &["rev-parse", "--verify", "HEAD"]).is_ok() {
-            run_git(
-                local_clone,
-                &["pull", "--rebase", "--autostash", "origin", branch],
-            )?;
-        } else {
-            run_git(
-                local_clone,
-                &["checkout", "-B", branch, &format!("origin/{branch}")],
-            )?;
-        }
+        // Always align the mirror clone to origin/<branch> so an unpushed commit left behind
+        // by an abrupt app restart/crash never blocks future small-batch pushes.
+        run_git(
+            local_clone,
+            &["checkout", "-B", branch, &format!("origin/{branch}")],
+        )?;
+        let _ = run_git(local_clone, &["clean", "-fd", "--", "devices"]);
+    } else if run_git(local_clone, &["rev-parse", "--verify", "HEAD"]).is_ok() {
+        // Remote branch does not exist yet, so any local HEAD is from a failed/aborted initial push.
+        // Drop the stale local branch and leftover files so the next push starts cleanly in small batches.
+        let _ = run_git(local_clone, &["update-ref", "-d", "HEAD"]);
+        let _ = run_git(local_clone, &["rm", "-rf", "--cached", "."]);
+        let _ = run_git(local_clone, &["clean", "-fd", "--", "devices"]);
     }
     Ok(())
+}
+
+fn open_sync_transport(
+    home: &Path,
+    transport: &SyncTransport,
+    cancel: &AtomicBool,
+) -> Result<(PathBuf, DirLock), String> {
+    match transport {
+        SyncTransport::Folder { path } => {
+            if path.as_os_str().is_empty() {
+                return Err("Shared folder path is empty.".into());
+            }
+            Ok((path.clone(), DirLock::acquire(path)?))
+        }
+        SyncTransport::Git {
+            repo_url,
+            branch,
+            local_clone,
+        } => {
+            let clone_dir = if local_clone.as_os_str().is_empty() {
+                default_clone_dir(home)
+            } else {
+                local_clone.clone()
+            };
+            // Existing mirrors need protection before fetch, checkout and reset.
+            // A first clone needs an empty destination, so acquire its lock after cloning.
+            let existing_lock = if clone_dir.join(".git").exists() {
+                Some(DirLock::acquire(&clone_dir)?)
+            } else {
+                None
+            };
+            prepare_git_workspace(repo_url, branch, &clone_dir, cancel)?;
+            let lock = match existing_lock {
+                Some(lock) => lock,
+                None => DirLock::acquire(&clone_dir)?,
+            };
+            Ok((clone_dir, lock))
+        }
+    }
 }
 
 fn trim_trailing_separator(raw: &str) -> String {
@@ -975,7 +1534,19 @@ fn encode_session_bytes(relative_path: &str, plain: &[u8]) -> Result<Vec<u8>, St
 fn is_skipped_skill_entry(name: &str) -> bool {
     matches!(
         name,
-        ".git" | "node_modules" | "target" | "__pycache__" | ".DS_Store"
+        ".git"
+            | "node_modules"
+            | "target"
+            | "__pycache__"
+            | ".DS_Store"
+            | ".venv"
+            | "venv"
+            | "dist"
+            | "build"
+            | ".cache"
+            | ".pytest_cache"
+            | ".mypy_cache"
+            | ".next"
     )
 }
 
@@ -1002,12 +1573,6 @@ fn collect_skill_files(
         .flatten()
     {
         if !entry.file_type().is_file() {
-            continue;
-        }
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        if meta.len() > MAX_FILE_BYTES {
             continue;
         }
         let Ok(rel) = entry.path().strip_prefix(&dir) else {
@@ -1091,11 +1656,7 @@ fn collect_local_files(
                         base_dir.join(item)
                     };
                     if disk.is_file() {
-                        if let Ok(meta) = fs::metadata(&disk) {
-                            if meta.len() <= MAX_FILE_BYTES {
-                                collected.push((agent, (*category).into(), item.into(), disk));
-                            }
-                        }
+                        collected.push((agent, (*category).into(), item.into(), disk));
                     }
                 }
             }
@@ -1134,6 +1695,439 @@ fn collect_local_files(
     Ok(collected)
 }
 
+fn collect_selected_files(
+    roots: &Roots,
+    selections: &[Selection],
+) -> Result<Vec<LocalSyncFile>, String> {
+    let mut collected = Vec::new();
+    let mut seen = BTreeSet::new();
+
+    for selection in selections {
+        let inventory = migration::inventory_for(roots.clone(), selection.agent)
+            .map_err(|error| format!("Could not inventory selected files: {error}"))?;
+        let categories = [
+            ("sessions", &selection.sessions),
+            ("memories", &selection.memories),
+            ("configuration", &selection.configuration),
+            ("artifacts", &selection.artifacts),
+            ("skills", &selection.skills),
+        ];
+        for (category, paths) in categories {
+            if paths.is_empty() {
+                continue;
+            }
+            let available = inventory[category]
+                .as_array()
+                .ok_or_else(|| format!("Could not read sync inventory for {category}"))?;
+            let available: BTreeSet<_> = available.iter().filter_map(Value::as_str).collect();
+            for path in paths {
+                safe_relative_path(path)?;
+                if !available.contains(path.as_str()) {
+                    return Err(format!(
+                        "Selected {category} item is unavailable for sync: {path}"
+                    ));
+                }
+            }
+        }
+        let agent = selection.agent;
+        let base_dir = match agent {
+            Agent::Codex => &roots.codex,
+            Agent::ClaudeCode => &roots.claude,
+        };
+
+        let mut push_single = |category: &str, item: &str, disk: PathBuf| {
+            let key = logical_key(agent, category, item);
+            if !seen.insert(key) {
+                return;
+            }
+            if disk.is_file() {
+                collected.push((agent, category.to_owned(), item.to_owned(), disk));
+            }
+        };
+
+        for item in &selection.sessions {
+            push_single("sessions", item, base_dir.join(item));
+        }
+        for item in &selection.memories {
+            push_single("memories", item, base_dir.join(item));
+        }
+        for item in &selection.configuration {
+            let disk = if agent == Agent::ClaudeCode && item == ".claude.json" {
+                roots.claude_user_config.clone()
+            } else {
+                base_dir.join(item)
+            };
+            push_single("configuration", item, disk);
+        }
+        for item in &selection.artifacts {
+            push_single("artifacts", item, base_dir.join(item));
+        }
+        if selection.guidance {
+            let file_name = match agent {
+                Agent::Codex => "AGENTS.md",
+                Agent::ClaudeCode => "CLAUDE.md",
+            };
+            push_single("guidance", file_name, base_dir.join(file_name));
+        }
+        for skill_name in &selection.skills {
+            let mut skill_files = Vec::new();
+            match agent {
+                Agent::Codex => {
+                    let shared_dir = roots.skills.join(skill_name);
+                    if shared_dir.join("SKILL.md").is_file() {
+                        collect_skill_files(&roots.skills, skill_name, agent, &mut skill_files);
+                    } else {
+                        let legacy_root = roots.codex.join("skills");
+                        if legacy_root.join(skill_name).join("SKILL.md").is_file() {
+                            collect_skill_files(&legacy_root, skill_name, agent, &mut skill_files);
+                        }
+                    }
+                }
+                Agent::ClaudeCode => {
+                    let claude_skills = roots.claude.join("skills");
+                    if claude_skills.join(skill_name).join("SKILL.md").is_file() {
+                        collect_skill_files(&claude_skills, skill_name, agent, &mut skill_files);
+                    }
+                }
+            }
+            for (sk_agent, sk_cat, sk_rel, sk_disk) in skill_files {
+                let key = logical_key(sk_agent, &sk_cat, &sk_rel);
+                if seen.insert(key) {
+                    collected.push((sk_agent, sk_cat, sk_rel, sk_disk));
+                }
+            }
+        }
+    }
+
+    Ok(collected)
+}
+
+/// Push only the files explicitly chosen in an export preview (`Selection`s) to the configured
+/// remote sync destination. Existing remote files outside this selection are preserved.
+pub fn push_selection_with_controls(
+    home: &Path,
+    roots: Roots,
+    config: &AutoSyncConfig,
+    selections: &[Selection],
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(AutoSyncProgress),
+) -> Result<AutoSyncReport, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Sync cancelled.".into());
+    }
+    let timestamp = unix_now();
+    let sync_cfg_path = config_path(home);
+    let state_file = state_path(&sync_cfg_path);
+    let mut state = load_state(&state_file);
+    let device_id = sanitize_device_id(&config.device_id);
+
+    on_progress(AutoSyncProgress {
+        stage: "scanning".into(),
+        ..Default::default()
+    });
+    let selected_files = collect_selected_files(&roots, selections)?;
+    if selected_files
+        .iter()
+        .any(|(_, _, _, path)| !within_sync_limit(path))
+    {
+        return Err("A selected file exceeds the 256 MiB sync limit.".into());
+    }
+    if selected_files.is_empty() {
+        return Err(
+            "No syncable sessions, memories, skills, or settings were selected.".to_owned(),
+        );
+    }
+
+    on_progress(AutoSyncProgress {
+        stage: "connecting".into(),
+        ..Default::default()
+    });
+    let (sync_root, _lock) = open_sync_transport(home, &config.transport, cancel)?;
+    let devices_dir = sync_root.join("devices");
+    fs::create_dir_all(&devices_dir)
+        .map_err(|error| format!("Could not initialize devices directory: {error}"))?;
+
+    let mut source_cache = SourceCache::load(&sync_cfg_path);
+    let self_dir = devices_dir.join(&device_id);
+    let index_path = self_dir.join("index.json");
+    let previous_index: DeviceIndex = fs::read_to_string(&index_path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+
+    let mut report = AutoSyncReport {
+        timestamp,
+        direction: SyncDirection::Push,
+        device_id: device_id.clone(),
+        pushed_added: 0,
+        pushed_updated: 0,
+        pushed_removed: 0,
+        pending_removals: 0,
+        pushed_unchanged: 0,
+        pulled_new: 0,
+        pulled_updated: 0,
+        pulled_skipped: 0,
+        conflicts: Vec::new(),
+        backup_directory: None,
+        hooks_ran: Vec::new(),
+    };
+
+    let total_local = selected_files.len();
+    let mut agent_progress: BTreeMap<String, ProgressCount> = BTreeMap::new();
+    let mut category_progress: BTreeMap<String, ProgressCount> = BTreeMap::new();
+    for (agent, category, _, _) in &selected_files {
+        let a_key = agent_id_str(*agent).to_owned();
+        agent_progress.entry(a_key.clone()).or_default().total += 1;
+        let c_key = format!("{a_key}/{category}");
+        category_progress.entry(c_key).or_default().total += 1;
+    }
+
+    on_progress(AutoSyncProgress {
+        stage: "pushing".into(),
+        completed: Some(0),
+        total: Some(total_local),
+        uploaded_files: Some(0),
+        agent_progress: Some(agent_progress.clone()),
+        category_progress: Some(category_progress.clone()),
+        ..Default::default()
+    });
+
+    let encrypt_recipient = config
+        .recipient
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let encrypted = encrypt_recipient.is_some();
+    let current_home = Some(home.to_string_lossy().into_owned());
+
+    // Preserve previously synced files outside this selection.
+    let mut merged_files = previous_index.files.clone();
+    let mut batch_files = 0usize;
+    let mut batch_bytes = 0u64;
+    let mut batch_keys: Vec<String> = Vec::new();
+    let mut uploaded_files = 0usize;
+    let mut batch_index = 0usize;
+    let is_git_transport = matches!(config.transport, SyncTransport::Git { .. });
+
+    for (index, (agent, category, relative_path, disk_path)) in
+        selected_files.into_iter().enumerate()
+    {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Sync cancelled.".into());
+        }
+        let a_key = agent_id_str(agent).to_owned();
+        let c_key = format!("{a_key}/{category}");
+        if let Some(entry) = agent_progress.get_mut(&a_key) {
+            entry.done += 1;
+        }
+        if let Some(entry) = category_progress.get_mut(&c_key) {
+            entry.done += 1;
+        }
+        let current_rel = relative_path.clone();
+
+        let key = logical_key(agent, &category, &relative_path);
+        let confirmed = previous_index.files.get(&key).filter(|prev| {
+            prev.encrypted == encrypted
+                && prev.stored_path
+                    == mirror_file::stored_path(
+                        &key,
+                        &prev.source_sha256,
+                        prev.bytes,
+                        encrypt_recipient,
+                    )
+                && mirror_file::exists(&self_dir, prev)
+        });
+        let Ok(source) = source_cache.read(
+            &disk_path,
+            confirmed.map(|entry| entry.source_sha256.as_str()),
+        ) else {
+            continue;
+        };
+        let hash = source.hash;
+        let plain_len = source.len;
+        let stored_rel = mirror_file::stored_path(&key, &hash, plain_len, encrypt_recipient);
+        let unchanged = confirmed.is_some_and(|entry| entry.source_sha256 == hash);
+
+        if unchanged {
+            report.pushed_unchanged += 1;
+        } else {
+            let plain = source
+                .bytes
+                .ok_or_else(|| format!("Missing sync content for {current_rel}"))?;
+            let written =
+                mirror_file::write(&self_dir, &stored_rel, &plain, encrypt_recipient, cancel)?;
+            if previous_index.files.contains_key(&key) {
+                report.pushed_updated += 1;
+            } else {
+                report.pushed_added += 1;
+            }
+            batch_files += 1;
+            batch_bytes = batch_bytes.saturating_add(written);
+            batch_keys.push(key.clone());
+            if !is_git_transport {
+                uploaded_files += 1;
+            }
+        }
+
+        if index % 10 == 0 || index + 1 == total_local {
+            let flushed_keys = if !is_git_transport && !batch_keys.is_empty() {
+                Some(std::mem::take(&mut batch_keys))
+            } else {
+                None
+            };
+            on_progress(AutoSyncProgress {
+                stage: "pushing".into(),
+                completed: Some(index + 1),
+                total: Some(total_local),
+                current_agent: Some(agent),
+                current_category: Some(category.clone()),
+                current_file: Some(current_rel.clone()),
+                uploaded_files: Some(uploaded_files),
+                batch_index: if batch_index > 0 {
+                    Some(batch_index)
+                } else {
+                    None
+                },
+                agent_progress: Some(agent_progress.clone()),
+                category_progress: Some(category_progress.clone()),
+                synced_keys: flushed_keys,
+                ..Default::default()
+            });
+        }
+
+        merged_files.insert(
+            key,
+            SyncFileEntry {
+                agent,
+                category: category.clone(),
+                relative_path,
+                stored_path: stored_rel,
+                source_sha256: hash,
+                bytes: plain_len,
+                encrypted,
+            },
+        );
+
+        if let SyncTransport::Git { branch, .. } = &config.transport {
+            if (batch_files >= GIT_PUSH_BATCH_FILES || batch_bytes >= GIT_PUSH_BATCH_BYTES)
+                && index + 1 < total_local
+            {
+                let checkpoint_index = DeviceIndex {
+                    format_version: 1,
+                    device_id: device_id.clone(),
+                    home_dir: current_home.clone(),
+                    updated_at: timestamp,
+                    files: merged_files.clone(),
+                };
+                let index_bytes = serde_json::to_vec_pretty(&checkpoint_index)
+                    .map_err(|error| format!("Could not serialize device index: {error}"))?;
+                atomic_write(&index_path, &index_bytes)?;
+
+                batch_index += 1;
+                on_progress(AutoSyncProgress {
+                    stage: "uploading".into(),
+                    completed: Some(index + 1),
+                    total: Some(total_local),
+                    current_agent: Some(agent),
+                    current_category: Some(category.clone()),
+                    current_file: Some(current_rel.clone()),
+                    uploaded_files: Some(uploaded_files),
+                    batch_index: Some(batch_index),
+                    agent_progress: Some(agent_progress.clone()),
+                    category_progress: Some(category_progress.clone()),
+                    synced_keys: None,
+                    ..Default::default()
+                });
+                let message = format!("sync({device_id}): batch {}/{}", index + 1, total_local);
+                commit_and_push_device(&sync_root, &device_id, branch, &message, cancel)?;
+                source_cache.save();
+                let committed = std::mem::take(&mut batch_keys);
+                uploaded_files += committed.len();
+                on_progress(AutoSyncProgress {
+                    stage: "pushing".into(),
+                    completed: Some(index + 1),
+                    total: Some(total_local),
+                    current_agent: Some(agent),
+                    current_category: Some(category.clone()),
+                    current_file: Some(current_rel),
+                    uploaded_files: Some(uploaded_files),
+                    batch_index: Some(batch_index),
+                    agent_progress: Some(agent_progress.clone()),
+                    category_progress: Some(category_progress.clone()),
+                    synced_keys: Some(committed),
+                    ..Default::default()
+                });
+                batch_files = 0;
+                batch_bytes = 0;
+            }
+        }
+    }
+
+    let changed = report.pushed_added + report.pushed_updated > 0;
+    if changed || !index_path.exists() || previous_index.home_dir != current_home {
+        let next_index = DeviceIndex {
+            format_version: 1,
+            device_id: device_id.clone(),
+            home_dir: current_home,
+            updated_at: timestamp,
+            files: merged_files,
+        };
+        let index_bytes = serde_json::to_vec_pretty(&next_index)
+            .map_err(|error| format!("Could not serialize device index: {error}"))?;
+        atomic_write(&index_path, &index_bytes)?;
+        remove_superseded_storage(&self_dir, &previous_index, &next_index)?;
+
+        if let SyncTransport::Git { branch, .. } = &config.transport {
+            batch_index += 1;
+            on_progress(AutoSyncProgress {
+                stage: "uploading".into(),
+                completed: Some(total_local),
+                total: Some(total_local),
+                uploaded_files: Some(uploaded_files),
+                batch_index: Some(batch_index),
+                agent_progress: Some(agent_progress),
+                category_progress: Some(category_progress),
+                ..Default::default()
+            });
+            let message = format!(
+                "sync({device_id}): +{} ~{} (selected)",
+                report.pushed_added, report.pushed_updated
+            );
+            commit_and_push_device(&sync_root, &device_id, branch, &message, cancel)?;
+            on_progress(AutoSyncProgress {
+                stage: "pushed".into(),
+                uploaded_files: Some(uploaded_files + batch_keys.len()),
+                synced_keys: Some(batch_keys),
+                ..Default::default()
+            });
+        }
+    }
+
+    state.last_sync_at = Some(timestamp);
+    state.last_error = None;
+    save_state(&state_file, &state);
+    append_history(
+        &history_path(&sync_cfg_path),
+        &AutoSyncHistoryEntry {
+            timestamp: report.timestamp,
+            direction: report.direction,
+            device_id: report.device_id.clone(),
+            pushed_added: report.pushed_added,
+            pushed_updated: report.pushed_updated,
+            pushed_removed: 0,
+            pending_removals: 0,
+            pushed_unchanged: report.pushed_unchanged,
+            pulled_new: 0,
+            pulled_updated: 0,
+            pulled_skipped: 0,
+            conflicts: Vec::new(),
+            backup_directory: None,
+            error: None,
+        },
+    );
+    Ok(report)
+}
+
 fn local_destination_path(
     roots: &Roots,
     agent: Agent,
@@ -1163,6 +2157,85 @@ fn local_destination_path(
         Agent::ClaudeCode => &roots.claude,
     };
     Ok(base.join(clean))
+}
+
+fn within_sync_limit(path: &Path) -> bool {
+    fs::metadata(path).map_or(true, |meta| meta.len() <= MAX_SOURCE_BYTES)
+}
+
+fn remove_superseded_storage(
+    root: &Path,
+    previous: &DeviceIndex,
+    current: &DeviceIndex,
+) -> Result<(), String> {
+    for (key, old) in &previous.files {
+        let replacement = current.files.get(key);
+        if replacement.is_some_and(|entry| entry.stored_path == old.stored_path) {
+            continue;
+        }
+        if mirror_file::is_chunked(&old.stored_path) {
+            mirror_file::remove_parts(root, &old.stored_path, old.bytes)?;
+        } else if replacement.is_some_and(|entry| mirror_file::is_chunked(&entry.stored_path))
+            && (old.stored_path == *key || old.stored_path == format!("{key}.age"))
+        {
+            let path = root.join(safe_relative_path(&old.stored_path)?);
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(format!("Could not remove superseded sync file: {error}"))
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn commit_and_push_device(
+    sync_root: &Path,
+    device_id: &str,
+    branch: &str,
+    message: &str,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Sync cancelled.".into());
+    }
+    let rel_device = format!("devices/{device_id}");
+    run_git_cancellable(sync_root, &["add", "--", &rel_device], cancel)?;
+    let status = run_git(sync_root, &["status", "--porcelain", "--", &rel_device])?;
+    if !status.is_empty() {
+        let prev_head = run_git(sync_root, &["rev-parse", "--verify", "HEAD"]).ok();
+        if run_git(sync_root, &["config", "user.name"]).is_err() {
+            run_git(
+                sync_root,
+                &[
+                    "-c",
+                    "user.name=ThreadTote",
+                    "-c",
+                    "user.email=threadtote@local",
+                    "commit",
+                    "-m",
+                    message,
+                ],
+            )?;
+        } else {
+            run_git(sync_root, &["commit", "-m", message])?;
+        }
+        if let Err(err) = run_git_cancellable(sync_root, &["push", "-u", "origin", branch], cancel)
+        {
+            // Roll back the unpushed batch commit so a cancelled or failed push never leaves a bloated commit behind.
+            if let Some(head) = prev_head {
+                let _ = run_git(sync_root, &["reset", "--hard", &head]);
+            } else {
+                let _ = run_git(sync_root, &["update-ref", "-d", "HEAD"]);
+                let _ = run_git(sync_root, &["rm", "-rf", "--cached", "."]);
+                let _ = run_git(sync_root, &["clean", "-fd", "--", "devices"]);
+            }
+            return Err(err);
+        }
+    }
+    Ok(())
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -1200,6 +2273,96 @@ pub fn run_auto_sync(
     config: &AutoSyncConfig,
     direction: SyncDirection,
 ) -> Result<AutoSyncReport, String> {
+    let never_cancel = AtomicBool::new(false);
+    run_auto_sync_with_controls(home, roots, config, direction, &never_cancel, &mut |_| {})
+}
+
+pub fn run_auto_sync_with_controls(
+    home: &Path,
+    roots: Roots,
+    config: &AutoSyncConfig,
+    direction: SyncDirection,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(AutoSyncProgress),
+) -> Result<AutoSyncReport, String> {
+    run_auto_sync_with_plan(home, roots, config, direction, None, cancel, on_progress)
+}
+
+pub fn run_auto_sync_with_plan(
+    home: &Path,
+    roots: Roots,
+    config: &AutoSyncConfig,
+    direction: SyncDirection,
+    approved_plan: Option<&str>,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(AutoSyncProgress),
+) -> Result<AutoSyncReport, String> {
+    run_sync(
+        home,
+        roots,
+        config,
+        direction,
+        approved_plan.map_or(SyncApproval::DeferRemovals, SyncApproval::FullPlan),
+        cancel,
+        on_progress,
+    )
+}
+
+enum SyncApproval<'a> {
+    DeferRemovals,
+    FullPlan(&'a str),
+    Removals(Option<&'a str>),
+}
+
+pub fn run_workbench_sync(
+    home: &Path,
+    roots: Roots,
+    config: &AutoSyncConfig,
+    approved_removals: Option<&str>,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(AutoSyncProgress),
+) -> Result<AutoSyncReport, String> {
+    run_sync(
+        home,
+        roots,
+        config,
+        SyncDirection::Both,
+        SyncApproval::Removals(approved_removals),
+        cancel,
+        on_progress,
+    )
+}
+
+pub fn run_auto_sync_with_removal_plan(
+    home: &Path,
+    roots: Roots,
+    config: &AutoSyncConfig,
+    direction: SyncDirection,
+    approved_removals: &str,
+) -> Result<AutoSyncReport, String> {
+    run_sync(
+        home,
+        roots,
+        config,
+        direction,
+        SyncApproval::Removals(Some(approved_removals)),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+}
+
+fn run_sync(
+    home: &Path,
+    roots: Roots,
+    config: &AutoSyncConfig,
+    direction: SyncDirection,
+    approval: SyncApproval<'_>,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(AutoSyncProgress),
+) -> Result<AutoSyncReport, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Sync cancelled.".into());
+    }
     let timestamp = unix_now();
     let hooks_cfg = hooks::config_path(home);
     let sync_cfg_path = config_path(home);
@@ -1208,23 +2371,13 @@ pub fn run_auto_sync(
     let mut hooks_ran = Vec::new();
     let device_id = sanitize_device_id(&config.device_id);
 
-    let sync_root = match &config.transport {
-        SyncTransport::Folder { path } => {
-            fs::create_dir_all(path)
-                .map_err(|error| format!("Could not open sync folder: {error}"))?;
-            path.clone()
-        }
-        SyncTransport::Git {
-            repo_url,
-            branch,
-            local_clone,
-        } => {
-            prepare_git_workspace(repo_url, branch, local_clone)?;
-            local_clone.clone()
-        }
-    };
+    on_progress(AutoSyncProgress {
+        stage: "connecting".into(),
+        ..Default::default()
+    });
 
-    let _lock = DirLock::acquire(&sync_root)?;
+    let (sync_root, _lock) = open_sync_transport(home, &config.transport, cancel)?;
+    let mut source_cache = SourceCache::load(&sync_cfg_path);
     let devices_dir = sync_root.join("devices");
     fs::create_dir_all(&devices_dir)
         .map_err(|error| format!("Could not initialize devices directory: {error}"))?;
@@ -1236,6 +2389,7 @@ pub fn run_auto_sync(
         pushed_added: 0,
         pushed_updated: 0,
         pushed_removed: 0,
+        pending_removals: 0,
         pushed_unchanged: 0,
         pulled_new: 0,
         pulled_updated: 0,
@@ -1253,11 +2407,14 @@ pub fn run_auto_sync(
             detail: json!({ "direction": "push" }),
             ..Default::default()
         };
-        hooks_ran.extend(hooks::run_hooks(
-            &hooks_cfg,
-            HookEvent::PreExport,
-            &pre_ctx,
-        )?);
+        let unattended = matches!(approval, SyncApproval::DeferRemovals);
+        if unattended {
+            hooks_ran.extend(hooks::run_hooks(
+                &hooks_cfg,
+                HookEvent::PreExport,
+                &pre_ctx,
+            )?);
+        }
 
         let self_dir = devices_dir.join(&device_id);
         let index_path = self_dir.join("index.json");
@@ -1266,7 +2423,62 @@ pub fn run_auto_sync(
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
 
-        let local_files = collect_local_files(&roots, &config.agents)?;
+        on_progress(AutoSyncProgress {
+            stage: "scanning".into(),
+            ..Default::default()
+        });
+        let mut local_files = collect_local_files(&roots, &config.agents)?;
+        let mut removals = sync_removals(&roots, config, &previous_index, &local_files)?;
+        local_files.retain(|(_, _, _, path)| within_sync_limit(path));
+        let approved_hashes = match approval {
+            SyncApproval::FullPlan(approved) => {
+                let hashes = hash_sync_sources(&local_files, cancel)?;
+                if sync_plan_id(config, &previous_index, &hashes, &removals)? != approved {
+                    return Err(STALE_SYNC_PREVIEW.into());
+                }
+                Some(hashes)
+            }
+            SyncApproval::Removals(Some(approved)) => {
+                if removal_plan_id(config, &previous_index, &removals)? != approved {
+                    return Err(STALE_SYNC_PREVIEW.into());
+                }
+                None
+            }
+            SyncApproval::Removals(None) if !removals.is_empty() => {
+                return Err(SYNC_REMOVAL_REVIEW_REQUIRED.into());
+            }
+            SyncApproval::DeferRemovals => {
+                report.pending_removals = removals.len();
+                removals.clear();
+                None
+            }
+            SyncApproval::Removals(None) => None,
+        };
+        if !unattended {
+            hooks_ran.extend(hooks::run_hooks(
+                &hooks_cfg,
+                HookEvent::PreExport,
+                &pre_ctx,
+            )?);
+        }
+        let total_local = local_files.len();
+        let mut agent_progress: BTreeMap<String, ProgressCount> = BTreeMap::new();
+        let mut category_progress: BTreeMap<String, ProgressCount> = BTreeMap::new();
+        for (agent, category, _, _) in &local_files {
+            let a_key = agent_id_str(*agent).to_owned();
+            agent_progress.entry(a_key.clone()).or_default().total += 1;
+            let c_key = format!("{a_key}/{category}");
+            category_progress.entry(c_key).or_default().total += 1;
+        }
+        on_progress(AutoSyncProgress {
+            stage: "pushing".into(),
+            completed: Some(0),
+            total: Some(total_local),
+            uploaded_files: Some(0),
+            agent_progress: Some(agent_progress.clone()),
+            category_progress: Some(category_progress.clone()),
+            ..Default::default()
+        });
         let encrypt_recipient = config
             .recipient
             .as_deref()
@@ -1275,71 +2487,221 @@ pub fn run_auto_sync(
         let encrypted = encrypt_recipient.is_some();
 
         let mut next_files = BTreeMap::new();
-        let mut live_keys = BTreeSet::new();
+        let mut batch_files = 0usize;
+        let mut batch_bytes = 0u64;
+        let mut batch_keys: Vec<String> = Vec::new();
+        let mut uploaded_files = 0usize;
+        let mut batch_index = 0usize;
+        let is_git_transport = matches!(config.transport, SyncTransport::Git { .. });
+        let current_home = Some(home.to_string_lossy().into_owned());
 
-        for (agent, category, relative_path, disk_path) in local_files {
-            let Ok(plain) = fs::read(&disk_path) else {
-                continue;
-            };
-            let hash = sha256_hex(&plain);
+        for (index, (agent, category, relative_path, disk_path)) in
+            local_files.into_iter().enumerate()
+        {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Sync cancelled.".into());
+            }
+            let a_key = agent_id_str(agent).to_owned();
+            let c_key = format!("{a_key}/{category}");
+            if let Some(entry) = agent_progress.get_mut(&a_key) {
+                entry.done += 1;
+            }
+            if let Some(entry) = category_progress.get_mut(&c_key) {
+                entry.done += 1;
+            }
+            let current_rel = relative_path.clone();
             let key = logical_key(agent, &category, &relative_path);
-            let stored_rel = if encrypted {
-                format!("{key}.age")
-            } else {
-                key.clone()
-            };
-            let stored_abs = self_dir.join(safe_relative_path(&stored_rel)?);
-            live_keys.insert(key.clone());
-
-            let unchanged = previous_index.files.get(&key).is_some_and(|prev| {
-                prev.source_sha256 == hash
-                    && prev.encrypted == encrypted
-                    && prev.stored_path == stored_rel
-                    && stored_abs.is_file()
+            let existing = previous_index.files.get(&key).filter(|prev| {
+                prev.encrypted == encrypted
+                    && prev.stored_path
+                        == mirror_file::stored_path(
+                            &key,
+                            &prev.source_sha256,
+                            prev.bytes,
+                            encrypt_recipient,
+                        )
             });
+            let stored_exists = existing.is_some_and(|entry| mirror_file::exists(&self_dir, entry));
+            let confirmed_hash = existing
+                .filter(|_| stored_exists && approved_hashes.is_none())
+                .map(|entry| entry.source_sha256.as_str());
+            let source = source_cache
+                .read(&disk_path, confirmed_hash)
+                .map_err(|error| {
+                    format!(
+                        "Could not read sync source {}: {error}",
+                        disk_path.display()
+                    )
+                })?;
+            let hash = source.hash;
+            let plain_len = source.len;
+            if let Some(approved) = approved_hashes.as_ref() {
+                if approved.get(&key) != Some(&hash) {
+                    return Err(STALE_SYNC_PREVIEW.into());
+                }
+            }
+
+            let stored_rel = mirror_file::stored_path(&key, &hash, plain_len, encrypt_recipient);
+            let matches_index = existing.is_some_and(|entry| entry.source_sha256 == hash);
+            let unchanged = matches_index && stored_exists;
+            if approved_hashes.is_some() && matches_index && !unchanged {
+                return Err(format!(
+                    "The synced copy of {relative_path} is missing from the destination."
+                ));
+            }
 
             if unchanged {
                 report.pushed_unchanged += 1;
             } else {
-                let bytes_to_write = if let Some(recipient) = encrypt_recipient {
-                    encrypt_bytes(&plain, recipient)?
-                } else {
-                    plain
-                };
-                atomic_write(&stored_abs, &bytes_to_write)?;
+                let plain = source
+                    .bytes
+                    .ok_or_else(|| format!("Missing sync content for {current_rel}"))?;
+                let written =
+                    mirror_file::write(&self_dir, &stored_rel, &plain, encrypt_recipient, cancel)?;
                 if previous_index.files.contains_key(&key) {
                     report.pushed_updated += 1;
                 } else {
                     report.pushed_added += 1;
                 }
+                batch_files += 1;
+                batch_bytes = batch_bytes.saturating_add(written);
+                batch_keys.push(key.clone());
+                if !is_git_transport {
+                    uploaded_files += 1;
+                }
+            }
+
+            if index % 10 == 0 || index + 1 == total_local {
+                let flushed_keys = if !is_git_transport && !batch_keys.is_empty() {
+                    Some(std::mem::take(&mut batch_keys))
+                } else {
+                    None
+                };
+                on_progress(AutoSyncProgress {
+                    stage: "pushing".into(),
+                    completed: Some(index + 1),
+                    total: Some(total_local),
+                    current_agent: Some(agent),
+                    current_category: Some(category.clone()),
+                    current_file: Some(current_rel.clone()),
+                    uploaded_files: Some(uploaded_files),
+                    batch_index: if batch_index > 0 {
+                        Some(batch_index)
+                    } else {
+                        None
+                    },
+                    agent_progress: Some(agent_progress.clone()),
+                    category_progress: Some(category_progress.clone()),
+                    synced_keys: flushed_keys,
+                    ..Default::default()
+                });
             }
 
             next_files.insert(
                 key,
                 SyncFileEntry {
                     agent,
-                    category,
+                    category: category.clone(),
                     relative_path,
                     stored_path: stored_rel,
                     source_sha256: hash,
-                    bytes: fs::metadata(&disk_path).map(|m| m.len()).unwrap_or(0),
+                    bytes: plain_len,
                     encrypted,
                 },
             );
+
+            // Progressive batch commit & push for large initial Git syncs so progress
+            // appears on remote promptly and survives interruption.
+            if let SyncTransport::Git { branch, .. } = &config.transport {
+                if (batch_files >= GIT_PUSH_BATCH_FILES || batch_bytes >= GIT_PUSH_BATCH_BYTES)
+                    && index + 1 < total_local
+                {
+                    let mut checkpoint_files = previous_index.files.clone();
+                    for (k, v) in &next_files {
+                        checkpoint_files.insert(k.clone(), v.clone());
+                    }
+                    let checkpoint_index = DeviceIndex {
+                        format_version: 1,
+                        device_id: device_id.clone(),
+                        home_dir: current_home.clone(),
+                        updated_at: timestamp,
+                        files: checkpoint_files,
+                    };
+                    let index_bytes = serde_json::to_vec_pretty(&checkpoint_index)
+                        .map_err(|error| format!("Could not serialize device index: {error}"))?;
+                    atomic_write(&index_path, &index_bytes)?;
+
+                    batch_index += 1;
+                    on_progress(AutoSyncProgress {
+                        stage: "uploading".into(),
+                        completed: Some(index + 1),
+                        total: Some(total_local),
+                        current_agent: Some(agent),
+                        current_category: Some(category.clone()),
+                        current_file: Some(current_rel.clone()),
+                        uploaded_files: Some(uploaded_files),
+                        batch_index: Some(batch_index),
+                        agent_progress: Some(agent_progress.clone()),
+                        category_progress: Some(category_progress.clone()),
+                        synced_keys: None,
+                        ..Default::default()
+                    });
+                    let message = format!("sync({device_id}): batch {}/{}", index + 1, total_local);
+                    commit_and_push_device(&sync_root, &device_id, branch, &message, cancel)?;
+                    source_cache.save();
+                    let committed = std::mem::take(&mut batch_keys);
+                    uploaded_files += committed.len();
+                    on_progress(AutoSyncProgress {
+                        stage: "pushing".into(),
+                        completed: Some(index + 1),
+                        total: Some(total_local),
+                        current_agent: Some(agent),
+                        current_category: Some(category),
+                        current_file: Some(current_rel),
+                        uploaded_files: Some(uploaded_files),
+                        batch_index: Some(batch_index),
+                        agent_progress: Some(agent_progress.clone()),
+                        category_progress: Some(category_progress.clone()),
+                        synced_keys: Some(committed),
+                        ..Default::default()
+                    });
+                    batch_files = 0;
+                    batch_bytes = 0;
+                }
+            }
         }
 
-        // Remove stale files that no longer exist locally.
-        for (old_key, old_entry) in &previous_index.files {
-            if !live_keys.contains(old_key) {
-                if let Ok(clean) = safe_relative_path(&old_entry.stored_path) {
-                    let _ = fs::remove_file(self_dir.join(clean));
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Sync cancelled.".into());
+        }
+        for (key, entry) in &previous_index.files {
+            if next_files.contains_key(key) {
+                continue;
+            }
+            if removals.contains(key) && source_is_missing(&roots, entry)? {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("Sync cancelled.".into());
+                }
+                if !mirror_file::is_chunked(&entry.stored_path) {
+                    let stored = self_dir.join(safe_relative_path(&entry.stored_path)?);
+                    match fs::remove_file(&stored) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            return Err(format!(
+                                "Could not remove synced file {}: {error}",
+                                stored.display()
+                            ))
+                        }
+                    }
                 }
                 report.pushed_removed += 1;
+            } else {
+                next_files.insert(key.clone(), entry.clone());
             }
         }
 
         let changed = report.pushed_added + report.pushed_updated + report.pushed_removed > 0;
-        let current_home = Some(home.to_string_lossy().into_owned());
         if changed || !index_path.exists() || previous_index.home_dir != current_home {
             let next_index = DeviceIndex {
                 format_version: 1,
@@ -1351,34 +2713,26 @@ pub fn run_auto_sync(
             let index_bytes = serde_json::to_vec_pretty(&next_index)
                 .map_err(|error| format!("Could not serialize device index: {error}"))?;
             atomic_write(&index_path, &index_bytes)?;
+            remove_superseded_storage(&self_dir, &previous_index, &next_index)?;
 
             if let SyncTransport::Git { branch, .. } = &config.transport {
-                let rel_device = format!("devices/{device_id}");
-                run_git(&sync_root, &["add", "--", &rel_device])?;
-                let status = run_git(&sync_root, &["status", "--porcelain", "--", &rel_device])?;
-                if !status.is_empty() {
-                    let message = format!(
-                        "sync({device_id}): +{} ~{} -{}",
-                        report.pushed_added, report.pushed_updated, report.pushed_removed
-                    );
-                    if run_git(&sync_root, &["config", "user.name"]).is_err() {
-                        run_git(
-                            &sync_root,
-                            &[
-                                "-c",
-                                "user.name=ThreadTote",
-                                "-c",
-                                "user.email=threadtote@local",
-                                "commit",
-                                "-m",
-                                &message,
-                            ],
-                        )?;
-                    } else {
-                        run_git(&sync_root, &["commit", "-m", &message])?;
-                    }
-                    run_git(&sync_root, &["push", "-u", "origin", branch])?;
-                }
+                on_progress(AutoSyncProgress {
+                    stage: "uploading".into(),
+                    completed: Some(total_local),
+                    total: Some(total_local),
+                    ..Default::default()
+                });
+                let message = format!(
+                    "sync({device_id}): +{} ~{} -{}",
+                    report.pushed_added, report.pushed_updated, report.pushed_removed
+                );
+                commit_and_push_device(&sync_root, &device_id, branch, &message, cancel)?;
+                on_progress(AutoSyncProgress {
+                    stage: "pushed".into(),
+                    uploaded_files: Some(uploaded_files + batch_keys.len()),
+                    synced_keys: Some(batch_keys),
+                    ..Default::default()
+                });
             }
         }
 
@@ -1390,6 +2744,7 @@ pub fn run_auto_sync(
                 "added": report.pushed_added,
                 "updated": report.pushed_updated,
                 "removed": report.pushed_removed,
+                "pending_removals": report.pending_removals,
                 "unchanged": report.pushed_unchanged,
             }),
             ..Default::default()
@@ -1403,6 +2758,10 @@ pub fn run_auto_sync(
 
     // 2. Pull changes from other devices
     if matches!(direction, SyncDirection::Both | SyncDirection::Pull) {
+        on_progress(AutoSyncProgress {
+            stage: "pulling".into(),
+            ..Default::default()
+        });
         let pre_ctx = HookContext {
             device_id: Some(device_id.clone()),
             dest: Some(sync_root.clone()),
@@ -1435,6 +2794,9 @@ pub fn run_auto_sync(
             let mappings = build_path_mappings(config, remote_index.home_dir.as_deref(), home);
 
             for (key, file_entry) in remote_index.files {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("Sync cancelled.".into());
+                }
                 if !config.agents.contains(&file_entry.agent) {
                     continue;
                 }
@@ -1446,20 +2808,14 @@ pub fn run_auto_sync(
                     continue;
                 }
 
-                let stored_path = entry
-                    .path()
-                    .join(safe_relative_path(&file_entry.stored_path)?);
-                let Ok(raw_bytes) = fs::read(&stored_path) else {
+                let Some(plain_bytes) = mirror_file::read(
+                    &entry.path(),
+                    &file_entry,
+                    config.identity.as_deref(),
+                    cancel,
+                )?
+                else {
                     continue;
-                };
-                let plain_bytes = if file_entry.encrypted {
-                    let identity = config.identity.as_deref().ok_or_else(|| {
-                        "Remote sync files are encrypted. Configure your private key path first."
-                            .to_owned()
-                    })?;
-                    decrypt_bytes(&raw_bytes, identity)?
-                } else {
-                    raw_bytes
                 };
 
                 let is_session = file_entry.category == "sessions";
@@ -1628,6 +2984,7 @@ pub fn run_auto_sync(
             pushed_added: report.pushed_added,
             pushed_updated: report.pushed_updated,
             pushed_removed: report.pushed_removed,
+            pending_removals: report.pending_removals,
             pushed_unchanged: report.pushed_unchanged,
             pulled_new: report.pulled_new,
             pulled_updated: report.pulled_updated,
@@ -1703,6 +3060,8 @@ pub fn test_connection(
                 return Err("Git repository URL is empty.".into());
             }
             let output = Command::new("git")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .stdin(std::process::Stdio::null())
                 .args(["ls-remote", "--heads", url])
                 .output()
                 .map_err(|error| format!("Failed to run git ls-remote: {error}"))?;
@@ -1758,24 +3117,7 @@ pub fn resolve_conflict(
     let state_file = state_path(&sync_cfg_path);
     let mut state = load_state(&state_file);
 
-    let sync_root = match &config.transport {
-        SyncTransport::Folder { path } => path.clone(),
-        SyncTransport::Git {
-            repo_url,
-            branch,
-            local_clone,
-        } => {
-            let clone_dir = if local_clone.as_os_str().is_empty() {
-                default_clone_dir(home)
-            } else {
-                local_clone.clone()
-            };
-            prepare_git_workspace(repo_url, branch, &clone_dir)?;
-            clone_dir
-        }
-    };
-
-    let _lock = DirLock::acquire(&sync_root)?;
+    let (sync_root, _lock) = open_sync_transport(home, &config.transport, &AtomicBool::new(false))?;
     let remote_device_dir = sync_root
         .join("devices")
         .join(sanitize_device_id(remote_device_id));
@@ -1796,21 +3138,13 @@ pub fn resolve_conflict(
     let mut backup_path = None;
     let mut written_hash = None;
     if resolution == ConflictResolution::UseRemote {
-        let stored_full = remote_device_dir.join(safe_relative_path(&entry.stored_path)?);
-        let raw_stored = fs::read(&stored_full).map_err(|error| {
-            format!(
-                "Could not read remote file {}: {error}",
-                stored_full.display()
-            )
-        })?;
-        let plain_bytes = if entry.encrypted {
-            let identity = config.identity.as_deref().ok_or_else(|| {
-                "Conflict file is encrypted; configure a decryption identity key first.".to_owned()
-            })?;
-            decrypt_bytes(&raw_stored, identity)?
-        } else {
-            raw_stored
-        };
+        let plain_bytes = mirror_file::read(
+            &remote_device_dir,
+            entry,
+            config.identity.as_deref(),
+            &AtomicBool::new(false),
+        )?
+        .ok_or_else(|| format!("Could not read remote file {}.", entry.relative_path))?;
         let bytes_to_write = if category == "sessions" {
             if let Some(decoded) = decode_session_bytes(relative_path, &plain_bytes) {
                 let (remapped, changed) = remap_session_jsonl(&decoded, &mappings);
@@ -2605,6 +3939,120 @@ mod tests {
     }
 
     #[test]
+    fn large_encrypted_sync_file_round_trips_through_git_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let bare = dir.path().join("remote.git");
+        assert!(Command::new("git")
+            .args(["init", "--bare", "-q"])
+            .arg(&bare)
+            .status()
+            .unwrap()
+            .success());
+        let home_a = dir.path().join("a");
+        let home_b = dir.path().join("b");
+        let source = home_a.join(".codex/AGENTS.md");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        let key_path = dir.path().join("identity.agekey");
+        let key_info = migration::generate_key(key_path.clone()).unwrap();
+        let recipient = key_info["recipient"].as_str().unwrap().to_owned();
+
+        fs::File::create(&source)
+            .unwrap()
+            .set_len(SINGLE_FILE_BYTES + 1)
+            .unwrap();
+        let clone_a = dir.path().join("clone-a");
+        let cfg_a = AutoSyncConfig {
+            transport: SyncTransport::Git {
+                repo_url: bare.to_string_lossy().into_owned(),
+                branch: "main".into(),
+                local_clone: clone_a.clone(),
+            },
+            device_id: "dev-a".into(),
+            recipient: Some(recipient),
+            agents: vec![Agent::Codex],
+            ..AutoSyncConfig::default_for_home(&home_a)
+        };
+        let status = inspect_auto_sync_status(&home_a, Roots::new(&home_a), &cfg_a).unwrap();
+        assert_eq!(status.items[0].status, AutoSyncItemStatus::PendingChunked);
+
+        let report =
+            run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Push).unwrap();
+        assert_eq!(report.pushed_added, 1);
+        let remote_dir = clone_a.join("devices/dev-a");
+        let committed = read_sync_index(&cfg_a, "dev-a");
+        let entry = committed.files.get("codex/guidance/AGENTS.md").unwrap();
+        assert!(entry.encrypted);
+        let parts_dir = remote_dir.join(&entry.stored_path);
+        assert!(parts_dir.is_dir());
+        let parts: Vec<_> = fs::read_dir(&parts_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(parts.len(), 9);
+        assert!(parts
+            .iter()
+            .all(|p| fs::metadata(p).unwrap().len() < SINGLE_FILE_BYTES));
+        // Older readers attempt to read stored_path as a regular file and therefore skip this entry.
+        assert!(fs::read(&parts_dir).is_err());
+
+        let cfg_b = AutoSyncConfig {
+            transport: SyncTransport::Git {
+                repo_url: bare.to_string_lossy().into_owned(),
+                branch: "main".into(),
+                local_clone: dir.path().join("clone-b"),
+            },
+            device_id: "dev-b".into(),
+            identity: Some(key_path.clone()),
+            ..cfg_a.clone()
+        };
+        let report =
+            run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
+        assert_eq!(report.pulled_new, 1);
+        let received = home_b.join(".codex/AGENTS.md");
+        assert_eq!(
+            sha256_hex(&fs::read(received).unwrap()),
+            entry.source_sha256
+        );
+
+        fs::write(parts_dir.join("0000.part"), b"corrupted").unwrap();
+        assert!(
+            mirror_file::read(&remote_dir, entry, Some(&key_path), &AtomicBool::new(false))
+                .is_err()
+        );
+        // The next Git run restores the committed mirror and replaces the old parts with the short file.
+        fs::write(&source, "short update").unwrap();
+        let report =
+            run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Push).unwrap();
+        assert_eq!(report.pushed_updated, 1);
+        assert!(!parts_dir.exists());
+    }
+
+    #[test]
+    fn sync_excludes_files_above_the_supported_size_without_reporting_pending_upload() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let source = home.join(".codex/AGENTS.md");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::File::create(&source)
+            .unwrap()
+            .set_len(MAX_SOURCE_BYTES + 1)
+            .unwrap();
+        let cfg = AutoSyncConfig {
+            transport: SyncTransport::Folder {
+                path: dir.path().join("remote"),
+            },
+            agents: vec![Agent::Codex],
+            ..AutoSyncConfig::default_for_home(&home)
+        };
+        let status = inspect_auto_sync_status(&home, Roots::new(&home), &cfg).unwrap();
+        assert_eq!(status.excluded_size, 1);
+        assert_eq!(status.items[0].status, AutoSyncItemStatus::ExcludedSize);
+        assert_eq!(status.pending_new, 0);
+        let report = run_auto_sync(&home, Roots::new(&home), &cfg, SyncDirection::Push).unwrap();
+        assert_eq!(report.pushed_added, 0);
+    }
+
+    #[test]
     fn incremental_git_sync_pushes_and_pulls_between_two_devices() {
         let dir = tempfile::tempdir().unwrap();
         let bare = dir.path().join("remote.git");
@@ -2650,9 +4098,28 @@ mod tests {
             ..cfg_a.clone()
         };
 
-        let pushed =
-            run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Push).unwrap();
+        let mut confirmed = Vec::new();
+        let pushed = run_auto_sync_with_controls(
+            &home_a,
+            Roots::new(&home_a),
+            &cfg_a,
+            SyncDirection::Push,
+            &AtomicBool::new(false),
+            &mut |progress| {
+                if progress.stage == "pushed" {
+                    confirmed.extend(progress.synced_keys.unwrap_or_default());
+                }
+            },
+        )
+        .unwrap();
         assert_eq!(pushed.pushed_added, 1);
+        assert_eq!(confirmed, ["codex/guidance/AGENTS.md"]);
+
+        // The worktree can change independently of the most recent confirmed push.
+        fs::write(clone_a.join("devices/dev-a/index.json"), "{}").unwrap();
+        let snapshot = inspect_auto_sync_status(&home_a, Roots::new(&home_a), &cfg_a).unwrap();
+        assert_eq!(snapshot.synced, 1);
+        assert_eq!(snapshot.pending_new, 0);
 
         let pulled =
             run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
@@ -2661,6 +4128,10 @@ mod tests {
             fs::read_to_string(home_b.join(".codex/AGENTS.md")).unwrap(),
             "# Team rules\n"
         );
+
+        fs::rename(&bare, dir.path().join("offline.git")).unwrap();
+        let result = run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Pull);
+        assert!(result.unwrap_err().starts_with("git fetch"));
     }
 
     #[test]
@@ -3198,5 +4669,293 @@ mod tests {
         let desktop = render_autostart_desktop_entry(exe);
         assert!(desktop.contains("--background"));
         assert!(desktop.contains("X-GNOME-Autostart-enabled=true"));
+    }
+
+    #[test]
+    fn cancels_auto_sync_cleanly_when_cancel_token_is_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let sync_dir = dir.path().join("shared-sync");
+        let home = dir.path().join("home");
+        fs::create_dir_all(home.join(".codex")).unwrap();
+        fs::write(home.join(".codex/AGENTS.md"), "# rules\n").unwrap();
+
+        let cfg = AutoSyncConfig {
+            enabled: true,
+            transport: SyncTransport::Folder { path: sync_dir },
+            device_id: "mac-a".into(),
+            agents: vec![Agent::Codex],
+            recipient: None,
+            identity: None,
+            interval_minutes: 15,
+            schedule: None,
+            auto_merge: true,
+            path_mappings: Vec::new(),
+            keep_running_in_background: true,
+        };
+        let cancel = AtomicBool::new(true);
+        let err = run_auto_sync_with_controls(
+            &home,
+            Roots::new(&home),
+            &cfg,
+            SyncDirection::Both,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(err, "Sync cancelled.");
+    }
+
+    #[test]
+    fn pushes_selected_items_without_deleting_existing_remote_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let sync_dir = dir.path().join("shared-sync");
+        let home_a = dir.path().join("home-a");
+        let home_b = dir.path().join("home-b");
+        fs::create_dir_all(home_a.join(".codex/sessions/2026/04/01")).unwrap();
+        fs::create_dir_all(home_a.join(".agents/skills/keep-skill")).unwrap();
+        fs::write(home_a.join(".codex/AGENTS.md"), "# Team rules\n").unwrap();
+        fs::write(
+            home_a.join(".agents/skills/keep-skill/SKILL.md"),
+            "# Keep skill\n",
+        )
+        .unwrap();
+        let session_a = "sessions/2026/04/01/rollout-2026-04-01T10-00-00-66666666-6666-4666-8666-666666666666.jsonl";
+        fs::write(
+            home_a.join(".codex").join(session_a),
+            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"66666666-6666-4666-8666-666666666666\",\"cwd\":\"/tmp/demo\"}}\n",
+        )
+        .unwrap();
+
+        let cfg_a = AutoSyncConfig {
+            enabled: true,
+            transport: SyncTransport::Folder {
+                path: sync_dir.clone(),
+            },
+            device_id: "mac-a".into(),
+            agents: vec![Agent::Codex],
+            recipient: None,
+            identity: None,
+            interval_minutes: 15,
+            schedule: None,
+            auto_merge: true,
+            path_mappings: Vec::new(),
+            keep_running_in_background: true,
+        };
+        let cfg_b = AutoSyncConfig {
+            device_id: "mac-b".into(),
+            ..cfg_a.clone()
+        };
+
+        // First push only guidance
+        let sel1 = vec![Selection {
+            agent: Agent::Codex,
+            guidance: true,
+            ..Default::default()
+        }];
+        let cancel = AtomicBool::new(false);
+        let r1 = push_selection_with_controls(
+            &home_a,
+            Roots::new(&home_a),
+            &cfg_a,
+            &sel1,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(r1.pushed_added, 1);
+
+        // Second push only one session + one skill; guidance must remain in remote index
+        let sel2 = vec![Selection {
+            agent: Agent::Codex,
+            sessions: vec![session_a.into()],
+            skills: vec!["keep-skill".into()],
+            ..Default::default()
+        }];
+        let r2 = push_selection_with_controls(
+            &home_a,
+            Roots::new(&home_a),
+            &cfg_a,
+            &sel2,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(r2.pushed_added, 2);
+
+        // Device B pulls all 3 files seamlessly
+        let pull_b =
+            run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
+        assert_eq!(pull_b.pulled_new, 3);
+        assert!(home_b.join(".codex/AGENTS.md").is_file());
+        assert!(home_b.join(".codex").join(session_a).is_file());
+        assert!(home_b.join(".agents/skills/keep-skill/SKILL.md").is_file());
+    }
+
+    #[test]
+    fn approved_sync_rejects_changes_and_lists_confirmed_removals() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let sync = dir.path().join("sync");
+        let source = home.join(".codex/AGENTS.md");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, "seed").unwrap();
+        let cfg = AutoSyncConfig {
+            transport: SyncTransport::Folder { path: sync.clone() },
+            device_id: "test".into(),
+            agents: vec![Agent::Codex],
+            ..AutoSyncConfig::default_for_home(&home)
+        };
+        let apply = |id: &str| {
+            run_auto_sync_with_plan(
+                &home,
+                Roots::new(&home),
+                &cfg,
+                SyncDirection::Both,
+                Some(id),
+                &AtomicBool::new(false),
+                &mut |_| {},
+            )
+        };
+        let preview = || preview_auto_sync(&home, Roots::new(&home), &cfg).unwrap();
+        let before = preview();
+        fs::write(&source, "edit").unwrap();
+        assert_eq!(
+            apply(before.plan_id.as_deref().unwrap()).unwrap_err(),
+            STALE_SYNC_PREVIEW
+        );
+        let remote = sync.join("devices/test/codex/guidance/AGENTS.md");
+        assert!(!remote.exists());
+        apply(preview().plan_id.as_deref().unwrap()).unwrap();
+        assert_eq!(fs::read(&remote).unwrap(), b"edit");
+
+        fs::remove_file(&source).unwrap();
+        let deletion = preview();
+        assert_eq!(deletion.pending_removal, 1);
+        assert_eq!(deletion.items[0].status, AutoSyncItemStatus::PendingRemoval);
+        assert!(remote.exists());
+        let report = apply(deletion.plan_id.as_deref().unwrap()).unwrap();
+        assert_eq!(report.pushed_removed, 1);
+        assert!(!remote.exists());
+    }
+
+    #[test]
+    fn workbench_sync_only_requires_approval_for_remote_removals() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let sync = dir.path().join("sync");
+        let source = home.join(".codex/AGENTS.md");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, "initial").unwrap();
+        let config = AutoSyncConfig {
+            transport: SyncTransport::Folder { path: sync.clone() },
+            device_id: "test".into(),
+            agents: vec![Agent::Codex],
+            ..AutoSyncConfig::default_for_home(&home)
+        };
+        let run = |approved| {
+            run_workbench_sync(
+                &home,
+                Roots::new(&home),
+                &config,
+                approved,
+                &AtomicBool::new(false),
+                &mut |_| {},
+            )
+        };
+        assert_eq!(run(None).unwrap().pushed_added, 1);
+        fs::write(&source, "updated").unwrap();
+        assert_eq!(run(None).unwrap().pushed_updated, 1);
+
+        fs::remove_file(&source).unwrap();
+        assert_eq!(run(None).unwrap_err(), SYNC_REMOVAL_REVIEW_REQUIRED);
+        let remote = sync.join("devices/test/codex/guidance/AGENTS.md");
+        assert_eq!(fs::read(&remote).unwrap(), b"updated");
+        let review = preview_sync_removals(Roots::new(&home), &config).unwrap();
+        assert_eq!(review.pending_removal, 1);
+        assert_eq!(review.items[0].status, AutoSyncItemStatus::PendingRemoval);
+        assert_eq!(run(review.plan_id.as_deref()).unwrap().pushed_removed, 1);
+        assert!(!remote.exists());
+    }
+
+    #[test]
+    fn source_read_failure_preserves_remote_file_and_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let sync = dir.path().join("sync");
+        let source = home.join(".codex/AGENTS.md");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, "keep me").unwrap();
+        let cfg = AutoSyncConfig {
+            transport: SyncTransport::Folder { path: sync.clone() },
+            device_id: "test".into(),
+            agents: vec![Agent::Codex],
+            ..AutoSyncConfig::default_for_home(&home)
+        };
+        run_auto_sync(&home, Roots::new(&home), &cfg, SyncDirection::Push).unwrap();
+        let remote = sync.join("devices/test");
+        let original_index = fs::read(remote.join("index.json")).unwrap();
+        let result = run_auto_sync_with_controls(
+            &home,
+            Roots::new(&home),
+            &cfg,
+            SyncDirection::Push,
+            &AtomicBool::new(false),
+            &mut |event| {
+                if event.stage == "pushing" && event.completed == Some(0) {
+                    fs::remove_file(&source).unwrap();
+                    fs::create_dir(&source).unwrap();
+                }
+            },
+        );
+        assert!(result.unwrap_err().contains("Could not read sync source"));
+        assert_eq!(fs::read(remote.join("index.json")).unwrap(), original_index);
+        assert_eq!(
+            fs::read(remote.join("codex/guidance/AGENTS.md")).unwrap(),
+            b"keep me"
+        );
+    }
+
+    #[test]
+    fn inspect_auto_sync_status_distinguishes_synced_new_and_updated_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let sync_dir = dir.path().join("sync");
+        fs::create_dir_all(home.join(".codex")).unwrap();
+        fs::write(home.join(".codex/AGENTS.md"), "v1 guidance").unwrap();
+        fs::write(home.join(".codex/config.toml"), "model = \"o3\"\n").unwrap();
+
+        let cfg = AutoSyncConfig {
+            enabled: true,
+            transport: SyncTransport::Folder {
+                path: sync_dir.clone(),
+            },
+            device_id: "mac-a".into(),
+            agents: vec![Agent::Codex],
+            ..AutoSyncConfig::default_for_home(&home)
+        };
+
+        let before = inspect_auto_sync_status(&home, Roots::new(&home), &cfg).unwrap();
+        assert!(before.configured);
+        assert_eq!(before.synced, 0);
+        assert_eq!(before.pending_new, 2);
+        assert_eq!(before.pending_update, 0);
+
+        run_auto_sync(&home, Roots::new(&home), &cfg, SyncDirection::Push).unwrap();
+        let after = inspect_auto_sync_status(&home, Roots::new(&home), &cfg).unwrap();
+        assert_eq!(after.synced, 2);
+        assert_eq!(after.pending_new, 0);
+        assert_eq!(after.pending_update, 0);
+
+        fs::write(home.join(".codex/AGENTS.md"), "v2 guidance updated").unwrap();
+        fs::create_dir_all(home.join(".agents/skills/demo")).unwrap();
+        fs::write(home.join(".agents/skills/demo/SKILL.md"), "# demo").unwrap();
+
+        let mixed = inspect_auto_sync_status(&home, Roots::new(&home), &cfg).unwrap();
+        assert_eq!(mixed.synced, 1);
+        assert_eq!(mixed.pending_update, 1);
+        assert_eq!(mixed.pending_new, 1);
+        assert_eq!(mixed.items[0].status, AutoSyncItemStatus::PendingUpdate);
+        assert_eq!(mixed.items[1].status, AutoSyncItemStatus::PendingNew);
+        assert_eq!(mixed.items[2].status, AutoSyncItemStatus::Synced);
     }
 }

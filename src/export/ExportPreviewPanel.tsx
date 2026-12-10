@@ -1,3 +1,5 @@
+import { WorkbenchTask } from "../shared/WorkbenchTask";
+import { WorkbenchFooter, WorkbenchLayout, WorkbenchRoute } from "../shared/Workbench";
 import { inlineNote, pill } from "../shared/appearance.css";
 import * as previewStyles from "./ExportPreviewPanel.css";
 import { Button } from "@mantine/core";
@@ -9,13 +11,16 @@ import { DependencyPanel } from "../restore/DependencyPanel";
 import { pathName } from "../shared/format";
 import {
   IconAlertTriangle,
+  IconCheck,
   IconChevronDown,
   IconChevronRight,
   IconGitBranch,
   IconLock,
   IconPackage,
+  IconSync,
 } from "../shared/icons";
-import type { Agent, ExportPreview } from "../tauri/protocol";
+import type { Agent, AutoSyncConfig, AutoSyncProgress, AutoSyncReport, ExportPreview } from "../tauri/protocol";
+import { RemoteSyncCard } from "./RemoteSyncCard";
 import { isValidRecipient } from "./selection";
 import {
   CategorizedFilesCard,
@@ -57,9 +62,12 @@ function CollapsibleDependencies({ plan, disabled }: { plan: ExportPreview; disa
 
 interface ExportPreviewPanelProps {
   modeNav?: ReactNode;
+  task?: ReactNode;
+  onCancelTask?: () => void;
   plan: ExportPreview;
   heading: RefObject<HTMLHeadingElement | null>;
   count: number;
+  providerCounts?: Partial<Record<Agent, number>>;
   source: Agent;
   encrypt: boolean;
   recipient: string;
@@ -68,11 +76,23 @@ interface ExportPreviewPanelProps {
   onIncludeProject: (path: string, source: Agent) => void;
   onBackToSelect: () => void;
   onSave: () => void;
+  remoteConfig?: AutoSyncConfig | null;
+  lastRemoteSyncReport?: AutoSyncReport;
+  syncingRemote?: boolean;
+  remoteSyncCancelling?: boolean;
+  remoteSyncProgress?: AutoSyncProgress;
+  onSyncToRemote?: () => void;
+  onOpenRemoteSetup?: () => void;
+  onCancelRemoteSync?: () => void;
 }
 
 export function ExportPreviewPanel({
-  modeNav, plan, heading, count, source, encrypt, recipient, includesMemories,
+  modeNav,
+  task,
+  onCancelTask, plan, heading, count, providerCounts, source, encrypt, recipient, includesMemories,
   disabled, onIncludeProject, onBackToSelect, onSave,
+  remoteConfig, lastRemoteSyncReport, syncingRemote, remoteSyncCancelling, remoteSyncProgress,
+  onSyncToRemote, onOpenRemoteSetup, onCancelRemoteSync,
 }: ExportPreviewPanelProps) {
   const { t } = useLanguage();
   const [activeAgent, setActiveAgent] = useState<Agent | "all">("all");
@@ -80,6 +100,12 @@ export function ExportPreviewPanel({
   const visibleProviders = activeAgent === "all"
     ? providerList
     : providerList.filter(item => (item.agent ?? source) === activeAgent);
+
+  const visibleCount = activeAgent === "all"
+    ? count
+    : (providerCounts?.[activeAgent] ?? visibleProviders.reduce((sum, p) => sum + p.files.length + getWorkspaces(p).length, 0));
+  const remoteSyncDone = Boolean(lastRemoteSyncReport && !syncingRemote);
+  const agentProgressMap = remoteSyncProgress?.agent_progress;
 
   const totalWorkspaces = visibleProviders.reduce(
     (sum, provider) => sum + getWorkspaces(provider).length,
@@ -93,7 +119,7 @@ export function ExportPreviewPanel({
 
   return (
     <section className="view-shell" aria-label={t("Export preview")}>
-      <div className={workbench.workbench}>
+      <WorkbenchLayout>
         <aside className={workbench.sidebar} aria-label={t("Export preview")}>
           {modeNav}
           <nav className={previewStyles.sidebarNav} aria-label={t("Bundle scope")}>
@@ -113,6 +139,14 @@ export function ExportPreviewPanel({
             {providerList.map(provider => {
               const agent = provider.agent ?? source;
               const workspaceCount = getWorkspaces(provider).length;
+              const agentProg = agentProgressMap?.[agent];
+              const isAgentDone = Boolean(
+                remoteSyncDone
+                || (syncingRemote && agentProg && agentProg.total > 0 && agentProg.done >= agentProg.total),
+              );
+              const isAgentActive = Boolean(
+                syncingRemote && (remoteSyncProgress?.current_agent === agent || (agentProg && agentProg.done > 0)),
+              );
               return (
                 <button
                   key={agent}
@@ -123,9 +157,17 @@ export function ExportPreviewPanel({
                 >
                   <img width={15} height={15} src={agentLogos[agent]} alt="" />
                   <span>{agentName(agent)}</span>
-                  {workspaceCount > 0 && (
+                  {isAgentDone ? (
+                    <span className={previewStyles.sidebarSyncDone} aria-label={t("Synced")}>
+                      <IconCheck size={13} />
+                    </span>
+                  ) : isAgentActive && agentProg ? (
+                    <span className={`${previewStyles.sidebarSyncActive} tabular`}>
+                      {agentProg.done}/{agentProg.total}
+                    </span>
+                  ) : workspaceCount > 0 ? (
                     <span className={`${previewStyles.sidebarNavCount} tabular`}>{workspaceCount} Git</span>
-                  )}
+                  ) : null}
                 </button>
               );
             })}
@@ -140,14 +182,20 @@ export function ExportPreviewPanel({
                 {providerList.map(item => agentName(item.agent ?? source)).join(" · ")} · {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
               </span>
             </div>
-            <span className={`${pill()} tabular`}>{t("{0} selected", count)}</span>
           </header>
 
           <div className={previewStyles.reviewBody}>
+            <WorkbenchRoute
+              source={{ label: t("Source"), value: t("Local agent files") }}
+              destination={{ label: t("Destination"), value: t("Choose when saving") }}
+            />
+            {task ?? (!syncingRemote && !lastRemoteSyncReport && <WorkbenchTask label={t("Review the export plan")}
+              meta={t("{0} selected", count)}
+              detail={t("Choose where to save the bundle after reviewing the plan.")} />)}
             <div className={previewStyles.summaryGrid}>
               <div className={previewStyles.summaryTile}>
                 <span className={previewStyles.summaryLabel}>{t("Selected items")}</span>
-                <span className={`${previewStyles.summaryValue} tabular`}>{count}</span>
+                <span className={`${previewStyles.summaryValue} tabular`}>{visibleCount}</span>
               </div>
               <div className={previewStyles.summaryTile}>
                 <span className={previewStyles.summaryLabel}>{t("Git workspaces")}</span>
@@ -170,6 +218,18 @@ export function ExportPreviewPanel({
                 </span>
               </div>
             </div>
+
+            {onOpenRemoteSetup && (
+              <RemoteSyncCard
+                config={remoteConfig}
+                syncing={Boolean(syncingRemote)}
+                cancelling={Boolean(remoteSyncCancelling)}
+                progress={remoteSyncProgress}
+                lastReport={lastRemoteSyncReport}
+                disabled={disabled}
+                onConfigure={onOpenRemoteSetup}
+              />
+            )}
 
             {includesMemories && !encrypt && (
               <div className={inlineNote({ tone: "warning" })}>
@@ -197,7 +257,11 @@ export function ExportPreviewPanel({
                   </div>
                   <ProviderExportDetails
                     plan={provider}
+                    agent={agent}
                     disabled={disabled}
+                    syncingRemote={syncingRemote}
+                    remoteSyncProgress={remoteSyncProgress}
+                    remoteSyncDone={remoteSyncDone}
                     onIncludeProject={path => onIncludeProject(path, agent)}
                   />
                 </section>
@@ -206,41 +270,74 @@ export function ExportPreviewPanel({
               <div id={`export-preview-${source}`} className={previewStyles.providerSection}>
                 <ProviderExportDetails
                   plan={plan}
+                  agent={source}
                   disabled={disabled}
+                  syncingRemote={syncingRemote}
+                  remoteSyncProgress={remoteSyncProgress}
+                  remoteSyncDone={remoteSyncDone}
                   onIncludeProject={path => onIncludeProject(path, source)}
                 />
               </div>
             )}
           </div>
         </div>
-      </div>
+      </WorkbenchLayout>
 
-      <footer className="stage-footer">
-        <div className={previewStyles.footerContent}>
-          <span className={previewStyles.footerMeta}>
-            {encrypt ? <IconLock size={13} /> : <IconPackage size={13} />}
-            <span>{encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}</span>
-            <span>·</span>
-            <span className="tabular">{t("{0} selected", count)}</span>
-          </span>
-          <div className={previewStyles.footerActions}>
-            <Button variant="default" disabled={disabled} onClick={onBackToSelect}>{t("Back to selection")}</Button>
-            <Button
-              disabled={disabled || (encrypt && !isValidRecipient(recipient))}
-              onClick={onSave}
-            >
-              {encrypt ? t("Save encrypted bundle") : t("Save bundle")}
-            </Button>
+      <WorkbenchFooter>
+            <span className={previewStyles.footerMeta}>
+              {encrypt ? <IconLock size={13} /> : <IconPackage size={13} />}
+              <span>{encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}</span>
+              <span>·</span>
+              <span className="tabular">{t("{0} selected", count)}</span>
+            </span>
+          <div className={workbench.footerActions}>
+            {syncingRemote ? (
+              <Button
+                variant="subtle"
+                color="red"
+                disabled={remoteSyncCancelling}
+                onClick={onCancelRemoteSync}
+              >
+                {remoteSyncCancelling ? t("Cancelling…") : t("Cancel")}
+              </Button>
+            ) : onCancelTask ? (
+              <Button variant="subtle" onClick={onCancelTask}>{t("Cancel")}</Button>
+            ) : (
+              <>
+                <Button variant="default" disabled={disabled} onClick={onBackToSelect}>{t("Back to selection")}</Button>
+                {onSyncToRemote && (
+                  <Button
+                    variant="default"
+                    leftSection={<IconSync size={14} />}
+                    disabled={disabled}
+                    onClick={onSyncToRemote}
+                  >
+                    {t("Sync to remote")}
+                  </Button>
+                )}
+                <Button
+                  disabled={disabled || (encrypt && !isValidRecipient(recipient))}
+                  onClick={onSave}
+                >
+                  {encrypt ? t("Save encrypted bundle") : t("Save bundle")}
+                </Button>
+              </>
+            )}
           </div>
-        </div>
-      </footer>
+      </WorkbenchFooter>
     </section>
   );
 }
 
-function ProviderExportDetails({ plan, disabled, onIncludeProject }: {
+function ProviderExportDetails({
+  plan, agent, disabled, syncingRemote, remoteSyncProgress, remoteSyncDone, onIncludeProject,
+}: {
   plan: ExportPreview;
+  agent: Agent;
   disabled: boolean;
+  syncingRemote?: boolean;
+  remoteSyncProgress?: AutoSyncProgress;
+  remoteSyncDone?: boolean;
   onIncludeProject: (path: string) => void;
 }) {
   const { t } = useLanguage();
@@ -304,7 +401,13 @@ function ProviderExportDetails({ plan, disabled, onIncludeProject }: {
         </section>
       )}
 
-      <CategorizedFilesCard paths={plan.files} />
+      <CategorizedFilesCard
+        paths={plan.files}
+        agent={agent}
+        syncingRemote={syncingRemote}
+        remoteSyncProgress={remoteSyncProgress}
+        remoteSyncDone={remoteSyncDone}
+      />
     </>
   );
 }

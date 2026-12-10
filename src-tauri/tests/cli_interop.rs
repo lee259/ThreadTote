@@ -2396,3 +2396,84 @@ fn exports_both_providers_in_one_bundle_and_restores_isolated_profiles() -> migr
         .is_file());
     Ok(())
 }
+
+#[test]
+fn file_sync_cli_previews_removals_and_pushes_only_selected_files() -> migration::Result<()> {
+    let f = Fixture::new()?;
+    let sync_config = f.home.join("sync.toml");
+    let mirror = f.home.join("mirror");
+    fs::write(
+        &sync_config,
+        format!(
+            "device_id = \"cli-test\"\nagents = [\"codex\"]\n[transport]\nkind = \"folder\"\npath = {}\n",
+            serde_json::to_string(&mirror)?
+        ),
+    )?;
+    fs::write(f.codex.join("AGENTS.md"), "portable guidance")?;
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_threadtote"))
+            .current_dir(&f.home)
+            .env("THREADTOTE_SYNC_CONFIG", &sync_config)
+            .env("THREADTOTE_HOOKS_CONFIG", f.home.join("hooks.toml"))
+            .args(["--codex-home", f.codex.to_str().unwrap()])
+            .args(["--skills-root", f.skills.to_str().unwrap()])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let ok = |args: &[&str]| -> Value {
+        let output = cli(args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+
+    let selection = f.home.join("selection.json");
+    fs::write(
+        &selection,
+        serde_json::to_vec(&serde_json::json!([{
+            "agent": "codex", "sessions": [], "artifacts": [], "skills": [],
+            "guidance": true, "projectFiles": []
+        }]))?,
+    )?;
+    let pushed = ok(&[
+        "auto-sync",
+        "push-selection",
+        "--selection",
+        selection.to_str().unwrap(),
+    ]);
+    let remote = mirror.join("devices/cli-test/codex");
+    assert_eq!(pushed["pushed_added"], 1);
+    assert!(remote.join("guidance/AGENTS.md").is_file());
+    assert!(!remote.join("skills/take/SKILL.md").exists());
+
+    fs::remove_file(f.codex.join("AGENTS.md"))?;
+    let unattended = ok(&["auto-sync", "run", "--push-only"]);
+    assert_eq!(unattended["pushed_removed"], 0);
+    assert_eq!(unattended["pending_removals"], 1);
+    assert!(remote.join("guidance/AGENTS.md").is_file());
+    assert!(remote.join("skills/take/SKILL.md").is_file());
+
+    let status = ok(&["auto-sync", "status", "--files"]);
+    assert_eq!(status["snapshot"]["pending_removal"], 1);
+    let review = ok(&["auto-sync", "preview-removals"]);
+    assert_eq!(review["items"][0]["relative_path"], "AGENTS.md");
+    let plan = plan_id(&review);
+
+    // Reappearance invalidates a removal approval before the destination is changed.
+    fs::write(f.codex.join("AGENTS.md"), "restored locally")?;
+    let stale = cli(&["auto-sync", "run", "--push-only", "--apply-removals", plan]);
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("preview is stale"));
+    assert!(remote.join("guidance/AGENTS.md").is_file());
+
+    fs::remove_file(f.codex.join("AGENTS.md"))?;
+    let removed = ok(&["auto-sync", "run", "--push-only", "--apply-removals", plan]);
+    assert_eq!(removed["pushed_removed"], 1);
+    assert!(!remote.join("guidance/AGENTS.md").exists());
+    assert!(remote.join("skills/take/SKILL.md").is_file());
+    Ok(())
+}

@@ -655,3 +655,10 @@ export const optionsPathCopy = style({
   minWidth: 0,
   fontSize: 12.5,
 });
+
+export const syncPreviewEmpty = style({ margin: "8px 16px", color: theme.text.muted, fontSize: 12 });
+
+export const readOnlyItem = style({
+  flex: 1,
+  minWidth: 0,
+});

@@ -99,6 +99,8 @@ function makeScopes(): AgentScopeSummary[] {
 
 function Harness(overrides: {
   agentScopes?: AgentScopeSummary[];
+  canExport?: boolean;
+  bundleCount?: number;
   onToggleAgent?: ReturnType<typeof vi.fn>;
   onToggleFile?: ReturnType<typeof vi.fn>;
   onBatchToggleFiles?: ReturnType<typeof vi.fn>;
@@ -126,8 +128,8 @@ function Harness(overrides: {
           includedAgents={["codex", "claude-code"]}
           disabled={false}
           scanning={false}
-          canExport
-          bundleCount={8}
+          canExport={overrides.canExport ?? true}
+          bundleCount={overrides.bundleCount ?? 8}
           bundleWorkspaceCount={2}
           sourceBytes={4096}
           incompleteSourceSize={false}
@@ -396,5 +398,22 @@ describe("WorkspaceScope", () => {
       ]),
       false,
     );
+  });
+
+  it("offers a Clear filter action in empty states and explains why export is disabled when nothing is selected", async () => {
+    const user = userEvent.setup();
+    render(<Harness canExport={false} bundleCount={0} />);
+
+    expect(screen.getByText("至少选择一项内容才能创建迁移包。")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "预览迁移包" }) as HTMLButtonElement).disabled).toBe(true);
+
+    const search = screen.getByRole("textbox", { name: "搜索工作区或内容" });
+    await user.type(search, "nonexistent-item-xyz");
+    const clearButtons = screen.getAllByRole("button", { name: "清空筛选" });
+    expect(clearButtons.length).toBeGreaterThanOrEqual(2);
+
+    await user.click(clearButtons[clearButtons.length - 1]!);
+    expect((search as HTMLInputElement).value).toBe("");
+    expect(screen.getByText("Fix login redirect")).toBeTruthy();
   });
 });

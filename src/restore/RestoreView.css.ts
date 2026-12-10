@@ -64,17 +64,6 @@ export const content = style({
   },
 });
 
-export const progressStatus = style({
-  display: "flex",
-  justifyContent: "space-between",
-  gap: 12,
-  color: theme.text.secondary,
-  fontSize: 13,
-  fontVariantNumeric: "tabular-nums",
-});
-export const progressTrack = style({ backgroundColor: theme.border.subtle });
-export const progressFill = style({ backgroundColor: theme.accent.base });
-
 export const setupRow = style({
   display: "flex", alignItems: "center", flexWrap: "wrap", gap: 10, padding: 12,
   selectors: { "& + &": { borderTop: `1px solid ${theme.border.subtle}` } },
@@ -82,24 +71,6 @@ export const setupRow = style({
 
 export const setupText = style({ display: "grid", gap: 2, flex: "1 1 120px", minWidth: 0, overflowWrap: "anywhere", fontSize: 13 });
 export const path = style({ color: theme.text.secondary, fontSize: 12, overflowWrap: "anywhere" });
-export const previewRoute = style({
-  margin: 0,
-  display: "grid",
-  gap: 8,
-  padding: "2px 8px",
-  "@media": {
-    [windowWidth.compact]: { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" },
-  },
-});
-export const routeItem = style({
-  display: "grid",
-  gridTemplateColumns: "minmax(0, 1fr)",
-  minWidth: 0,
-  gap: 2,
-  fontSize: 11.5,
-  color: theme.text.muted,
-});
-export const routeValue = style({ margin: 0, color: theme.text.primary, overflowWrap: "anywhere" });
 export const advancedContent = style({ display: "grid", gap: 10 });
 
 export const verifyPanelHead = style({

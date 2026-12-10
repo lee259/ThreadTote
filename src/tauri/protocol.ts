@@ -341,6 +341,7 @@ export interface AutoSyncConfig {
 export interface AutoSyncConfigResponse {
   config_path: string;
   config: AutoSyncConfig;
+  icloud_folder?: string | null;
 }
 
 export interface AutoSyncConflict {
@@ -351,6 +352,54 @@ export interface AutoSyncConflict {
   reason: string;
 }
 
+export interface ProgressCount {
+  done: number;
+  total: number;
+}
+
+export interface AutoSyncProgress {
+  run_id?: string;
+  source?: "manual" | "background" | "export";
+  report?: AutoSyncReport;
+  error?: string;
+  stage: "idle" | "completed" | "cancelled" | "failed" | "connecting" | "scanning" | "pushing" | "uploading" | "pushed" | "pulling" | string;
+  completed?: number | null;
+  total?: number | null;
+  current_agent?: Agent | null;
+  current_category?: string | null;
+  current_file?: string | null;
+  uploaded_files?: number | null;
+  batch_index?: number | null;
+  agent_progress?: Record<string, ProgressCount> | null;
+  category_progress?: Record<string, ProgressCount> | null;
+  synced_keys?: string[] | null;
+}
+
+export type AutoSyncItemStatus = "synced" | "pending_new" | "pending_update" | "pending_chunked" | "excluded_size" | "pending_removal";
+
+export interface AutoSyncStatusItem {
+  key: string;
+  agent: Agent;
+  category: string;
+  relative_path: string;
+  bytes: number;
+  status: AutoSyncItemStatus;
+}
+
+export interface AutoSyncStatusSnapshot {
+  configured: boolean;
+  total: number;
+  synced: number;
+  pending_new: number;
+  pending_update: number;
+  pending_removal?: number;
+  excluded_size?: number;
+  plan_id?: string;
+  preview_config?: AutoSyncConfig;
+  last_sync_at?: number | null;
+  items: AutoSyncStatusItem[];
+}
+
 export interface AutoSyncReport {
   timestamp: number;
   direction: "both" | "push" | "pull";
@@ -358,6 +407,7 @@ export interface AutoSyncReport {
   pushed_added: number;
   pushed_updated: number;
   pushed_removed: number;
+  pending_removals?: number;
   pushed_unchanged: number;
   pulled_new: number;
   pulled_updated: number;
@@ -374,6 +424,7 @@ export interface AutoSyncHistoryEntry {
   pushed_added: number;
   pushed_updated: number;
   pushed_removed: number;
+  pending_removals?: number;
   pushed_unchanged: number;
   pulled_new: number;
   pulled_updated: number;
@@ -466,7 +517,11 @@ export interface Desktop {
   getHookLogs(limit?: number): Promise<HookLogsResponse>;
   getAutoSyncConfig(): Promise<AutoSyncConfigResponse>;
   saveAutoSyncConfig(config: AutoSyncConfig): Promise<AutoSyncConfigResponse>;
-  runAutoSync(direction?: "both" | "push" | "pull"): Promise<AutoSyncReport>;
+  getAutoSyncStatus(preview?: boolean, removalsOnly?: boolean): Promise<AutoSyncStatusSnapshot>;
+  runWorkbenchSync(approvedRemovals: string | undefined, runId: string): Promise<AutoSyncReport>;
+  runAutoSync(direction?: "both" | "push" | "pull", approvedPlan?: string, runId?: string): Promise<AutoSyncReport>;
+  pushSelectionToRemote(selections: Selection[], runId?: string): Promise<AutoSyncReport>;
+  cancelAutoSync(runId?: string): Promise<void>;
   installClaudeSyncHook(options?: { bin?: string; event?: string; command?: string }): Promise<{ settings_path: string; installed: boolean }>;
   installCodexSyncHook(options?: { bin?: string; event?: string; command?: string }): Promise<{ settings_path: string; installed: boolean }>;
   testAutoSyncConnection(config?: AutoSyncConfig): Promise<AutoSyncConnectionTest>;
@@ -484,4 +539,5 @@ export interface Desktop {
   getAutostartStatus(): Promise<AutostartStatus>;
   setAutostartEnabled(enabled: boolean): Promise<AutostartStatus>;
   onAutoSyncCompleted(handler: (report: AutoSyncReport) => void): Promise<() => void>;
+  onAutoSyncProgress(handler: (progress: AutoSyncProgress) => void): Promise<() => void>;
 }

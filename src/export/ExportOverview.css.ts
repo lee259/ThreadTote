@@ -19,11 +19,3 @@ export const savedPathRow = style({
   borderRadius: theme.radius.small,
   background: theme.surface.subtle,
 });
-
-export const savedPath = style({
-  margin: 0,
-  flex: "1 1 220px",
-  minWidth: 0,
-  fontSize: 12,
-  overflowWrap: "anywhere",
-});

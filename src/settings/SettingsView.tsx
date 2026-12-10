@@ -1,6 +1,6 @@
 import * as styles from "./SettingsModal.css";
 import { ActionIcon, Button, SegmentedControl, useMantineColorScheme } from "@mantine/core";
-import { useReducedMotion } from "@mantine/hooks";
+import { useFocusTrap, useReducedMotion } from "@mantine/hooks";
 import {
   IconChevronRight,
   IconClose,
@@ -53,6 +53,7 @@ export function SettingsView({
     hooks: initialSection === "hooks",
   });
   const transitionDuration = useReducedMotion() ? 0 : undefined;
+  const focusTrapRef = useFocusTrap(true);
 
   function openSection(next: SettingsSection) {
     setSection(next);
@@ -79,7 +80,13 @@ export function SettingsView({
         if (event.target === event.currentTarget && !disabled) onClose();
       }}
     >
-      <div className={styles.panel}>
+      <div
+        ref={focusTrapRef}
+        className={styles.panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("Settings")}
+      >
         <aside className={styles.sidebar} aria-label={t("Settings")}>
           <div className={styles.navGroup}>
             <button

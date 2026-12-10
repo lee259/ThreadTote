@@ -367,14 +367,6 @@ export const categoryHead = style({
   },
 });
 
-export const footerContent = style({
-  width: "100%",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: 12,
-});
-
 export const footerMeta = style({
   display: "inline-flex",
   alignItems: "center",
@@ -383,10 +375,94 @@ export const footerMeta = style({
   color: theme.text.muted,
 });
 
-export const footerActions = style({
+export const remoteCard = style({
+  border: `1px solid ${theme.border.subtle}`,
+  borderRadius: 10,
+  background: theme.surface.panel,
+  padding: "12px 14px",
+  display: "flex",
+  flexDirection: "column",
+  gap: 10,
+});
+
+export const remoteCardRow = style({
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: 12,
+  flexWrap: "wrap",
+});
+
+export const remoteCardInfo = style({
+  minWidth: 0,
+  flex: 1,
+  display: "flex",
+  flexDirection: "column",
+  gap: 3,
+});
+
+export const remoteCardTitle = style({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 7,
+  fontSize: 13,
+  fontWeight: 600,
+  color: theme.text.primary,
+  minWidth: 0,
+});
+
+export const remoteCardSubtitle = style({
+  fontSize: 12,
+  color: theme.text.secondary,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+});
+
+export const remoteCardActions = style({
   display: "flex",
   alignItems: "center",
   gap: 8,
+  flexShrink: 0,
+});
+
+export const syncBadge = style({
+  marginLeft: "auto",
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 4,
+  padding: "1px 7px",
+  borderRadius: 999,
+  fontSize: 11,
+  fontWeight: 500,
+  color: theme.text.muted,
+  background: theme.surface.subtle,
+  selectors: {
+    "&[data-state='active']": {
+      color: theme.accent.text,
+      background: theme.accent.surface,
+    },
+    "&[data-state='done']": {
+      color: theme.success.text,
+      background: theme.success.surface,
+    },
+  },
+});
+
+export const sidebarSyncDone = style({
+  marginLeft: "auto",
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 4,
+  fontSize: 11.5,
+  color: theme.success.text,
+});
+
+export const sidebarSyncActive = style({
+  marginLeft: "auto",
+  fontSize: 11.5,
+  fontWeight: 600,
+  color: theme.accent.text,
 });
 
 globalStyle(`${headerTitleGroup} h1`, {

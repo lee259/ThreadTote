@@ -1,5 +1,5 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import type { Agent, Desktop, ExportPreview, ExportPreviewProgress, Inventory, Selection } from "../tauri/protocol";
+import type { Agent, AutoSyncConfig, AutoSyncProgress, AutoSyncReport, Desktop, ExportPreview, ExportPreviewProgress, Inventory, Selection } from "../tauri/protocol";
 import type { CategoryKey, ExportSelectionState } from "./selection";
 
 export interface ScopeEditorState {
@@ -44,6 +44,7 @@ export interface ExportViewProps {
   disabled: boolean;
   scanning: boolean;
   preparingPreview: boolean;
+  saving: boolean;
   previewProviders: Agent[];
   previewProgress?: ExportPreviewProgress;
   onToggleFile: (key: CategoryKey, file: string, checked: boolean, agent?: Agent) => void;
@@ -68,4 +69,15 @@ export interface ExportViewProps {
   onPreview: () => void;
   onBackToSelect: () => void;
   onSave: () => void;
+  remoteConfig?: AutoSyncConfig | null;
+  lastRemoteSyncReport?: AutoSyncReport;
+  syncingRemote: boolean;
+  remoteSyncCancelling: boolean;
+  remoteSyncProgress?: AutoSyncProgress;
+  remoteSetupOpen: boolean;
+  onSyncToRemote: () => void;
+  onOpenRemoteSetup: () => void;
+  onCancelRemoteSync: () => void;
+  onCloseRemoteSetup: () => void;
+  onRemoteSetupSaved: (config: AutoSyncConfig) => void;
 }

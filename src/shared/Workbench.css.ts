@@ -160,3 +160,28 @@ export const mainHeaderActions = style({
   flexWrap: "wrap",
   flexShrink: 0,
 });
+
+export const route = style({
+  display: "grid",
+  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+  margin: 0,
+  padding: "6px 9px",
+  gap: 12,
+  border: `1px solid ${theme.border.subtle}`,
+  borderRadius: theme.radius.small,
+  background: theme.surface.canvas,
+});
+
+export const routeItem = style({
+  minWidth: 0,
+  color: theme.text.muted,
+  fontSize: 11,
+});
+
+export const routeValue = style({
+  margin: 0,
+  color: theme.text.primary,
+  whiteSpace: "nowrap",
+  textOverflow: "ellipsis",
+  overflow: "hidden",
+});

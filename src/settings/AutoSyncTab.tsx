@@ -1,5 +1,6 @@
+import { RemoteSyncProgress } from "../sync/RemoteSyncProgress";
 import { Button, SegmentedControl, Switch, TextInput } from "@mantine/core";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { desktop } from "../tauri/native";
 import type {
@@ -7,6 +8,7 @@ import type {
   AutoSyncConflict,
   AutoSyncConflictResolution,
   AutoSyncHistoryEntry,
+  AutoSyncProgress,
   AutoSyncSchedulerStatus,
   AutostartStatus,
   SyncSchedule,
@@ -28,12 +30,16 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   const { t, errorText } = useLanguage();
   const [config, setConfig] = useState<AutoSyncConfig | null>(null);
   const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const activeRunId = useRef<string | undefined>(undefined);
+  const [syncProgress, setSyncProgress] = useState<AutoSyncProgress | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [status, setStatus] = useState<{ text: string; error?: boolean }>();
   const [history, setHistory] = useState<AutoSyncHistoryEntry[]>([]);
   const [pendingConflicts, setPendingConflicts] = useState<AutoSyncConflict[]>([]);
   const [scheduler, setScheduler] = useState<AutoSyncSchedulerStatus>();
   const [autostart, setAutostart] = useState<AutostartStatus>();
+  const [icloudFolder, setIcloudFolder] = useState<string | null>(null);
   const [agentHookEvent, setAgentHookEvent] = useState("Stop");
   const [agentHookCommand, setAgentHookCommand] = useState("threadtote auto-sync run --push-only >/dev/null 2>&1 &");
   const [gitMemory, setGitMemory] = useState({ repo_url: "", branch: "main", local_clone: "" });
@@ -48,6 +54,7 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
     void desktop.getAutoSyncConfig().then(res => {
       if (!active) return;
       setConfig(res.config);
+      setIcloudFolder(res.icloud_folder ?? null);
       if (res.config.transport.kind === "git") {
         setGitMemory({
           repo_url: res.config.transport.repo_url,
@@ -72,6 +79,7 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
       if (active && res) setAutostart(res);
     }).catch(() => {});
     let disposeAutoSync: (() => void) | undefined;
+    let disposeProgress: (() => void) | undefined;
     void desktop.onAutoSyncCompleted?.(() => {
       void desktop.getAutoSyncHistory?.(10)?.then(res => {
         if (!active || !res) return;
@@ -85,9 +93,22 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
         unlisten();
       }
     }).catch(() => {});
+    void desktop.onAutoSyncProgress?.(progress => {
+      if (active && progress.run_id && progress.run_id === activeRunId.current
+        && !["completed", "failed", "cancelled", "idle"].includes(progress.stage)) {
+        setSyncProgress(progress);
+      }
+    })?.then(unlisten => {
+      if (active) {
+        disposeProgress = unlisten;
+      } else {
+        unlisten();
+      }
+    }).catch(() => {});
     return () => {
       active = false;
       disposeAutoSync?.();
+      disposeProgress?.();
     };
   }, []);
 
@@ -172,7 +193,10 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
       report.pulled_new,
       report.pulled_updated,
     );
-    setStatus({ text: suffix ? `${base} ${suffix}` : base });
+    const pending = report.pending_removals
+      ? t("{0} remote removals pending confirmation.", report.pending_removals)
+      : undefined;
+    setStatus({ text: [base, pending, suffix].filter(Boolean).join(" ") });
   }
 
   async function save() {
@@ -194,7 +218,9 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   async function enableAndSync() {
     if (!config) return;
     setBusy(true);
+    setCancelling(false);
     setStatus(undefined);
+    setSyncProgress({ stage: "connecting", completed: null, total: null });
     try {
       const nextConfig: AutoSyncConfig = {
         ...config,
@@ -218,11 +244,19 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
         desktop.installClaudeSyncHook?.({ event: "Stop" }),
       ]);
 
-      const report = await desktop.runAutoSync("both");
+      const runId = crypto.randomUUID();
+      activeRunId.current = runId;
+      const report = await desktop.runAutoSync("both", undefined, runId);
       await refreshHistoryAndReport(report);
     } catch (error) {
-      setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
+      const raw = error instanceof Error ? error.message : String(error);
+      setStatus(raw === "Sync cancelled."
+        ? { text: t("Sync cancelled. Already uploaded batches are preserved.") }
+        : { text: errorText(raw), error: true });
     } finally {
+      activeRunId.current = undefined;
+      setCancelling(false);
+      setSyncProgress(null);
       setBusy(false);
     }
   }
@@ -248,18 +282,34 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   async function syncNow() {
     if (!config) return;
     setBusy(true);
+    setCancelling(false);
     setStatus(undefined);
+    setSyncProgress({ stage: "connecting", completed: null, total: null });
     try {
       const saved = await desktop.saveAutoSyncConfig(config);
       setConfig(saved.config);
       onConfigSaved?.(saved.config);
-      const report = await desktop.runAutoSync("both");
+      const runId = crypto.randomUUID();
+      activeRunId.current = runId;
+      const report = await desktop.runAutoSync("both", undefined, runId);
       await refreshHistoryAndReport(report);
     } catch (error) {
-      setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
+      const raw = error instanceof Error ? error.message : String(error);
+      setStatus(raw === "Sync cancelled."
+        ? { text: t("Sync cancelled. Already uploaded batches are preserved.") }
+        : { text: errorText(raw), error: true });
     } finally {
+      activeRunId.current = undefined;
+      setCancelling(false);
+      setSyncProgress(null);
       setBusy(false);
     }
+  }
+
+  function cancelSync() {
+    if (!activeRunId.current) return;
+    setCancelling(true);
+    void desktop.cancelAutoSync?.(activeRunId.current).catch(() => setCancelling(false));
   }
 
   async function testConnection() {
@@ -365,11 +415,9 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   }
 
   const controlsDisabled = disabled || busy;
-
   return (
     <>
       <div className={styles.groupSection}>
-        <h2 className={styles.groupTitle}>{t("Auto-sync")}</h2>
         <div className={styles.card}>
           <div className={styles.settingRow}>
             <div className={styles.settingCopy}>
@@ -409,19 +457,32 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
 
           <div className={styles.settingBlock}>
             {config.transport.kind === "git" ? (
-              <TextInput
-                size="xs"
-                label={t("Repository URL")}
-                placeholder="git@github.com:user/agent-sync.git"
-                disabled={controlsDisabled}
-                value={config.transport.repo_url}
-                onChange={event => {
-                  const repo_url = event.currentTarget.value;
-                  updateConfig(prev => prev.transport.kind === "git"
-                    ? { ...prev, transport: { ...prev.transport, repo_url } }
-                    : prev);
-                }}
-              />
+              <div className={styles.inlineField}>
+                <TextInput
+                  size="xs"
+                  style={{ flex: 1 }}
+                  label={t("Repository URL")}
+                  placeholder="git@github.com:user/threadtote-sync.git"
+                  disabled={controlsDisabled}
+                  value={config.transport.repo_url}
+                  onChange={event => {
+                    const repo_url = event.currentTarget.value;
+                    updateConfig(prev => prev.transport.kind === "git"
+                      ? { ...prev, transport: { ...prev.transport, repo_url } }
+                      : prev);
+                  }}
+                />
+                {!hasDestination && (
+                  <Button
+                    size="xs"
+                    variant="default"
+                    disabled={controlsDisabled}
+                    onClick={() => void desktop.openExternalUrl("https://github.com/new?name=threadtote-sync&visibility=private").catch(() => {})}
+                  >
+                    {t("New repo ↗")}
+                  </Button>
+                )}
+              </div>
             ) : (
               <div className={styles.inlineField}>
                 <TextInput
@@ -438,6 +499,19 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
                       : prev);
                   }}
                 />
+                {icloudFolder && config.transport.path !== icloudFolder && (
+                  <Button
+                    size="xs"
+                    variant="default"
+                    disabled={controlsDisabled}
+                    onClick={() => updateConfig(prev => ({
+                      ...prev,
+                      transport: { kind: "folder", path: icloudFolder },
+                    }))}
+                  >
+                    {t("iCloud Drive")}
+                  </Button>
+                )}
                 <Button
                   size="xs"
                   variant="default"
@@ -477,7 +551,13 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
               <Button size="xs" variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void testConnection()}>
                 {t("Test connection")}
               </Button>
+              {busy && syncProgress && (
+                <Button size="xs" variant="subtle" color="red" disabled={cancelling} onClick={cancelSync}>
+                  {cancelling ? t("Cancelling…") : t("Cancel")}
+                </Button>
+              )}
             </div>
+            {busy && syncProgress && <RemoteSyncProgress progress={syncProgress} cancelling={cancelling} />}
           </div>
         </div>
       </div>

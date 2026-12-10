@@ -271,10 +271,15 @@ export const aboutLink = style({
   fontWeight: 500,
   color: theme.text.secondary,
   textDecoration: "none",
+  borderRadius: 3,
   selectors: {
     "&:hover": {
       color: theme.accent.text,
       textDecoration: "underline",
+    },
+    "&:focus-visible": {
+      outline: `2px solid ${theme.accent.base}`,
+      outlineOffset: 2,
     },
   },
 });
@@ -394,6 +399,10 @@ export const weekdayBtn = style({
   ":hover": {
     background: theme.surface.hover,
     color: theme.text.primary,
+  },
+  ":focus-visible": {
+    outline: `2px solid ${theme.accent.base}`,
+    outlineOffset: 1,
   },
   selectors: {
     "&[data-active='true']": {

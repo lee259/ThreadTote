@@ -1,4 +1,5 @@
 import { Button } from "@mantine/core";
+import { SyncHistoryList } from "../sync/SyncHistoryList";
 import { useLanguage } from "../i18n/i18n";
 import type {
   AutoSyncConflict,
@@ -20,7 +21,7 @@ export function AutoSyncExtras({
   pendingConflicts,
   onResolveConflict,
 }: AutoSyncExtrasProps) {
-  const { t, language } = useLanguage();
+  const { t } = useLanguage();
 
   return (
     <>
@@ -67,33 +68,7 @@ export function AutoSyncExtras({
       {history.length > 0 && (
         <div className={styles.groupSection}>
           <h2 className={styles.groupTitle}>{t("Recent sync runs")}</h2>
-          <div className={styles.card}>
-            {history.slice(0, 4).map((entry, index) => {
-              const when = new Date(entry.timestamp * 1000).toLocaleString(language, {
-                dateStyle: "short",
-                timeStyle: "short",
-              });
-              const summary = t(
-                "Pushed +{0} ~{1} -{2}, pulled +{3} ~{4}.",
-                entry.pushed_added,
-                entry.pushed_updated,
-                entry.pushed_removed,
-                entry.pulled_new,
-                entry.pulled_updated,
-              );
-              return (
-                <div key={`${entry.timestamp}-${index}`} className={styles.settingRow}>
-                  <div className={styles.settingCopy}>
-                    <span className={styles.label}>{summary}</span>
-                    <span className={styles.desc}>
-                      {when} · {entry.device_id}
-                      {entry.conflicts.length > 0 ? ` · ${t("{0} conflicts", entry.conflicts.length)}` : ""}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <SyncHistoryList entries={history.slice(0, 4)} />
         </div>
       )}
     </>

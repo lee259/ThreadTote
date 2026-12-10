@@ -506,17 +506,99 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-pub fn trigger_background_sync(app: AppHandle) {
+#[derive(Clone)]
+pub(crate) struct SyncEvents {
+    app: AppHandle,
+    run_id: String,
+    source: &'static str,
+}
+
+impl SyncEvents {
+    pub(crate) fn emit(&self, progress: auto_sync::AutoSyncProgress) {
+        let _ = self.app.emit(
+            "auto-sync-progress",
+            auto_sync::AutoSyncProgress {
+                run_id: Some(self.run_id.clone()),
+                source: Some(self.source.into()),
+                ..progress
+            },
+        );
+    }
+
+    pub(crate) fn finish(&self, result: &Result<auto_sync::AutoSyncReport, String>) {
+        let (stage, report, error) = match result {
+            Ok(report) => ("completed", Some(report.clone()), None),
+            Err(error) if error == "Sync cancelled." => ("cancelled", None, None),
+            Err(error) => ("failed", None, Some(error.clone())),
+        };
+        self.emit(auto_sync::AutoSyncProgress {
+            stage: stage.into(),
+            report,
+            error,
+            ..Default::default()
+        });
+    }
+}
+
+pub(crate) struct SyncGuard {
+    syncing: Arc<AtomicBool>,
+    events: SyncEvents,
+}
+
+impl SyncGuard {
+    pub(crate) fn run_id(&self) -> &str {
+        &self.events.run_id
+    }
+
+    pub(crate) fn events(&self) -> SyncEvents {
+        self.events.clone()
+    }
+}
+
+impl Drop for SyncGuard {
+    fn drop(&mut self) {
+        self.events
+            .app
+            .state::<crate::AutoSyncCancel>()
+            .end(self.run_id());
+        self.events.emit(auto_sync::AutoSyncProgress {
+            stage: "idle".into(),
+            ..Default::default()
+        });
+        self.syncing.store(false, Ordering::SeqCst);
+        refresh_tray_menu(&self.events.app);
+    }
+}
+
+pub(crate) fn try_acquire_sync_guard(
+    app: &AppHandle,
+    source: &'static str,
+    run_id: Option<String>,
+) -> Option<SyncGuard> {
     let syncing = Arc::clone(&app.state::<TrayState>().syncing);
     if syncing.swap(true, Ordering::SeqCst) {
-        return;
+        return None;
     }
-    refresh_tray_menu(&app);
-    tauri::async_runtime::spawn(async move {
-        let _guard = SyncGuard {
-            syncing,
+    refresh_tray_menu(app);
+    Some(SyncGuard {
+        syncing,
+        events: SyncEvents {
             app: app.clone(),
-        };
+            run_id: run_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            source,
+        },
+    })
+}
+
+pub fn trigger_background_sync(app: AppHandle) {
+    let Some(guard) = try_acquire_sync_guard(&app, "background", None) else {
+        return;
+    };
+    let cancel = app.state::<crate::AutoSyncCancel>().begin(guard.run_id());
+    let events = guard.events();
+    let progress = events.clone();
+    tauri::async_runtime::spawn(async move {
+        let _guard = guard;
         let Ok(home) = app.path().home_dir() else {
             return;
         };
@@ -525,35 +607,28 @@ pub fn trigger_background_sync(app: AppHandle) {
             if !config.has_destination() {
                 return Err("Auto-sync destination is not configured.".to_owned());
             }
-            auto_sync::run_auto_sync(&home, Roots::new(&home), &config, SyncDirection::Both)
+            auto_sync::run_auto_sync_with_controls(
+                &home,
+                Roots::new(&home),
+                &config,
+                SyncDirection::Both,
+                &cancel,
+                &mut |update| progress.emit(update),
+            )
         })
-        .await;
+        .await
+        .map_err(|error| error.to_string())
+        .and_then(|result| result);
+        events.finish(&result);
         match result {
-            Ok(Ok(report)) => {
+            Ok(report) => {
                 app.state::<TrayState>().set_last_error(None);
                 let _ = app.emit("auto-sync-completed", &report);
             }
-            Ok(Err(error)) => {
-                app.state::<TrayState>().set_last_error(Some(error));
-            }
-            Err(error) => {
-                app.state::<TrayState>()
-                    .set_last_error(Some(error.to_string()));
-            }
+            Err(error) if error == "Sync cancelled." => {}
+            Err(error) => app.state::<TrayState>().set_last_error(Some(error)),
         }
     });
-}
-
-struct SyncGuard {
-    syncing: Arc<AtomicBool>,
-    app: AppHandle,
-}
-
-impl Drop for SyncGuard {
-    fn drop(&mut self) {
-        self.syncing.store(false, Ordering::SeqCst);
-        refresh_tray_menu(&self.app);
-    }
 }
 
 /// Returns local `(year, month, day, iso_weekday 1..=7, hour 0..=23, minute 0..=59)`.

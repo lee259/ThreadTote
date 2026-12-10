@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import type { Work } from "../shared/migrationFlow";
 import { desktop } from "../tauri/native";
-import type { Agent, ExportPreview, ExportPreviewProgress, Inventory, Selection } from "../tauri/protocol";
+import type { Agent, AutoSyncConfig, AutoSyncProgress, AutoSyncReport, ExportPreview, ExportPreviewProgress, Inventory, Selection } from "../tauri/protocol";
 import type { ExportViewProps, ScopeEditorState } from "./ExportView.types";
 import {
   allItems, associatedWorkspaces, CATEGORIES, isValidRecipient,
@@ -59,11 +59,12 @@ function scopeFor(inventory: Inventory, draft: Draft) {
 }
 
 export function useExportFlow({
-  disabled, work, onEmpty,
+  disabled, work, onEmpty, notify,
 }: {
   disabled: boolean;
   work: Work;
   onEmpty: () => void;
+  notify?: (text: string) => void;
 }) {
   const { t } = useLanguage();
   const [agent, setAgent] = useState<Agent>("codex");
@@ -76,10 +77,18 @@ export function useExportFlow({
   const [recipient, setRecipient] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "select" });
   const [scanning, setScanning] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [preparingPreview, setPreparingPreview] = useState(false);
   const [previewProviders, setPreviewProviders] = useState<Agent[]>([]);
   const [previewProgress, setPreviewProgress] = useState<ExportPreviewProgress>();
+  const [remoteConfig, setRemoteConfig] = useState<AutoSyncConfig | null>(null);
+  const [lastRemoteSyncReport, setLastRemoteSyncReport] = useState<AutoSyncReport>();
+  const [syncingRemote, setSyncingRemote] = useState(false);
+  const [remoteSyncCancelling, setRemoteSyncCancelling] = useState(false);
+  const [remoteSyncProgress, setRemoteSyncProgress] = useState<AutoSyncProgress>();
+  const [remoteSetupOpen, setRemoteSetupOpen] = useState(false);
   const previewSeq = useRef(0);
+  const remoteRunId = useRef<string | undefined>(undefined);
   const exportHeading = useRef<HTMLHeadingElement>(null);
   const draft = drafts[agent] ?? emptyDraft;
   const inventory = inventories[agent] ?? emptyInventory;
@@ -141,10 +150,21 @@ export function useExportFlow({
     });
   }
 
-  const scanAtStartup = useEffectEvent(() => void scan(true));
+  const scanAtStartup = useEffectEvent(() => {
+    void scan(true);
+    void desktop.getAutoSyncConfig?.()?.then(res => {
+      if (res?.config) setRemoteConfig(res.config);
+    }).catch(() => {});
+  });
   useEffect(() => { scanAtStartup(); }, []);
   useEffect(() => {
     if (phase.kind !== "select") exportHeading.current?.focus({ preventScroll: true });
+    if (phase.kind === "preview") {
+      setLastRemoteSyncReport(undefined);
+      void desktop.getAutoSyncConfig?.()?.then(res => {
+        if (res?.config) setRemoteConfig(res.config);
+      }).catch(() => {});
+    }
   }, [phase]);
 
   function changeDraft(update: (old: Draft) => Draft, source = agent) {
@@ -190,6 +210,7 @@ export function useExportFlow({
         }
       }
     }, {
+      allowNavigation: true,
       onCancel: () => {
         previewSeq.current += 1;
         setPreparingPreview(false);
@@ -275,12 +296,9 @@ export function useExportFlow({
     });
   }
 
-  async function prepare(
-    draftsMap = drafts,
-    onProgress?: (progress: ExportPreviewProgress) => void,
-  ): Promise<ExportPlan> {
+  function buildSelections(draftsMap = drafts): Selection[] {
     const nextBundleScopes = scopesFor(draftsMap).filter(scope => includedAgents.includes(scope.source) && scope.count > 0);
-    const selections: Selection[] = nextBundleScopes.map(({ source, selected, projects, selectedDependencies, draft }) => {
+    return nextBundleScopes.map(({ source, selected, projects, selectedDependencies, draft }) => {
       const [project, ...workspaces] = projects;
       const hasDependencies = selectedDependencies.length > 0;
       return {
@@ -294,6 +312,13 @@ export function useExportFlow({
         projectFiles: project && draft.extras?.project === project ? parseExtraProjectFiles(draft.extras.text) : [],
       };
     });
+  }
+
+  async function prepare(
+    draftsMap = drafts,
+    onProgress?: (progress: ExportPreviewProgress) => void,
+  ): Promise<ExportPlan> {
+    const selections = buildSelections(draftsMap);
     const approvedRecipient = encrypt ? recipient.trim() : undefined;
     const plan = selections.length === 1
       ? await desktop.previewExport(selections[0]!, approvedRecipient, onProgress)
@@ -302,6 +327,7 @@ export function useExportFlow({
   }
 
   async function save(plan: ExportPlan) {
+    setSaving(true);
     try {
       const result = plan.selections.length === 1
         ? await desktop.saveExport(plan.selections[0]!, plan.plan.plan_id, plan.recipient)
@@ -310,7 +336,71 @@ export function useExportFlow({
     } catch (error) {
       setPhase({ kind: "select" });
       throw error;
+    } finally {
+      setSaving(false);
     }
+  }
+
+  function cancelRemoteSync() {
+    if (!remoteRunId.current) return;
+    setRemoteSyncCancelling(true);
+    void desktop.cancelAutoSync?.(remoteRunId.current).catch(() => setRemoteSyncCancelling(false));
+  }
+
+  function runRemotePush(selections: Selection[]) {
+    if (!selections.length || remoteRunId.current) return;
+    void work(t("Syncing selected items to remote…"), async () => {
+      const runId = crypto.randomUUID();
+      remoteRunId.current = runId;
+      setSyncingRemote(true);
+      setRemoteSyncCancelling(false);
+      setLastRemoteSyncReport(undefined);
+      setRemoteSyncProgress({ stage: "connecting" });
+      let disposeProgress: (() => void) | undefined;
+      try {
+        disposeProgress = await desktop.onAutoSyncProgress?.(progress => {
+          if (progress.run_id === runId && !["completed", "failed", "cancelled", "idle"].includes(progress.stage)) {
+            setRemoteSyncProgress(progress);
+          }
+        });
+        const report = await desktop.pushSelectionToRemote(selections, runId);
+        setLastRemoteSyncReport(report);
+        const totalChanged = report.pushed_added + report.pushed_updated;
+        if (totalChanged > 0) {
+          notify?.(t("Synced +{0} ~{1} to remote.", report.pushed_added, report.pushed_updated));
+        } else {
+          notify?.(t("Already up to date on remote."));
+        }
+      } finally {
+        disposeProgress?.();
+        remoteRunId.current = undefined;
+        setSyncingRemote(false);
+        setRemoteSyncCancelling(false);
+        setRemoteSyncProgress(undefined);
+      }
+    }, { allowNavigation: true });
+  }
+
+  function currentSyncSelections(): Selection[] {
+    return phase.kind === "preview" ? phase.preview.selections : buildSelections(drafts);
+  }
+
+  function syncSelectionToRemote() {
+    const selections = currentSyncSelections();
+    if (!selections.length) return;
+    void desktop.getAutoSyncConfig().then(res => {
+      setRemoteConfig(res.config);
+      const configured = res.config.transport.kind === "git"
+        ? res.config.transport.repo_url.trim().length > 0
+        : res.config.transport.path.trim().length > 0;
+      if (configured) {
+        runRemotePush(selections);
+      } else {
+        setRemoteSetupOpen(true);
+      }
+    }).catch(() => {
+      setRemoteSetupOpen(true);
+    });
   }
 
   const viewProps: ExportViewProps = {
@@ -346,6 +436,7 @@ export function useExportFlow({
     disabled,
     scanning,
     preparingPreview,
+    saving,
     previewProviders,
     previewProgress,
     onToggleFile: toggleFile,
@@ -454,6 +545,7 @@ export function useExportFlow({
           }
         }
       }, {
+        allowNavigation: true,
         onCancel: () => {
           previewSeq.current += 1;
           setPreparingPreview(false);
@@ -464,7 +556,22 @@ export function useExportFlow({
     },
     onBackToSelect: () => setPhase({ kind: "select" }),
     onSave: () => {
-      if (phase.kind === "preview") void work(t("Exporting the bundle…"), () => save(phase.preview));
+      if (phase.kind === "preview") void work(t("Exporting the bundle…"), () => save(phase.preview), { allowNavigation: true });
+    },
+    remoteConfig,
+    lastRemoteSyncReport,
+    syncingRemote,
+    remoteSyncCancelling,
+    remoteSyncProgress,
+    remoteSetupOpen,
+    onSyncToRemote: syncSelectionToRemote,
+    onOpenRemoteSetup: () => setRemoteSetupOpen(true),
+    onCancelRemoteSync: cancelRemoteSync,
+    onCloseRemoteSetup: () => setRemoteSetupOpen(false),
+    onRemoteSetupSaved: config => {
+      setRemoteConfig(config);
+      setRemoteSetupOpen(false);
+      runRemotePush(currentSyncSelections());
     },
   };
 
