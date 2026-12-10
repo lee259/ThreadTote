@@ -10,7 +10,7 @@ English · [简体中文](README.zh-CN.md)
 
 Leave a task mid-flight on your work Mac and pick up the exact session on your home PC or new laptop. ThreadTote keeps your sessions, Git workspaces with uncommitted changes, skills, memories, rules, and MCP/plugin checklists in sync — via your own **Private Git repo**, **Shared folder (iCloud / Syncthing / NAS)**, or **offline `.zip` / `.age` bundles**. Zero third-party cloud.
 
-**[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.4.11/ThreadTote-0.4.11-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.4.11/ThreadTote-0.4.11-windows-x64-setup.exe)** · **[All releases & CLI](https://github.com/lee259/ThreadTote/releases/latest)**
+**[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.4.12/ThreadTote-0.4.12-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.4.12/ThreadTote-0.4.12-windows-x64-setup.exe)** · **[All releases & CLI](https://github.com/lee259/ThreadTote/releases/latest)**
 
 [Why ThreadTote](#why-threadtote) · [CLI & Auto-sync quick start](#cli--auto-sync-quick-start) · [Desktop quick start](#desktop-quick-start) · [Use the Skill in your agent](#use-the-skill-in-your-agent)
 
