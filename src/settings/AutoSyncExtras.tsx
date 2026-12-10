@@ -4,65 +4,26 @@ import type {
   AutoSyncConflict,
   AutoSyncConflictResolution,
   AutoSyncHistoryEntry,
-  AutoSyncSchedulerStatus,
 } from "../tauri/protocol";
 import * as styles from "./SettingsModal.css";
 
 interface AutoSyncExtrasProps {
   disabled: boolean;
-  scheduler?: AutoSyncSchedulerStatus;
   history: AutoSyncHistoryEntry[];
   pendingConflicts: AutoSyncConflict[];
-  onInstallScheduler: () => void;
-  onUninstallScheduler: () => void;
   onResolveConflict: (conflict: AutoSyncConflict, resolution: AutoSyncConflictResolution) => void;
 }
 
 export function AutoSyncExtras({
   disabled,
-  scheduler,
   history,
   pendingConflicts,
-  onInstallScheduler,
-  onUninstallScheduler,
   onResolveConflict,
 }: AutoSyncExtrasProps) {
   const { t, language } = useLanguage();
 
   return (
     <>
-      {scheduler?.supported && (
-        <div className={styles.groupSection}>
-          <h2 className={styles.groupTitle}>{t("Background service")}</h2>
-          <div className={styles.card}>
-            <div className={styles.settingRow}>
-              <div className={styles.settingCopy}>
-                <span className={styles.label}>
-                  {scheduler.installed
-                    ? t("OS background scheduler active ({0})", scheduler.backend)
-                    : t("Run sync when app is closed")}
-                </span>
-                <span className={styles.desc}>
-                  {scheduler.installed
-                    ? t("Scheduled via {0}. Re-install after changing the schedule.", scheduler.backend)
-                    : t("Install a native {0} task using the threadtote CLI so sync keeps running in the background.", scheduler.backend)}
-                </span>
-              </div>
-              <div className={styles.actionRow}>
-                <Button size="xs" variant="default" disabled={disabled} onClick={onInstallScheduler}>
-                  {scheduler.installed ? t("Update task") : t("Install task")}
-                </Button>
-                {scheduler.installed && (
-                  <Button size="xs" variant="subtle" color="red" disabled={disabled} onClick={onUninstallScheduler}>
-                    {t("Remove")}
-                  </Button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {pendingConflicts.length > 0 && (
         <div className={styles.groupSection}>
           <h2 className={styles.groupTitle}>{t("Pending conflicts ({0})", pendingConflicts.length)}</h2>
@@ -107,7 +68,7 @@ export function AutoSyncExtras({
         <div className={styles.groupSection}>
           <h2 className={styles.groupTitle}>{t("Recent sync runs")}</h2>
           <div className={styles.card}>
-            {history.slice(0, 6).map((entry, index) => {
+            {history.slice(0, 4).map((entry, index) => {
               const when = new Date(entry.timestamp * 1000).toLocaleString(language, {
                 dateStyle: "short",
                 timeStyle: "short",

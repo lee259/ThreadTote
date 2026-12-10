@@ -63,3 +63,53 @@ export const progressMeta = style({
 
 export const track = style({ backgroundColor: theme.border.subtle });
 export const fill = style({ backgroundColor: theme.accent.base });
+
+export const banner = style({
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: 6,
+  padding: "5px 6px 5px 10px",
+  borderRadius: theme.radius.small,
+  border: `1px solid ${theme.border.subtle}`,
+  background: theme.surface.panel,
+});
+
+export const bannerAction = style({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 7,
+  minWidth: 0,
+  flex: 1,
+  padding: 0,
+  border: 0,
+  background: "transparent",
+  color: theme.text.primary,
+  fontSize: 12,
+  fontWeight: 500,
+  textAlign: "left",
+  cursor: "pointer",
+  ":hover": {
+    color: theme.accent.text,
+  },
+  ":focus-visible": {
+    outline: `2px solid ${theme.accent.base}`,
+    outlineOffset: 2,
+    borderRadius: theme.radius.small,
+  },
+});
+
+export const bannerDot = style({
+  width: 6,
+  height: 6,
+  borderRadius: "50%",
+  background: theme.accent.base,
+  flexShrink: 0,
+});
+
+export const bannerText = style({
+  minWidth: 0,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+});

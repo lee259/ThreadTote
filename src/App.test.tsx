@@ -1771,10 +1771,104 @@ it("toggles auto-sync controls without crashing or resetting state", async () =>
   await user.click(enableSwitch);
   expect(enableSwitch).toHaveProperty("checked", true);
 
+  await user.click(screen.getByRole("button", { name: "高级设置" }));
   await user.click(screen.getByRole("radio", { name: "每天" }));
   await user.click(screen.getByRole("button", { name: "保存设置" }));
   expect(api.saveAutoSyncConfig).toHaveBeenCalledWith(expect.objectContaining({
     enabled: true,
     schedule: { mode: "daily", hour: 18, minute: 30 },
   }));
+});
+
+it("adds and saves custom cross-device path mappings in auto-sync settings", async () => {
+  const user = userEvent.setup();
+  api.saveAutoSyncConfig.mockImplementation(async config => ({ config_path: "/tmp/sync.toml", config }));
+
+  render(<DesktopApp />);
+  await waitForExportReady();
+  await user.click(screen.getByRole("button", { name: "设置" }));
+  await user.click(screen.getByRole("button", { name: "自动同步" }));
+
+  await user.click(await screen.findByRole("button", { name: "高级设置" }));
+  await user.click(screen.getByRole("button", { name: "添加路径映射" }));
+  await user.type(screen.getByLabelText("远端路径前缀"), "/Users/work/repo");
+  await user.type(screen.getByLabelText("本机路径前缀"), "/Users/home/code");
+  await user.click(screen.getByRole("button", { name: "保存设置" }));
+
+  expect(api.saveAutoSyncConfig).toHaveBeenCalledWith(expect.objectContaining({
+    path_mappings: [{ remote_prefix: "/Users/work/repo", local_prefix: "/Users/home/code" }],
+  }));
+});
+
+it("enables auto-sync, installs scheduler and hooks, and syncs in one click", async () => {
+  const user = userEvent.setup();
+  api.getAutoSyncScheduler.mockResolvedValue({ supported: true, installed: false, backend: "launchd", detail: "" });
+  api.installAutoSyncScheduler.mockResolvedValue({ supported: true, installed: true, backend: "launchd", detail: "" });
+  api.installCodexSyncHook.mockResolvedValue({ settings_path: "/tmp/.codex/hooks.json", installed: true });
+  api.installClaudeSyncHook.mockResolvedValue({ settings_path: "/tmp/.claude/settings.json", installed: true });
+  api.saveAutoSyncConfig.mockImplementation(async config => ({ config_path: "/tmp/sync.toml", config }));
+  api.runAutoSync.mockResolvedValue({
+    timestamp: 1700000000,
+    direction: "both",
+    device_id: "test-mac",
+    pushed_added: 2,
+    pushed_updated: 0,
+    pushed_removed: 0,
+    pushed_unchanged: 0,
+    pulled_new: 1,
+    pulled_updated: 0,
+    pulled_skipped: 0,
+    conflicts: [],
+    backup_directory: null,
+    hooks_ran: [],
+  });
+
+  render(<DesktopApp />);
+  await waitForExportReady();
+  await user.click(screen.getByRole("button", { name: "设置" }));
+  await user.click(screen.getByRole("button", { name: "自动同步" }));
+
+  const enableButton = await screen.findByRole("button", { name: "一键开启并同步" });
+  expect(enableButton).toHaveProperty("disabled", true);
+
+  await user.type(screen.getByLabelText("仓库地址"), "git@github.com:team/sync.git");
+  expect(enableButton).toHaveProperty("disabled", false);
+
+  await user.click(enableButton);
+
+  await waitFor(() => {
+    expect(api.saveAutoSyncConfig).toHaveBeenCalledWith(expect.objectContaining({
+      enabled: true,
+      transport: expect.objectContaining({ kind: "git", repo_url: "git@github.com:team/sync.git" }),
+    }));
+    expect(api.installAutoSyncScheduler).toHaveBeenCalled();
+    expect(api.runAutoSync).toHaveBeenCalledWith("both");
+  });
+});
+
+it("shows a dismissible sidebar update banner and re-checks silently after reconnect", async () => {
+  const user = userEvent.setup();
+  const baseTime = 1_700_000_000_000;
+  const nowSpy = vi.spyOn(Date, "now").mockReturnValue(baseTime);
+  try {
+    api.checkUpdate
+      .mockResolvedValueOnce({ status: "current", current_version: "0.4.11" })
+      .mockResolvedValueOnce({ status: "available", version: "0.4.12" });
+
+    render(<DesktopApp />);
+    await waitForExportReady();
+    expect(screen.queryByRole("button", { name: /发现新版/ })).toBeNull();
+
+    // Advance past resume cooldown and simulate network reconnect
+    nowSpy.mockReturnValue(baseTime + 31 * 60 * 1000);
+    window.dispatchEvent(new Event("online"));
+
+    const bannerBtn = await screen.findByRole("button", { name: "发现新版 v0.4.12" });
+    expect(bannerBtn).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "暂不提醒此版本" }));
+    expect(screen.queryByRole("button", { name: "发现新版 v0.4.12" })).toBeNull();
+  } finally {
+    nowSpy.mockRestore();
+  }
 });

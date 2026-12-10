@@ -14,10 +14,12 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use tempfile::NamedTempFile;
+use walkdir::WalkDir;
 
 const DEFAULT_BRANCH: &str = "main";
 const DEFAULT_INTERVAL_MINUTES: u64 = 15;
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const STALE_LOCK_SECS: u64 = 30 * 60;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -102,6 +104,12 @@ impl SyncSchedule {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathMapping {
+    pub remote_prefix: String,
+    pub local_prefix: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutoSyncConfig {
     #[serde(default)]
     pub enabled: bool,
@@ -119,6 +127,8 @@ pub struct AutoSyncConfig {
     pub schedule: Option<SyncSchedule>,
     #[serde(default = "default_true")]
     pub auto_merge: bool,
+    #[serde(default)]
+    pub path_mappings: Vec<PathMapping>,
 }
 
 impl AutoSyncConfig {
@@ -139,6 +149,7 @@ impl AutoSyncConfig {
                 minutes: DEFAULT_INTERVAL_MINUTES,
             }),
             auto_merge: true,
+            path_mappings: Vec::new(),
         }
     }
 }
@@ -166,6 +177,8 @@ struct SyncFileEntry {
 struct DeviceIndex {
     format_version: u32,
     device_id: String,
+    #[serde(default)]
+    home_dir: Option<String>,
     updated_at: u64,
     files: BTreeMap<String, SyncFileEntry>,
 }
@@ -174,6 +187,10 @@ struct DeviceIndex {
 struct LocalSyncState {
     /// Map of `<remote_device_id>:<logical_key>` -> last applied source sha256.
     applied: BTreeMap<String, String>,
+    /// Map of `<remote_device_id>:<logical_key>` -> sha256 of the local bytes actually written
+    /// (may differ from source_sha256 when cross-device path remapping rewrote session paths).
+    #[serde(default)]
+    applied_local_hashes: BTreeMap<String, String>,
     #[serde(default)]
     pending_conflicts: Vec<SyncConflict>,
     last_sync_at: Option<u64>,
@@ -369,8 +386,8 @@ pub fn load_config(home: &Path) -> Result<AutoSyncConfig, String> {
     if !path.exists() {
         return Ok(AutoSyncConfig::default_for_home(home));
     }
-    let text =
-        fs::read_to_string(&path).map_err(|error| format!("Could not read sync config: {error}"))?;
+    let text = fs::read_to_string(&path)
+        .map_err(|error| format!("Could not read sync config: {error}"))?;
     toml::from_str(&text).map_err(|error| format!("Invalid sync config: {error}"))
 }
 
@@ -403,6 +420,22 @@ pub fn save_config(home: &Path, config: &AutoSyncConfig) -> Result<(), String> {
     } else if normalized.interval_minutes == 0 {
         normalized.interval_minutes = DEFAULT_INTERVAL_MINUTES;
     }
+    normalized.path_mappings = normalized
+        .path_mappings
+        .into_iter()
+        .filter_map(|mapping| {
+            let remote = trim_trailing_separator(&mapping.remote_prefix);
+            let local = trim_trailing_separator(&mapping.local_prefix);
+            if remote.is_empty() || local.is_empty() {
+                None
+            } else {
+                Some(PathMapping {
+                    remote_prefix: remote,
+                    local_prefix: local,
+                })
+            }
+        })
+        .collect();
     let text = toml::to_string_pretty(&normalized)
         .map_err(|error| format!("Could not serialize sync config: {error}"))?;
     fs::write(&path, text).map_err(|error| format!("Could not write sync config: {error}"))
@@ -502,19 +535,91 @@ fn decrypt_bytes(cipher: &[u8], identity_path: &Path) -> Result<Vec<u8>, String>
     Ok(plain)
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct LockMetadata {
+    pid: u32,
+    host: String,
+    created_at: u64,
+}
+
+fn is_local_process_alive(pid: u32) -> Option<bool> {
+    if pid == 0 {
+        return Some(false);
+    }
+    #[cfg(unix)]
+    {
+        let status = Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .ok()?;
+        Some(status.success())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+fn is_stale_lock(lock: &Path) -> bool {
+    let now = unix_now();
+    if let Ok(text) = fs::read_to_string(lock) {
+        if let Ok(meta) = serde_json::from_str::<LockMetadata>(&text) {
+            if now.saturating_sub(meta.created_at) >= STALE_LOCK_SECS {
+                return true;
+            }
+            if meta.host == default_device_id() && is_local_process_alive(meta.pid) == Some(false) {
+                return true;
+            }
+            return false;
+        }
+    }
+    fs::metadata(lock)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .is_some_and(|age| age.as_secs() >= STALE_LOCK_SECS)
+}
+
 struct DirLock(PathBuf);
 
 impl DirLock {
+    fn create_lock_file(lock: &Path) -> std::io::Result<()> {
+        let mut file = OpenOptions::new().create_new(true).write(true).open(lock)?;
+        let meta = LockMetadata {
+            pid: std::process::id(),
+            host: default_device_id(),
+            created_at: unix_now(),
+        };
+        if let Ok(bytes) = serde_json::to_vec(&meta) {
+            let _ = file.write_all(&bytes);
+        }
+        Ok(())
+    }
+
     fn acquire(root: &Path) -> Result<Self, String> {
         fs::create_dir_all(root)
             .map_err(|error| format!("Could not create sync directory: {error}"))?;
         let lock = root.join(".threadtote.lock");
-        OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&lock)
-            .map_err(|_| "Another ThreadTote sync is already running for this destination.".to_owned())?;
-        Ok(Self(lock))
+        match Self::create_lock_file(&lock) {
+            Ok(()) => Ok(Self(lock)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if is_stale_lock(&lock) {
+                    let _ = fs::remove_file(&lock);
+                    Self::create_lock_file(&lock).map_err(|_| {
+                        "Another ThreadTote sync is already running for this destination."
+                            .to_owned()
+                    })?;
+                    return Ok(Self(lock));
+                }
+                Err("Another ThreadTote sync is already running for this destination.".to_owned())
+            }
+            Err(_) => {
+                Err("Another ThreadTote sync is already running for this destination.".to_owned())
+            }
+        }
     }
 }
 
@@ -592,7 +697,10 @@ fn prepare_git_workspace(repo_url: &str, branch: &str, local_clone: &Path) -> Re
     .is_ok()
     {
         if run_git(local_clone, &["rev-parse", "--verify", "HEAD"]).is_ok() {
-            run_git(local_clone, &["pull", "--rebase", "--autostash", "origin", branch])?;
+            run_git(
+                local_clone,
+                &["pull", "--rebase", "--autostash", "origin", branch],
+            )?;
         } else {
             run_git(
                 local_clone,
@@ -601,6 +709,312 @@ fn prepare_git_workspace(repo_url: &str, branch: &str, local_clone: &Path) -> Re
         }
     }
     Ok(())
+}
+
+fn trim_trailing_separator(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let stripped = trimmed.trim_end_matches(['/', '\\']);
+    if stripped.is_empty() {
+        // Keep root `/` or `\`.
+        trimmed.chars().take(1).collect()
+    } else if stripped.len() == 2 && stripped.as_bytes()[1] == b':' {
+        // Keep Windows drive root like `C:\`.
+        format!("{stripped}\\")
+    } else {
+        stripped.to_owned()
+    }
+}
+
+fn claude_project_key(cwd: &str) -> String {
+    // Matches Claude Code 2.1 UTF-16 path key encoding (see migration/claude.rs).
+    let mut key: String = cwd
+        .encode_utf16()
+        .map(|unit| {
+            let ascii = (unit <= 127)
+                .then_some(unit as u8)
+                .filter(u8::is_ascii_alphanumeric);
+            ascii.map_or('-', char::from)
+        })
+        .collect();
+    if key.len() > 200 {
+        let hash = cwd.encode_utf16().fold(0i32, |hash, unit| {
+            hash.wrapping_mul(31).wrapping_add(i32::from(unit))
+        });
+        let mut number = hash.unsigned_abs();
+        let mut digits = Vec::new();
+        loop {
+            digits.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(number % 36) as usize] as char);
+            number /= 36;
+            if number == 0 {
+                break;
+            }
+        }
+        key.truncate(200);
+        key.push('-');
+        key.extend(digits.into_iter().rev());
+    }
+    key
+}
+
+fn build_path_mappings(
+    config: &AutoSyncConfig,
+    remote_home: Option<&str>,
+    local_home: &Path,
+) -> Vec<(String, String)> {
+    let mut mappings: Vec<(String, String)> = config
+        .path_mappings
+        .iter()
+        .filter_map(|m| {
+            let remote = trim_trailing_separator(&m.remote_prefix);
+            let local = trim_trailing_separator(&m.local_prefix);
+            if remote.is_empty() || local.is_empty() || remote == local {
+                None
+            } else {
+                Some((remote, local))
+            }
+        })
+        .collect();
+
+    if let Some(remote_home_raw) = remote_home {
+        let remote = trim_trailing_separator(remote_home_raw);
+        let local = trim_trailing_separator(&local_home.to_string_lossy());
+        if !remote.is_empty()
+            && !local.is_empty()
+            && remote != local
+            && !mappings.iter().any(|(r, _)| r == &remote)
+        {
+            mappings.push((remote, local));
+        }
+    }
+
+    // Prefer longer (more specific) prefixes first.
+    mappings.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    mappings
+}
+
+fn remap_path_string(value: &str, mappings: &[(String, String)]) -> Option<String> {
+    for (remote_prefix, local_prefix) in mappings {
+        if value == remote_prefix {
+            return Some(local_prefix.clone());
+        }
+        if let Some(rest) = value.strip_prefix(remote_prefix.as_str()) {
+            let next_char = rest.chars().next();
+            if matches!(next_char, Some('/') | Some('\\')) {
+                let local_is_windows = local_prefix.contains('\\') && !local_prefix.contains('/');
+                let adjusted_rest = if local_is_windows {
+                    rest.replace('/', "\\")
+                } else {
+                    rest.replace('\\', "/")
+                };
+                return Some(format!("{local_prefix}{adjusted_rest}"));
+            }
+        }
+    }
+    None
+}
+
+fn remap_claude_relative_path(relative_path: &str, mappings: &[(String, String)]) -> String {
+    if mappings.is_empty() {
+        return relative_path.to_owned();
+    }
+    let Some(after_projects) = relative_path.strip_prefix("projects/") else {
+        return relative_path.to_owned();
+    };
+    let Some((project_dir, rest)) = after_projects.split_once('/') else {
+        return relative_path.to_owned();
+    };
+    for (remote_prefix, local_prefix) in mappings {
+        let encoded_remote = claude_project_key(remote_prefix);
+        let encoded_local = claude_project_key(local_prefix);
+        if encoded_remote.is_empty() || encoded_local.is_empty() || encoded_remote == encoded_local
+        {
+            continue;
+        }
+        if project_dir == encoded_remote {
+            return format!("projects/{encoded_local}/{rest}");
+        }
+        if let Some(suffix) = project_dir.strip_prefix(&encoded_remote) {
+            if suffix.starts_with('-') {
+                return format!("projects/{encoded_local}{suffix}/{rest}");
+            }
+        }
+    }
+    relative_path.to_owned()
+}
+
+fn is_remappable_path_key(key: &str) -> bool {
+    matches!(
+        key,
+        "cwd" | "projectPath" | "project_path" | "workdir" | "workspaceRoot" | "workspace_root"
+    )
+}
+
+fn collect_remapped_path_pairs(
+    value: &Value,
+    mappings: &[(String, String)],
+    pairs: &mut Vec<(String, String)>,
+) {
+    match value {
+        Value::Object(map) => {
+            for (key, val) in map {
+                if is_remappable_path_key(key) {
+                    if let Some(text) = val.as_str() {
+                        if let Some(rewritten) = remap_path_string(text, mappings) {
+                            if rewritten != text && !pairs.iter().any(|(old, _)| old == text) {
+                                pairs.push((text.to_owned(), rewritten));
+                            }
+                            continue;
+                        }
+                    }
+                }
+                collect_remapped_path_pairs(val, mappings, pairs);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_remapped_path_pairs(item, mappings, pairs);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Remap path fields (`cwd`, `projectPath`, etc.) inside JSONL session content.
+/// Replaces the JSON-escaped string literals in place on the original line so key order
+/// and formatting stay byte-for-byte stable across round-trips and prefix comparisons.
+fn remap_session_jsonl(plain_bytes: &[u8], mappings: &[(String, String)]) -> (Vec<u8>, bool) {
+    if mappings.is_empty() {
+        return (plain_bytes.to_vec(), false);
+    }
+    let Ok(text) = std::str::from_utf8(plain_bytes) else {
+        return (plain_bytes.to_vec(), false);
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut any_changed = false;
+    let mut pairs = Vec::new();
+    for chunk in text.split_inclusive('\n') {
+        let (line, newline) = if let Some(stripped) = chunk.strip_suffix("\r\n") {
+            (stripped, "\r\n")
+        } else if let Some(stripped) = chunk.strip_suffix('\n') {
+            (stripped, "\n")
+        } else {
+            (chunk, "")
+        };
+        pairs.clear();
+        if let Ok(parsed) = serde_json::from_str::<Value>(line) {
+            collect_remapped_path_pairs(&parsed, mappings, &mut pairs);
+            if !pairs.is_empty() {
+                let mut rewritten_line = line.to_owned();
+                let mut line_changed = false;
+                for (old_path, new_path) in &pairs {
+                    if let (Ok(old_lit), Ok(new_lit)) = (
+                        serde_json::to_string(old_path),
+                        serde_json::to_string(new_path),
+                    ) {
+                        if rewritten_line.contains(&old_lit) {
+                            rewritten_line = rewritten_line.replace(&old_lit, &new_lit);
+                            line_changed = true;
+                        }
+                    }
+                }
+                if line_changed {
+                    out.push_str(&rewritten_line);
+                    out.push_str(newline);
+                    any_changed = true;
+                    continue;
+                }
+            }
+        }
+        out.push_str(chunk);
+    }
+    if any_changed {
+        (out.into_bytes(), true)
+    } else {
+        (plain_bytes.to_vec(), false)
+    }
+}
+
+fn decode_session_bytes(relative_path: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+    if relative_path.ends_with(".zst") {
+        zstd::stream::decode_all(bytes).ok()
+    } else {
+        Some(bytes.to_vec())
+    }
+}
+
+fn encode_session_bytes(relative_path: &str, plain: &[u8]) -> Result<Vec<u8>, String> {
+    if relative_path.ends_with(".zst") {
+        zstd::stream::encode_all(plain, 3)
+            .map_err(|error| format!("Could not compress zstd session: {error}"))
+    } else {
+        Ok(plain.to_vec())
+    }
+}
+
+fn is_skipped_skill_entry(name: &str) -> bool {
+    matches!(
+        name,
+        ".git" | "node_modules" | "target" | "__pycache__" | ".DS_Store"
+    )
+}
+
+fn collect_skill_files(
+    skill_root: &Path,
+    skill_name: &str,
+    agent: Agent,
+    out: &mut Vec<(Agent, String, String, PathBuf)>,
+) {
+    let dir = skill_root.join(skill_name);
+    if !dir.is_dir() {
+        return;
+    }
+    let mut entries: Vec<(String, PathBuf)> = Vec::new();
+    for entry in WalkDir::new(&dir)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            e.depth() == 0
+                || e.file_name()
+                    .to_str()
+                    .is_some_and(|name| !is_skipped_skill_entry(name))
+        })
+        .flatten()
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.len() > MAX_FILE_BYTES {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(&dir) else {
+            continue;
+        };
+        let rel_str = rel
+            .components()
+            .filter_map(|c| match c {
+                Component::Normal(part) => part.to_str(),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        if rel_str.is_empty() {
+            continue;
+        }
+        entries.push((
+            format!("{skill_name}/{rel_str}"),
+            entry.path().to_path_buf(),
+        ));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    for (relative_path, disk_path) in entries {
+        out.push((agent, "skills".into(), relative_path, disk_path));
+    }
 }
 
 fn agent_prefix(agent: Agent) -> &'static str {
@@ -614,7 +1028,10 @@ fn logical_key(agent: Agent, category: &str, relative_path: &str) -> String {
     format!("{}/{category}/{relative_path}", agent_prefix(agent))
 }
 
-fn collect_local_files(roots: &Roots, agents: &[Agent]) -> Result<Vec<(Agent, String, String, PathBuf)>, String> {
+fn collect_local_files(
+    roots: &Roots,
+    agents: &[Agent],
+) -> Result<Vec<(Agent, String, String, PathBuf)>, String> {
     let mut collected = Vec::new();
     for &agent in agents {
         let inv = migration::inventory_for(roots.clone(), agent)
@@ -665,13 +1082,62 @@ fn collect_local_files(roots: &Roots, agents: &[Agent]) -> Result<Vec<(Agent, St
                 }
             }
         }
+
+        // Collect user-installed skills (Codex: ~/.agents/skills + legacy ~/.codex/skills; Claude: ~/.claude/skills).
+        if let Some(skill_names) = inv["skills"].as_array() {
+            for skill_name in skill_names.iter().filter_map(Value::as_str) {
+                match agent {
+                    Agent::Codex => {
+                        let shared_dir = roots.skills.join(skill_name);
+                        if shared_dir.join("SKILL.md").is_file() {
+                            collect_skill_files(&roots.skills, skill_name, agent, &mut collected);
+                        } else {
+                            let legacy_root = roots.codex.join("skills");
+                            if legacy_root.join(skill_name).join("SKILL.md").is_file() {
+                                collect_skill_files(
+                                    &legacy_root,
+                                    skill_name,
+                                    agent,
+                                    &mut collected,
+                                );
+                            }
+                        }
+                    }
+                    Agent::ClaudeCode => {
+                        let claude_skills = roots.claude.join("skills");
+                        if claude_skills.join(skill_name).join("SKILL.md").is_file() {
+                            collect_skill_files(&claude_skills, skill_name, agent, &mut collected);
+                        }
+                    }
+                }
+            }
+        }
     }
     Ok(collected)
 }
 
-fn local_destination_path(roots: &Roots, agent: Agent, category: &str, relative_path: &str) -> Result<PathBuf, String> {
-    let clean = safe_relative_path(relative_path)?;
-    if agent == Agent::ClaudeCode && category == "configuration" && relative_path == ".claude.json" {
+fn local_destination_path(
+    roots: &Roots,
+    agent: Agent,
+    category: &str,
+    relative_path: &str,
+    mappings: &[(String, String)],
+) -> Result<PathBuf, String> {
+    if category == "skills" {
+        let clean = safe_relative_path(relative_path)?;
+        return match agent {
+            Agent::Codex => Ok(roots.skills.join(clean)),
+            Agent::ClaudeCode => Ok(roots.claude.join("skills").join(clean)),
+        };
+    }
+    let effective_rel = if agent == Agent::ClaudeCode {
+        remap_claude_relative_path(relative_path, mappings)
+    } else {
+        relative_path.to_owned()
+    };
+    let clean = safe_relative_path(&effective_rel)?;
+    if agent == Agent::ClaudeCode && category == "configuration" && effective_rel == ".claude.json"
+    {
         return Ok(roots.claude_user_config.clone());
     }
     let base = match agent {
@@ -769,7 +1235,11 @@ pub fn run_auto_sync(
             detail: json!({ "direction": "push" }),
             ..Default::default()
         };
-        hooks_ran.extend(hooks::run_hooks(&hooks_cfg, HookEvent::PreExport, &pre_ctx)?);
+        hooks_ran.extend(hooks::run_hooks(
+            &hooks_cfg,
+            HookEvent::PreExport,
+            &pre_ctx,
+        )?);
 
         let self_dir = devices_dir.join(&device_id);
         let index_path = self_dir.join("index.json");
@@ -851,10 +1321,12 @@ pub fn run_auto_sync(
         }
 
         let changed = report.pushed_added + report.pushed_updated + report.pushed_removed > 0;
-        if changed || !index_path.exists() {
+        let current_home = Some(home.to_string_lossy().into_owned());
+        if changed || !index_path.exists() || previous_index.home_dir != current_home {
             let next_index = DeviceIndex {
                 format_version: 1,
                 device_id: device_id.clone(),
+                home_dir: current_home,
                 updated_at: timestamp,
                 files: next_files,
             };
@@ -904,7 +1376,11 @@ pub fn run_auto_sync(
             }),
             ..Default::default()
         };
-        hooks_ran.extend(hooks::run_hooks(&hooks_cfg, HookEvent::PostExport, &post_ctx)?);
+        hooks_ran.extend(hooks::run_hooks(
+            &hooks_cfg,
+            HookEvent::PostExport,
+            &post_ctx,
+        )?);
     }
 
     // 2. Pull changes from other devices
@@ -938,6 +1414,7 @@ pub fn run_auto_sync(
             let Ok(remote_index) = serde_json::from_str::<DeviceIndex>(&index_text) else {
                 continue;
             };
+            let mappings = build_path_mappings(config, remote_index.home_dir.as_deref(), home);
 
             for (key, file_entry) in remote_index.files {
                 if !config.agents.contains(&file_entry.agent) {
@@ -951,7 +1428,9 @@ pub fn run_auto_sync(
                     continue;
                 }
 
-                let stored_path = entry.path().join(safe_relative_path(&file_entry.stored_path)?);
+                let stored_path = entry
+                    .path()
+                    .join(safe_relative_path(&file_entry.stored_path)?);
                 let Ok(raw_bytes) = fs::read(&stored_path) else {
                     continue;
                 };
@@ -965,16 +1444,39 @@ pub fn run_auto_sync(
                     raw_bytes
                 };
 
+                let is_session = file_entry.category == "sessions";
+                let (remote_decoded_session, bytes_to_write) = if is_session {
+                    if let Some(decoded) =
+                        decode_session_bytes(&file_entry.relative_path, &plain_bytes)
+                    {
+                        let (remapped, changed) = remap_session_jsonl(&decoded, &mappings);
+                        let encoded = if changed {
+                            encode_session_bytes(&file_entry.relative_path, &remapped)?
+                        } else {
+                            plain_bytes
+                        };
+                        (Some(remapped), encoded)
+                    } else {
+                        (None, plain_bytes)
+                    }
+                } else {
+                    (None, plain_bytes)
+                };
+
                 let dest_path = local_destination_path(
                     &roots,
                     file_entry.agent,
                     &file_entry.category,
                     &file_entry.relative_path,
+                    &mappings,
                 )?;
 
                 if !dest_path.exists() {
                     if config.auto_merge {
-                        atomic_write(&dest_path, &plain_bytes)?;
+                        atomic_write(&dest_path, &bytes_to_write)?;
+                        state
+                            .applied_local_hashes
+                            .insert(state_key.clone(), sha256_hex(&bytes_to_write));
                         state.applied.insert(state_key, file_entry.source_sha256);
                         report.pulled_new += 1;
                     } else {
@@ -983,32 +1485,61 @@ pub fn run_auto_sync(
                     continue;
                 }
 
-                let local_bytes = fs::read(&dest_path)
-                    .map_err(|error| format!("Could not read local file {}: {error}", dest_path.display()))?;
-                if local_bytes == plain_bytes {
+                let local_bytes = fs::read(&dest_path).map_err(|error| {
+                    format!("Could not read local file {}: {error}", dest_path.display())
+                })?;
+                if local_bytes == bytes_to_write {
+                    state
+                        .applied_local_hashes
+                        .insert(state_key.clone(), sha256_hex(&local_bytes));
                     state.applied.insert(state_key, file_entry.source_sha256);
                     report.pulled_skipped += 1;
                     continue;
                 }
 
                 let local_hash = sha256_hex(&local_bytes);
-                let is_session = file_entry.category == "sessions";
-                let is_plain_session = is_session && !file_entry.relative_path.ends_with(".zst");
-                let fast_forward = is_plain_session && plain_bytes.starts_with(&local_bytes);
-                let target_ahead = is_plain_session && local_bytes.starts_with(&plain_bytes);
-                let clean_base = state.applied.get(&state_key).map(String::as_str) == Some(local_hash.as_str());
+                let (same_decoded, fast_forward, target_ahead) =
+                    if let Some(remote_plain) = remote_decoded_session.as_deref() {
+                        if let Some(local_plain) =
+                            decode_session_bytes(&file_entry.relative_path, &local_bytes)
+                        {
+                            (
+                                local_plain == remote_plain,
+                                remote_plain.starts_with(&local_plain),
+                                local_plain.starts_with(remote_plain),
+                            )
+                        } else {
+                            (false, false, false)
+                        }
+                    } else {
+                        (false, false, false)
+                    };
 
-                if target_ahead {
-                    // Local session already has strictly more turns; keep local safely.
+                if same_decoded || target_ahead {
+                    // Local session matches decoded content or already has strictly more turns; keep local safely.
+                    state
+                        .applied_local_hashes
+                        .insert(state_key.clone(), local_hash);
                     state.applied.insert(state_key, file_entry.source_sha256);
                     report.pulled_skipped += 1;
                     continue;
                 }
 
+                let clean_base = state.applied.get(&state_key).map(String::as_str)
+                    == Some(local_hash.as_str())
+                    || state
+                        .applied_local_hashes
+                        .get(&state_key)
+                        .map(String::as_str)
+                        == Some(local_hash.as_str());
+
                 if (fast_forward || clean_base) && config.auto_merge {
                     backup_file(&backup_dir, &key, &dest_path)?;
                     created_backup = true;
-                    atomic_write(&dest_path, &plain_bytes)?;
+                    atomic_write(&dest_path, &bytes_to_write)?;
+                    state
+                        .applied_local_hashes
+                        .insert(state_key.clone(), sha256_hex(&bytes_to_write));
                     state.applied.insert(state_key, file_entry.source_sha256);
                     report.pulled_updated += 1;
                 } else {
@@ -1057,7 +1588,11 @@ pub fn run_auto_sync(
             }),
             ..Default::default()
         };
-        hooks_ran.extend(hooks::run_hooks(&hooks_cfg, HookEvent::PostSync, &post_ctx)?);
+        hooks_ran.extend(hooks::run_hooks(
+            &hooks_cfg,
+            HookEvent::PostSync,
+            &post_ctx,
+        )?);
     }
 
     if direction == SyncDirection::Both || direction == SyncDirection::Pull {
@@ -1106,15 +1641,19 @@ fn list_remote_devices(sync_root: &Path, self_device_id: &str) -> Vec<String> {
     devices
 }
 
-pub fn test_connection(home: &Path, config: &AutoSyncConfig) -> Result<ConnectionTestResult, String> {
+pub fn test_connection(
+    home: &Path,
+    config: &AutoSyncConfig,
+) -> Result<ConnectionTestResult, String> {
     let self_id = sanitize_device_id(&config.device_id);
     match &config.transport {
         SyncTransport::Folder { path } => {
             if path.as_os_str().is_empty() {
                 return Err("Shared folder path is empty.".into());
             }
-            fs::create_dir_all(path)
-                .map_err(|error| format!("Cannot access shared folder {}: {error}", path.display()))?;
+            fs::create_dir_all(path).map_err(|error| {
+                format!("Cannot access shared folder {}: {error}", path.display())
+            })?;
             let probe = path.join(format!(".threadtote-probe-{}", std::process::id()));
             fs::write(&probe, b"ok")
                 .map_err(|error| format!("Shared folder is not writable: {error}"))?;
@@ -1167,7 +1706,10 @@ pub fn test_connection(home: &Path, config: &AutoSyncConfig) -> Result<Connectio
             };
             let remote_devices = list_remote_devices(&clone_dir, &self_id);
             let detail = if branch_exists {
-                format!("Connected to Git repository; branch '{}' exists.", branch.trim())
+                format!(
+                    "Connected to Git repository; branch '{}' exists.",
+                    branch.trim()
+                )
             } else {
                 format!(
                     "Connected to Git repository; branch '{}' will be created on first push.",
@@ -1226,35 +1768,62 @@ pub fn resolve_conflict(
         .map_err(|error| format!("Invalid remote device index: {error}"))?;
 
     let key = logical_key(agent, category, relative_path);
-    let entry = remote_index
-        .files
-        .get(&key)
-        .ok_or_else(|| format!("Remote file '{key}' is no longer present in device '{remote_device_id}'."))?;
-    let dest_path = local_destination_path(&roots, agent, category, relative_path)?;
+    let entry = remote_index.files.get(&key).ok_or_else(|| {
+        format!("Remote file '{key}' is no longer present in device '{remote_device_id}'.")
+    })?;
+    let mappings = build_path_mappings(config, remote_index.home_dir.as_deref(), home);
+    let dest_path = local_destination_path(&roots, agent, category, relative_path, &mappings)?;
     let state_key = format!("{remote_device_id}:{key}");
 
     let mut backup_path = None;
+    let mut written_hash = None;
     if resolution == ConflictResolution::UseRemote {
         let stored_full = remote_device_dir.join(safe_relative_path(&entry.stored_path)?);
-        let raw_stored = fs::read(&stored_full)
-            .map_err(|error| format!("Could not read remote file {}: {error}", stored_full.display()))?;
+        let raw_stored = fs::read(&stored_full).map_err(|error| {
+            format!(
+                "Could not read remote file {}: {error}",
+                stored_full.display()
+            )
+        })?;
         let plain_bytes = if entry.encrypted {
-            let identity = config
-                .identity
-                .as_deref()
-                .ok_or_else(|| "Conflict file is encrypted; configure a decryption identity key first.".to_owned())?;
+            let identity = config.identity.as_deref().ok_or_else(|| {
+                "Conflict file is encrypted; configure a decryption identity key first.".to_owned()
+            })?;
             decrypt_bytes(&raw_stored, identity)?
         } else {
             raw_stored
         };
+        let bytes_to_write = if category == "sessions" {
+            if let Some(decoded) = decode_session_bytes(relative_path, &plain_bytes) {
+                let (remapped, changed) = remap_session_jsonl(&decoded, &mappings);
+                if changed {
+                    encode_session_bytes(relative_path, &remapped)?
+                } else {
+                    plain_bytes
+                }
+            } else {
+                plain_bytes
+            }
+        } else {
+            plain_bytes
+        };
         if dest_path.is_file() {
-            let backup_dir = default_backup_root(home).join(format!("conflict-resolve-{}", unix_now()));
+            let backup_dir =
+                default_backup_root(home).join(format!("conflict-resolve-{}", unix_now()));
             backup_file(&backup_dir, &key, &dest_path)?;
             backup_path = Some(backup_dir.join(safe_relative_path(&key)?));
         }
-        atomic_write(&dest_path, &plain_bytes)?;
+        atomic_write(&dest_path, &bytes_to_write)?;
+        written_hash = Some(sha256_hex(&bytes_to_write));
     }
 
+    if let Some(hash) = written_hash {
+        state.applied_local_hashes.insert(state_key.clone(), hash);
+    } else if let Ok(local_bytes) = fs::read(&dest_path) {
+        state
+            .applied_local_hashes
+            .insert(state_key.clone(), sha256_hex(&local_bytes));
+    }
     state.applied.insert(state_key, entry.source_sha256.clone());
     state.pending_conflicts.retain(|item| {
         !(item.device_id == remote_device_id
@@ -1406,7 +1975,9 @@ pub fn render_systemd_units(cli_path: &Path, schedule: &SyncSchedule) -> (String
             format!("OnBootSec=2min\nOnUnitActiveSec={}min", (*minutes).max(1))
         }
         SyncSchedule::Hourly { minute } => format!("OnCalendar=*-*-* *:{minute:02}:00"),
-        SyncSchedule::Daily { hour, minute } => format!("OnCalendar=*-*-* {hour:02}:{minute:02}:00"),
+        SyncSchedule::Daily { hour, minute } => {
+            format!("OnCalendar=*-*-* {hour:02}:{minute:02}:00")
+        }
         SyncSchedule::Weekly { days, hour, minute } => {
             let names: Vec<&str> = days
                 .iter()
@@ -1520,7 +2091,9 @@ pub fn install_scheduler(
             if !out.status.success() {
                 let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
                 if !err.is_empty() {
-                    return Err(format!("LaunchAgent written, but launchctl load failed: {err}"));
+                    return Err(format!(
+                        "LaunchAgent written, but launchctl load failed: {err}"
+                    ));
                 }
             }
         }
@@ -1540,13 +2113,28 @@ pub fn install_scheduler(
         ];
         match schedule {
             SyncSchedule::Interval { minutes } => {
-                args.extend(["/SC".into(), "MINUTE".into(), "/MO".into(), minutes.max(1).to_string()]);
+                args.extend([
+                    "/SC".into(),
+                    "MINUTE".into(),
+                    "/MO".into(),
+                    minutes.max(1).to_string(),
+                ]);
             }
             SyncSchedule::Hourly { minute } => {
-                args.extend(["/SC".into(), "HOURLY".into(), "/ST".into(), format!("00:{minute:02}")]);
+                args.extend([
+                    "/SC".into(),
+                    "HOURLY".into(),
+                    "/ST".into(),
+                    format!("00:{minute:02}"),
+                ]);
             }
             SyncSchedule::Daily { hour, minute } => {
-                args.extend(["/SC".into(), "DAILY".into(), "/ST".into(), format!("{hour:02}:{minute:02}")]);
+                args.extend([
+                    "/SC".into(),
+                    "DAILY".into(),
+                    "/ST".into(),
+                    format!("{hour:02}:{minute:02}"),
+                ]);
             }
             SyncSchedule::Weekly { days, hour, minute } => {
                 let day_names: Vec<&str> = days
@@ -1587,8 +2175,14 @@ pub fn install_scheduler(
     {
         let unit_dir = home.join(".config/systemd/user");
         let (service, timer) = render_systemd_units(&cli_path, &schedule);
-        atomic_write(&unit_dir.join("threadtote-autosync.service"), service.as_bytes())?;
-        atomic_write(&unit_dir.join("threadtote-autosync.timer"), timer.as_bytes())?;
+        atomic_write(
+            &unit_dir.join("threadtote-autosync.service"),
+            service.as_bytes(),
+        )?;
+        atomic_write(
+            &unit_dir.join("threadtote-autosync.timer"),
+            timer.as_bytes(),
+        )?;
         let _ = Command::new("systemctl")
             .args(["--user", "daemon-reload"])
             .output();
@@ -1661,8 +2255,7 @@ fn install_agent_hook_in_json(
     let mut settings: Value = if settings_path.exists() {
         let text = fs::read_to_string(settings_path)
             .map_err(|error| format!("Could not read {label}: {error}"))?;
-        serde_json::from_str(&text)
-            .map_err(|error| format!("Invalid {label}: {error}"))?
+        serde_json::from_str(&text).map_err(|error| format!("Invalid {label}: {error}"))?
     } else {
         json!({})
     };
@@ -1761,7 +2354,8 @@ mod tests {
 
         let session_rel = "sessions/2026/04/01/rollout-2026-04-01T10-00-00-11111111-1111-4111-8111-111111111111.jsonl";
         let turn1 = "{\"type\":\"session_meta\",\"payload\":{\"id\":\"11111111-1111-4111-8111-111111111111\",\"cwd\":\"/tmp/demo\"}}\n";
-        let turn2 = "{\"type\":\"response_item\",\"payload\":{\"role\":\"user\",\"content\":\"turn 2\"}}\n";
+        let turn2 =
+            "{\"type\":\"response_item\",\"payload\":{\"role\":\"user\",\"content\":\"turn 2\"}}\n";
         fs::write(home_a.join(".codex").join(session_rel), turn1).unwrap();
 
         let cfg_a = AutoSyncConfig {
@@ -1776,6 +2370,7 @@ mod tests {
             interval_minutes: 15,
             schedule: None,
             auto_merge: true,
+            path_mappings: Vec::new(),
         };
         let cfg_b = AutoSyncConfig {
             device_id: "mac-b".into(),
@@ -1868,6 +2463,7 @@ mod tests {
             interval_minutes: 15,
             schedule: None,
             auto_merge: true,
+            path_mappings: Vec::new(),
         };
         // Seed git identity in clone after first init if global git config is absent.
         let cfg_b = AutoSyncConfig {
@@ -1880,10 +2476,12 @@ mod tests {
             ..cfg_a.clone()
         };
 
-        let pushed = run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Push).unwrap();
+        let pushed =
+            run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Push).unwrap();
         assert_eq!(pushed.pushed_added, 1);
 
-        let pulled = run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
+        let pulled =
+            run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
         assert_eq!(pulled.pulled_new, 1);
         assert_eq!(
             fs::read_to_string(home_b.join(".codex/AGENTS.md")).unwrap(),
@@ -1918,7 +2516,10 @@ mod tests {
         install_claude_stop_hook(&claude, "threadtote", Some("SessionEnd"), None).unwrap();
         let claude_json: Value =
             serde_json::from_str(&fs::read_to_string(&claude_path).unwrap()).unwrap();
-        assert_eq!(claude_json["hooks"]["SessionEnd"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            claude_json["hooks"]["SessionEnd"].as_array().unwrap().len(),
+            1
+        );
     }
 
     #[test]
@@ -1944,6 +2545,7 @@ mod tests {
             interval_minutes: 15,
             schedule: None,
             auto_merge: true,
+            path_mappings: Vec::new(),
         };
         let cfg_b = AutoSyncConfig {
             device_id: "mac-b".into(),
@@ -1955,7 +2557,8 @@ mod tests {
         assert_eq!(probe.transport, "folder");
 
         run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Push).unwrap();
-        let pull = run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
+        let pull =
+            run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
         assert_eq!(pull.conflicts.len(), 1);
         assert_eq!(pending_conflicts(&home_b).len(), 1);
         assert_eq!(load_history(&home_b, 10).len(), 1);
@@ -2000,14 +2603,355 @@ mod tests {
         assert!(plist.contains("<integer>22</integer>"));
         assert!(plist.contains("<integer>30</integer>"));
 
-        let (service, timer) = render_systemd_units(
-            bin,
-            &SyncSchedule::Daily {
-                hour: 9,
-                minute: 5,
-            },
-        );
+        let (service, timer) =
+            render_systemd_units(bin, &SyncSchedule::Daily { hour: 9, minute: 5 });
         assert!(service.contains("auto-sync run"));
         assert!(timer.contains("OnCalendar=*-*-* 09:05:00"));
+    }
+
+    #[test]
+    fn syncs_codex_and_claude_skills_incrementally() {
+        let dir = tempfile::tempdir().unwrap();
+        let sync_dir = dir.path().join("shared-sync");
+        let home_a = dir.path().join("home-a");
+        let home_b = dir.path().join("home-b");
+
+        fs::create_dir_all(home_a.join(".agents/skills/my-skill/scripts")).unwrap();
+        fs::create_dir_all(home_a.join(".agents/skills/my-skill/node_modules/pkg")).unwrap();
+        fs::write(
+            home_a.join(".agents/skills/my-skill/SKILL.md"),
+            "# Codex Skill\n",
+        )
+        .unwrap();
+        fs::write(
+            home_a.join(".agents/skills/my-skill/scripts/run.sh"),
+            "echo ok\n",
+        )
+        .unwrap();
+        fs::write(
+            home_a.join(".agents/skills/my-skill/node_modules/pkg/index.js"),
+            "ignored",
+        )
+        .unwrap();
+
+        fs::create_dir_all(home_a.join(".claude/skills/claude-skill")).unwrap();
+        fs::write(
+            home_a.join(".claude/skills/claude-skill/SKILL.md"),
+            "# Claude Skill\n",
+        )
+        .unwrap();
+
+        let cfg_a = AutoSyncConfig {
+            enabled: true,
+            transport: SyncTransport::Folder {
+                path: sync_dir.clone(),
+            },
+            device_id: "mac-a".into(),
+            agents: vec![Agent::Codex, Agent::ClaudeCode],
+            recipient: None,
+            identity: None,
+            interval_minutes: 15,
+            schedule: None,
+            auto_merge: true,
+            path_mappings: Vec::new(),
+        };
+        let cfg_b = AutoSyncConfig {
+            device_id: "mac-b".into(),
+            ..cfg_a.clone()
+        };
+
+        let pushed =
+            run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Push).unwrap();
+        assert_eq!(pushed.pushed_added, 3);
+
+        let pulled =
+            run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
+        assert_eq!(pulled.pulled_new, 3);
+        assert_eq!(
+            fs::read_to_string(home_b.join(".agents/skills/my-skill/SKILL.md")).unwrap(),
+            "# Codex Skill\n"
+        );
+        assert_eq!(
+            fs::read_to_string(home_b.join(".agents/skills/my-skill/scripts/run.sh")).unwrap(),
+            "echo ok\n"
+        );
+        assert!(!home_b
+            .join(".agents/skills/my-skill/node_modules/pkg/index.js")
+            .exists());
+        assert_eq!(
+            fs::read_to_string(home_b.join(".claude/skills/claude-skill/SKILL.md")).unwrap(),
+            "# Claude Skill\n"
+        );
+    }
+
+    #[test]
+    fn remaps_paths_across_devices_without_ping_pong() {
+        let dir = tempfile::tempdir().unwrap();
+        let sync_dir = dir.path().join("shared-sync");
+        let home_a = dir.path().join("alice");
+        let home_b = dir.path().join("bob");
+        fs::create_dir_all(home_a.join(".codex/sessions/2026/04/01")).unwrap();
+        fs::create_dir_all(home_b.join(".codex/sessions/2026/04/01")).unwrap();
+
+        let repo_a = format!("{}/work/demo", home_a.to_string_lossy());
+        let repo_b = format!("{}/work/demo", home_b.to_string_lossy());
+        let session_rel = "sessions/2026/04/01/rollout-2026-04-01T10-00-00-22222222-2222-4222-8222-222222222222.jsonl";
+        let turn1_a = format!(
+            "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"22222222-2222-4222-8222-222222222222\",\"cwd\":\"{repo_a}\"}}}}\n"
+        );
+        let turn2 =
+            "{\"type\":\"response_item\",\"payload\":{\"role\":\"user\",\"content\":\"next\"}}\n";
+        fs::write(home_a.join(".codex").join(session_rel), &turn1_a).unwrap();
+
+        // Also seed a Claude Code session and memory under alice's encoded project directory.
+        let key_a = claude_project_key(&repo_a);
+        let key_b = claude_project_key(&repo_b);
+        let claude_sid = "44444444-4444-4444-8444-444444444444";
+        fs::create_dir_all(home_a.join(".claude/projects").join(&key_a).join("memory")).unwrap();
+        let claude_session_rel = format!("projects/{key_a}/{claude_sid}.jsonl");
+        let claude_turn = format!(
+            "{{\"type\":\"user\",\"sessionId\":\"{claude_sid}\",\"cwd\":\"{repo_a}\",\"message\":{{\"role\":\"user\",\"content\":\"hi\"}}}}\n"
+        );
+        fs::write(
+            home_a.join(".claude").join(&claude_session_rel),
+            &claude_turn,
+        )
+        .unwrap();
+        fs::write(
+            home_a
+                .join(".claude/projects")
+                .join(&key_a)
+                .join("memory/MEMORY.md"),
+            "# Notes\n",
+        )
+        .unwrap();
+
+        let cfg_a = AutoSyncConfig {
+            enabled: true,
+            transport: SyncTransport::Folder {
+                path: sync_dir.clone(),
+            },
+            device_id: "mac-alice".into(),
+            agents: vec![Agent::Codex, Agent::ClaudeCode],
+            recipient: None,
+            identity: None,
+            interval_minutes: 15,
+            schedule: None,
+            auto_merge: true,
+            path_mappings: Vec::new(),
+        };
+        let cfg_b = AutoSyncConfig {
+            device_id: "mac-bob".into(),
+            ..cfg_a.clone()
+        };
+
+        // Alice pushes -> Bob pulls (auto home remapping)
+        run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Push).unwrap();
+        let pull_b =
+            run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
+        assert_eq!(pull_b.pulled_new, 3);
+        assert!(pull_b.conflicts.is_empty());
+
+        // Codex session on Bob has Bob's cwd
+        let bob_codex = fs::read_to_string(home_b.join(".codex").join(session_rel)).unwrap();
+        assert!(
+            bob_codex.contains(&repo_b),
+            "expected {repo_b} in {bob_codex}"
+        );
+        assert!(!bob_codex.contains(&repo_a));
+
+        // Claude session and memory landed under Bob's encoded project directory with Bob's cwd
+        let bob_claude_session = home_b
+            .join(".claude/projects")
+            .join(&key_b)
+            .join(format!("{claude_sid}.jsonl"));
+        assert!(bob_claude_session.is_file());
+        assert!(fs::read_to_string(&bob_claude_session)
+            .unwrap()
+            .contains(&repo_b));
+        assert!(home_b
+            .join(".claude/projects")
+            .join(&key_b)
+            .join("memory/MEMORY.md")
+            .is_file());
+
+        // Bob pushes his remapped files -> Alice pulls -> zero conflicts, zero overwrites (no ping-pong)
+        run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Push).unwrap();
+        let pull_a =
+            run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Pull).unwrap();
+        assert!(pull_a.conflicts.is_empty());
+        assert_eq!(pull_a.pulled_updated, 0);
+        assert_eq!(pull_a.pulled_new, 0);
+
+        // Alice appends turn 2 -> Bob pulls -> fast-forwards cleanly and preserves Bob's cwd
+        fs::write(
+            home_a.join(".codex").join(session_rel),
+            format!("{turn1_a}{turn2}"),
+        )
+        .unwrap();
+        run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Push).unwrap();
+        let pull_b2 =
+            run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
+        assert_eq!(pull_b2.pulled_updated, 1);
+        assert!(pull_b2.conflicts.is_empty());
+        let bob_codex2 = fs::read_to_string(home_b.join(".codex").join(session_rel)).unwrap();
+        assert!(bob_codex2.contains(&repo_b));
+        assert!(bob_codex2.contains("next"));
+    }
+
+    #[test]
+    fn fast_forwards_and_preserves_ahead_zstd_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let sync_dir = dir.path().join("shared-sync");
+        let home_a = dir.path().join("home-a");
+        let home_b = dir.path().join("home-b");
+        fs::create_dir_all(home_a.join(".codex/sessions/2026/04/01")).unwrap();
+        fs::create_dir_all(home_b.join(".codex/sessions/2026/04/01")).unwrap();
+
+        let session_rel = "sessions/2026/04/01/rollout-2026-04-01T10-00-00-33333333-3333-4333-8333-333333333333.jsonl.zst";
+        let turn1 = "{\"type\":\"session_meta\",\"payload\":{\"id\":\"33333333-3333-4333-8333-333333333333\",\"cwd\":\"/tmp/demo\"}}\n";
+        let turn2 =
+            "{\"type\":\"response_item\",\"payload\":{\"role\":\"user\",\"content\":\"turn 2\"}}\n";
+        let turn3 =
+            "{\"type\":\"response_item\",\"payload\":{\"role\":\"user\",\"content\":\"turn 3\"}}\n";
+
+        fs::write(
+            home_a.join(".codex").join(session_rel),
+            zstd::stream::encode_all(turn1.as_bytes(), 3).unwrap(),
+        )
+        .unwrap();
+
+        let cfg_a = AutoSyncConfig {
+            enabled: true,
+            transport: SyncTransport::Folder {
+                path: sync_dir.clone(),
+            },
+            device_id: "mac-a".into(),
+            agents: vec![Agent::Codex],
+            recipient: None,
+            identity: None,
+            interval_minutes: 15,
+            schedule: None,
+            auto_merge: true,
+            path_mappings: Vec::new(),
+        };
+        let cfg_b = AutoSyncConfig {
+            device_id: "mac-b".into(),
+            ..cfg_a.clone()
+        };
+
+        // Initial push/pull of .jsonl.zst
+        run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Push).unwrap();
+        let p1 = run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
+        assert_eq!(p1.pulled_new, 1);
+
+        // Append turn 2 on A and re-compress -> B fast-forwards cleanly with zero conflict
+        fs::write(
+            home_a.join(".codex").join(session_rel),
+            zstd::stream::encode_all(format!("{turn1}{turn2}").as_bytes(), 3).unwrap(),
+        )
+        .unwrap();
+        run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Push).unwrap();
+        let p2 = run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
+        assert_eq!(p2.pulled_updated, 1);
+        assert!(p2.conflicts.is_empty());
+
+        // B moves ahead to turn 3 while A is still at turn 2 -> B keeps turn 3 safely
+        let b_ahead = format!("{turn1}{turn2}{turn3}");
+        fs::write(
+            home_b.join(".codex").join(session_rel),
+            zstd::stream::encode_all(b_ahead.as_bytes(), 3).unwrap(),
+        )
+        .unwrap();
+        let p3 = run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
+        assert!(p3.conflicts.is_empty());
+        let decoded_b = zstd::stream::decode_all(
+            fs::read(home_b.join(".codex").join(session_rel))
+                .unwrap()
+                .as_slice(),
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8(decoded_b).unwrap(), b_ahead);
+    }
+
+    #[test]
+    fn custom_path_mapping_overrides_home_dir_mapping() {
+        let dir = tempfile::tempdir().unwrap();
+        let sync_dir = dir.path().join("shared-sync");
+        let home_a = dir.path().join("work-user");
+        let home_b = dir.path().join("home-user");
+        fs::create_dir_all(home_a.join(".codex/sessions/2026/04/01")).unwrap();
+        fs::create_dir_all(home_b.join(".codex/sessions/2026/04/01")).unwrap();
+
+        let remote_root = format!("{}/company-monorepo", home_a.to_string_lossy());
+        let local_root = format!("{}/personal/code", home_b.to_string_lossy());
+        let session_rel = "sessions/2026/04/01/rollout-2026-04-01T10-00-00-55555555-5555-4555-8555-555555555555.jsonl";
+        let turn = format!(
+            "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"55555555-5555-4555-8555-555555555555\",\"cwd\":\"{remote_root}/app\"}}}}\n"
+        );
+        fs::write(home_a.join(".codex").join(session_rel), &turn).unwrap();
+
+        let cfg_a = AutoSyncConfig {
+            enabled: true,
+            transport: SyncTransport::Folder {
+                path: sync_dir.clone(),
+            },
+            device_id: "work-mac".into(),
+            agents: vec![Agent::Codex],
+            recipient: None,
+            identity: None,
+            interval_minutes: 15,
+            schedule: None,
+            auto_merge: true,
+            path_mappings: Vec::new(),
+        };
+        let cfg_b = AutoSyncConfig {
+            device_id: "home-mac".into(),
+            path_mappings: vec![PathMapping {
+                remote_prefix: remote_root,
+                local_prefix: local_root.clone(),
+            }],
+            ..cfg_a.clone()
+        };
+
+        run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Push).unwrap();
+        let pull =
+            run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
+        assert_eq!(pull.pulled_new, 1);
+        let content = fs::read_to_string(home_b.join(".codex").join(session_rel)).unwrap();
+        assert!(content.contains(&format!("{local_root}/app")));
+    }
+
+    #[test]
+    fn recovers_stale_lock_files_while_blocking_active_locks() {
+        let dir = tempfile::tempdir().unwrap();
+        let sync_dir = dir.path().join("sync-root");
+        fs::create_dir_all(&sync_dir).unwrap();
+
+        // Active lock held by current live process must block concurrent acquisition.
+        let active = DirLock::acquire(&sync_dir).unwrap();
+        assert!(DirLock::acquire(&sync_dir).is_err());
+        drop(active);
+
+        // Stale lock older than STALE_LOCK_SECS is cleaned up automatically.
+        let lock_file = sync_dir.join(".threadtote.lock");
+        let stale_meta = LockMetadata {
+            pid: std::process::id(),
+            host: "other-host".into(),
+            created_at: unix_now().saturating_sub(STALE_LOCK_SECS + 60),
+        };
+        fs::write(&lock_file, serde_json::to_vec(&stale_meta).unwrap()).unwrap();
+        let recovered = DirLock::acquire(&sync_dir).unwrap();
+        drop(recovered);
+
+        // Dead local PID (pid 0) is also recovered immediately.
+        let dead_meta = LockMetadata {
+            pid: 0,
+            host: default_device_id(),
+            created_at: unix_now(),
+        };
+        fs::write(&lock_file, serde_json::to_vec(&dead_meta).unwrap()).unwrap();
+        let recovered_dead = DirLock::acquire(&sync_dir).unwrap();
+        drop(recovered_dead);
     }
 }

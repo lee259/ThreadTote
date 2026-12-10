@@ -1,6 +1,8 @@
 use clap::{Args, Parser, Subcommand};
 use serde_json::{json, Value};
-use threadtote_desktop::auto_sync::{self, AutoSyncConfig, SyncDirection, SyncTransport};
+use threadtote_desktop::auto_sync::{
+    self, AutoSyncConfig, PathMapping, SyncDirection, SyncTransport,
+};
 use threadtote_desktop::handoff;
 use threadtote_desktop::hooks::{self, HookContext, HookEvent};
 use threadtote_desktop::migration::{self, Roots, Selection};
@@ -215,6 +217,9 @@ enum AutoSyncCommand {
         /// Enable auto-sync immediately.
         #[arg(long, default_value_t = true)]
         enabled: bool,
+        /// Optional cross-device path mapping in REMOTE_PREFIX=LOCAL_PREFIX format (repeatable).
+        #[arg(long = "path-map")]
+        path_map: Vec<String>,
     },
     /// Run an incremental file-level sync now.
     Run {
@@ -537,6 +542,7 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
                     identity,
                     interval_minutes,
                     enabled,
+                    path_map,
                 } => {
                     let transport = match transport.to_ascii_lowercase().as_str() {
                         "git" => SyncTransport::Git {
@@ -549,6 +555,21 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
                         },
                         other => return Err(format!("Unsupported transport '{other}'. Use 'git' or 'folder'.").into()),
                     };
+                    let mut path_mappings = Vec::new();
+                    for raw in path_map {
+                        let Some((remote, local)) = raw.split_once('=') else {
+                            return Err(format!("Invalid --path-map '{raw}'. Use REMOTE_PREFIX=LOCAL_PREFIX.").into());
+                        };
+                        let remote_prefix = remote.trim().to_owned();
+                        let local_prefix = local.trim().to_owned();
+                        if remote_prefix.is_empty() || local_prefix.is_empty() {
+                            return Err(format!("Invalid --path-map '{raw}'. Both remote and local prefixes are required.").into());
+                        }
+                        path_mappings.push(PathMapping {
+                            remote_prefix,
+                            local_prefix,
+                        });
+                    }
                     let config = AutoSyncConfig {
                         enabled,
                         transport,
@@ -561,6 +582,7 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
                             minutes: interval_minutes,
                         }),
                         auto_merge: true,
+                        path_mappings,
                     };
                     auto_sync::save_config(&home, &config)?;
                     Ok(json!({

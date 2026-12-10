@@ -1,0 +1,325 @@
+import { Button, NativeSelect, NumberInput, SegmentedControl, TextInput } from "@mantine/core";
+import { useLanguage } from "../i18n/i18n";
+import { desktop } from "../tauri/native";
+import type {
+  AutoSyncConfig,
+  AutoSyncSchedulerStatus,
+  SyncSchedule,
+} from "../tauri/protocol";
+import { AutoSyncPathMappings } from "./AutoSyncPathMappings";
+import * as styles from "./SettingsModal.css";
+
+const WEEKDAYS = [
+  { day: 1, label: "Mon" },
+  { day: 2, label: "Tue" },
+  { day: 3, label: "Wed" },
+  { day: 4, label: "Thu" },
+  { day: 5, label: "Fri" },
+  { day: 6, label: "Sat" },
+  { day: 7, label: "Sun" },
+] as const;
+
+const HOURS = Array.from({ length: 24 }, (_, index) => ({
+  value: String(index),
+  label: `${String(index).padStart(2, "0")}`,
+}));
+
+const MINUTES = Array.from({ length: 60 }, (_, index) => ({
+  value: String(index),
+  label: `${String(index).padStart(2, "0")}`,
+}));
+
+interface AutoSyncAdvancedProps {
+  disabled: boolean;
+  config: AutoSyncConfig;
+  schedule: SyncSchedule;
+  scheduler?: AutoSyncSchedulerStatus;
+  agentHookEvent: string;
+  agentHookCommand: string;
+  onConfigChange: (updater: (prev: AutoSyncConfig) => AutoSyncConfig) => void;
+  onScheduleModeChange: (mode: string) => void;
+  onScheduleChange: (next: SyncSchedule) => void;
+  onAgentHookEventChange: (value: string) => void;
+  onAgentHookCommandChange: (value: string) => void;
+  onInstallScheduler: () => void;
+  onUninstallScheduler: () => void;
+  onInstallCodexHook: () => void;
+  onInstallClaudeHook: () => void;
+}
+
+export function AutoSyncAdvanced({
+  disabled,
+  config,
+  schedule,
+  scheduler,
+  agentHookEvent,
+  agentHookCommand,
+  onConfigChange,
+  onScheduleModeChange,
+  onScheduleChange,
+  onAgentHookEventChange,
+  onAgentHookCommandChange,
+  onInstallScheduler,
+  onUninstallScheduler,
+  onInstallCodexHook,
+  onInstallClaudeHook,
+}: AutoSyncAdvancedProps) {
+  const { t } = useLanguage();
+
+  return (
+    <>
+      <div className={styles.groupSection}>
+        <h2 className={styles.groupTitle}>{t("Schedule & device")}</h2>
+        <div className={styles.card}>
+          <div className={styles.settingRow}>
+            <div className={styles.settingCopy}>
+              <span className={styles.label}>{t("Sync schedule")}</span>
+            </div>
+            <SegmentedControl
+              size="xs"
+              disabled={disabled}
+              value={schedule.mode}
+              onChange={onScheduleModeChange}
+              data={[
+                { value: "interval", label: t("Interval") },
+                { value: "hourly", label: t("Hourly") },
+                { value: "daily", label: t("Daily") },
+                { value: "weekly", label: t("Weekly") },
+              ]}
+            />
+          </div>
+
+          <div className={styles.settingBlock}>
+            <div className={styles.fieldGrid}>
+              <TextInput
+                size="xs"
+                label={t("Device ID")}
+                disabled={disabled}
+                value={config.device_id}
+                onChange={event => {
+                  const device_id = event.currentTarget.value;
+                  onConfigChange(prev => ({ ...prev, device_id }));
+                }}
+              />
+              {schedule.mode === "interval" && (
+                <NumberInput
+                  size="xs"
+                  label={t("Sync interval (min)")}
+                  min={1}
+                  max={1440}
+                  disabled={disabled}
+                  value={schedule.minutes}
+                  onChange={value => {
+                    const num = typeof value === "number" ? value : Number(value) || 15;
+                    onScheduleChange({ mode: "interval", minutes: Math.max(1, Math.min(1440, num)) });
+                  }}
+                />
+              )}
+              {schedule.mode === "hourly" && (
+                <NumberInput
+                  size="xs"
+                  label={t("At minute")}
+                  min={0}
+                  max={59}
+                  disabled={disabled}
+                  value={schedule.minute}
+                  onChange={value => {
+                    const num = typeof value === "number" ? value : Number(value) || 0;
+                    onScheduleChange({ mode: "hourly", minute: Math.max(0, Math.min(59, num)) });
+                  }}
+                />
+              )}
+              {(schedule.mode === "daily" || schedule.mode === "weekly") && (
+                <div>
+                  <span className={styles.fieldLabel}>{t("Sync time")}</span>
+                  <div className={styles.timePickerRow}>
+                    <NativeSelect
+                      size="xs"
+                      aria-label={t("Hour")}
+                      disabled={disabled}
+                      value={String(schedule.hour)}
+                      data={HOURS}
+                      onChange={event => {
+                        const hour = Number(event.currentTarget.value);
+                        if (Number.isFinite(hour)) {
+                          onScheduleChange(schedule.mode === "daily"
+                            ? { mode: "daily", hour, minute: schedule.minute }
+                            : { ...schedule, hour });
+                        }
+                      }}
+                    />
+                    <span className={styles.timeSep} aria-hidden="true">:</span>
+                    <NativeSelect
+                      size="xs"
+                      aria-label={t("Minute")}
+                      disabled={disabled}
+                      value={String(schedule.minute)}
+                      data={MINUTES}
+                      onChange={event => {
+                        const minute = Number(event.currentTarget.value);
+                        if (Number.isFinite(minute)) {
+                          onScheduleChange(schedule.mode === "daily"
+                            ? { mode: "daily", hour: schedule.hour, minute }
+                            : { ...schedule, minute });
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+            {config.transport.kind === "git" && (
+              <TextInput
+                size="xs"
+                label={t("Branch")}
+                placeholder="main"
+                disabled={disabled}
+                value={config.transport.branch}
+                onChange={event => {
+                  const branch = event.currentTarget.value;
+                  onConfigChange(prev => prev.transport.kind === "git"
+                    ? { ...prev, transport: { ...prev.transport, branch } }
+                    : prev);
+                }}
+              />
+            )}
+            {schedule.mode === "weekly" && (
+              <div className={styles.weekdayRow} role="group" aria-label={t("Weekdays")}>
+                {WEEKDAYS.map(({ day, label }) => {
+                  const activeDay = schedule.days.includes(day);
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      className={styles.weekdayBtn}
+                      data-active={activeDay || undefined}
+                      aria-pressed={activeDay}
+                      disabled={disabled}
+                      onClick={() => {
+                        const nextDays = activeDay
+                          ? schedule.days.filter(d => d !== day)
+                          : [...schedule.days, day].sort((a, b) => a - b);
+                        if (nextDays.length > 0) onScheduleChange({ ...schedule, days: nextDays });
+                      }}
+                    >
+                      {t(label)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {scheduler?.supported && (
+            <div className={styles.settingRow}>
+              <div className={styles.settingCopy}>
+                <span className={styles.label}>
+                  {scheduler.installed
+                    ? t("OS background scheduler active ({0})", scheduler.backend)
+                    : t("Run sync when app is closed")}
+                </span>
+                <span className={styles.desc}>
+                  {scheduler.installed
+                    ? t("Scheduled via {0}. Re-install after changing the schedule.", scheduler.backend)
+                    : t("Install a native {0} task using the threadtote CLI so sync keeps running in the background.", scheduler.backend)}
+                </span>
+              </div>
+              <div className={styles.actionRow}>
+                <Button size="xs" variant="default" disabled={disabled} onClick={onInstallScheduler}>
+                  {scheduler.installed ? t("Update task") : t("Install task")}
+                </Button>
+                {scheduler.installed && (
+                  <Button size="xs" variant="subtle" color="red" disabled={disabled} onClick={onUninstallScheduler}>
+                    {t("Remove")}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className={styles.groupSection}>
+        <h2 className={styles.groupTitle}>{t("Per-file encryption (optional)")}</h2>
+        <div className={styles.card}>
+          <div className={styles.settingBlock}>
+            <TextInput
+              size="xs"
+              label={t("Per-file age public key (optional)")}
+              placeholder="age1..."
+              disabled={disabled}
+              value={config.recipient ?? ""}
+              onChange={event => {
+                const recipient = event.currentTarget.value.trim() || null;
+                onConfigChange(prev => ({ ...prev, recipient }));
+              }}
+            />
+            <div className={styles.inlineField}>
+              <TextInput
+                size="xs"
+                style={{ flex: 1 }}
+                label={t("Private key file (for encrypted pull)")}
+                placeholder="/path/to/threadtote.key"
+                disabled={disabled}
+                value={config.identity ?? ""}
+                onChange={event => {
+                  const identity = event.currentTarget.value.trim() || null;
+                  onConfigChange(prev => ({ ...prev, identity }));
+                }}
+              />
+              <Button
+                size="xs"
+                variant="default"
+                disabled={disabled}
+                onClick={() => void desktop.pick("identity").then(path => {
+                  if (path) onConfigChange(prev => ({ ...prev, identity: path }));
+                })}
+              >
+                {t("Choose key")}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <AutoSyncPathMappings
+        disabled={disabled}
+        mappings={config.path_mappings ?? []}
+        onChange={path_mappings => onConfigChange(prev => ({ ...prev, path_mappings }))}
+      />
+
+      <div className={styles.groupSection}>
+        <h2 className={styles.groupTitle}>{t("Agent hook trigger")}</h2>
+        <div className={styles.card}>
+          <div className={styles.settingBlock}>
+            <div className={styles.fieldGrid}>
+              <TextInput
+                size="xs"
+                label={t("Hook event")}
+                placeholder="Stop"
+                disabled={disabled}
+                value={agentHookEvent}
+                onChange={event => onAgentHookEventChange(event.currentTarget.value)}
+              />
+              <TextInput
+                size="xs"
+                label={t("Hook command")}
+                disabled={disabled}
+                value={agentHookCommand}
+                onChange={event => onAgentHookCommandChange(event.currentTarget.value)}
+              />
+            </div>
+            <div className={styles.actionRow}>
+              <Button size="xs" variant="default" disabled={disabled} onClick={onInstallCodexHook}>
+                {t("Install Codex auto-push hook")}
+              </Button>
+              <Button size="xs" variant="default" disabled={disabled} onClick={onInstallClaudeHook}>
+                {t("Install Claude Code auto-push hook")}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

@@ -13,6 +13,7 @@ import { useRestoreFlow } from "./restore/useRestoreFlow";
 import { SettingsView } from "./settings/SettingsView";
 import { SyncView } from "./sync/SyncView";
 import { useSyncFlow } from "./sync/useSyncFlow";
+import { UpdateBanner } from "./updates/UpdateBanner";
 import { UpdateControls } from "./updates/UpdateControls";
 import { useDesktopUpdate } from "./updates/useDesktopUpdate";
 import type { MigrationSource, Work } from "./shared/migrationFlow";
@@ -501,6 +502,14 @@ export function App() {
         </nav>
         {!isMac && settingsButton}
       </div>
+      {!settingsOpen && (
+        <UpdateBanner
+          disabled={disabled}
+          update={update}
+          onOpenSettings={() => openSettings()}
+          onRestart={() => void work(t("Restarting ThreadTote…"), update.restart)}
+        />
+      )}
     </div>
   );
 

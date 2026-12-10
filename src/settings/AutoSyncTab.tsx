@@ -1,4 +1,4 @@
-import { Button, NativeSelect, NumberInput, SegmentedControl, Switch, TextInput } from "@mantine/core";
+import { Button, SegmentedControl, Switch, TextInput } from "@mantine/core";
 import { useEffect, useEffectEvent, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { desktop } from "../tauri/native";
@@ -10,28 +10,9 @@ import type {
   AutoSyncSchedulerStatus,
   SyncSchedule,
 } from "../tauri/protocol";
+import { AutoSyncAdvanced } from "./AutoSyncAdvanced";
 import { AutoSyncExtras } from "./AutoSyncExtras";
 import * as styles from "./SettingsModal.css";
-
-const WEEKDAYS = [
-  { day: 1, label: "Mon" },
-  { day: 2, label: "Tue" },
-  { day: 3, label: "Wed" },
-  { day: 4, label: "Thu" },
-  { day: 5, label: "Fri" },
-  { day: 6, label: "Sat" },
-  { day: 7, label: "Sun" },
-] as const;
-
-const HOURS = Array.from({ length: 24 }, (_, index) => ({
-  value: String(index),
-  label: `${String(index).padStart(2, "0")}`,
-}));
-
-const MINUTES = Array.from({ length: 60 }, (_, index) => ({
-  value: String(index),
-  label: `${String(index).padStart(2, "0")}`,
-}));
 
 function resolveSchedule(config: AutoSyncConfig): SyncSchedule {
   return config.schedule ?? { mode: "interval", minutes: Math.max(1, config.interval_minutes || 15) };
@@ -46,6 +27,7 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   const { t, errorText } = useLanguage();
   const [config, setConfig] = useState<AutoSyncConfig | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [status, setStatus] = useState<{ text: string; error?: boolean }>();
   const [history, setHistory] = useState<AutoSyncHistoryEntry[]>([]);
   const [pendingConflicts, setPendingConflicts] = useState<AutoSyncConflict[]>([]);
@@ -93,13 +75,20 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
 
   const transportKind = config.transport.kind;
   const schedule = resolveSchedule(config);
+  const hasDestination = config.transport.kind === "git"
+    ? config.transport.repo_url.trim().length > 0
+    : config.transport.path.trim().length > 0;
+
+  function updateConfig(updater: (prev: AutoSyncConfig) => AutoSyncConfig) {
+    setConfig(prev => (prev ? updater(prev) : prev));
+  }
 
   function updateSchedule(next: SyncSchedule) {
-    setConfig(prev => prev ? {
+    updateConfig(prev => ({
       ...prev,
       schedule: next,
       interval_minutes: next.mode === "interval" ? next.minutes : prev.interval_minutes,
-    } : prev);
+    }));
   }
 
   function setScheduleMode(mode: string) {
@@ -138,6 +127,32 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
     });
   }
 
+  async function refreshHistoryAndReport(report: Awaited<ReturnType<typeof desktop.runAutoSync>>, suffix?: string) {
+    const nextHist = await desktop.getAutoSyncHistory?.(10)?.catch(() => undefined);
+    if (nextHist) {
+      setHistory(nextHist.history);
+      setPendingConflicts(nextHist.pending_conflicts);
+    } else {
+      setPendingConflicts(report.conflicts);
+    }
+    if (report.conflicts.length > 0) {
+      setStatus({
+        text: t("Auto-sync finished with {0} conflicts (local files preserved).", report.conflicts.length),
+        error: true,
+      });
+      return;
+    }
+    const base = t(
+      "Pushed +{0} ~{1} -{2}, pulled +{3} ~{4}.",
+      report.pushed_added,
+      report.pushed_updated,
+      report.pushed_removed,
+      report.pulled_new,
+      report.pulled_updated,
+    );
+    setStatus({ text: suffix ? `${base} ${suffix}` : base });
+  }
+
   async function save() {
     if (!config) return;
     setBusy(true);
@@ -154,6 +169,39 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
     }
   }
 
+  async function enableAndSync() {
+    if (!config) return;
+    setBusy(true);
+    setStatus(undefined);
+    try {
+      const nextConfig: AutoSyncConfig = { ...config, enabled: true };
+      const saved = await desktop.saveAutoSyncConfig(nextConfig);
+      setConfig(saved.config);
+      onConfigSaved?.(saved.config);
+
+      let bgNote: string | undefined;
+      if (scheduler?.supported && !scheduler.installed) {
+        try {
+          const installed = await desktop.installAutoSyncScheduler(saved.config);
+          setScheduler(installed);
+        } catch {
+          bgNote = t("Background service skipped (install the threadtote CLI to keep syncing when closed).");
+        }
+      }
+      await Promise.allSettled([
+        desktop.installCodexSyncHook?.({ event: "Stop" }),
+        desktop.installClaudeSyncHook?.({ event: "Stop" }),
+      ]);
+
+      const report = await desktop.runAutoSync("both");
+      await refreshHistoryAndReport(report, bgNote);
+    } catch (error) {
+      setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function syncNow() {
     if (!config) return;
     setBusy(true);
@@ -163,27 +211,7 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
       setConfig(saved.config);
       onConfigSaved?.(saved.config);
       const report = await desktop.runAutoSync("both");
-      const nextHist = await desktop.getAutoSyncHistory?.(10)?.catch(() => undefined);
-      if (nextHist) {
-        setHistory(nextHist.history);
-        setPendingConflicts(nextHist.pending_conflicts);
-      } else {
-        setPendingConflicts(report.conflicts);
-      }
-      if (report.conflicts.length > 0) {
-        setStatus({ text: t("Auto-sync finished with {0} conflicts (local files preserved).", report.conflicts.length), error: true });
-      } else {
-        setStatus({
-          text: t(
-            "Pushed +{0} ~{1} -{2}, pulled +{3} ~{4}.",
-            report.pushed_added,
-            report.pushed_updated,
-            report.pushed_removed,
-            report.pulled_new,
-            report.pulled_updated,
-          ),
-        });
-      }
+      await refreshHistoryAndReport(report);
     } catch (error) {
       setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
     } finally {
@@ -298,13 +326,15 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   return (
     <>
       <div className={styles.groupSection}>
-        <h2 className={styles.groupTitle}>{t("Sync target & schedule")}</h2>
+        <h2 className={styles.groupTitle}>{t("Auto-sync")}</h2>
         <div className={styles.card}>
           <div className={styles.settingRow}>
             <div className={styles.settingCopy}>
               <span className={styles.label}>{t("Enable automatic file-level sync")}</span>
               <span className={styles.desc}>
-                {t("Syncs sessions, memories, skills, and portable settings file-by-file without bundling large Git workspaces.")}
+                {scheduler?.installed
+                  ? t("Automatically syncs sessions, memories, skills, and settings in the background ({0}).", scheduler.backend)
+                  : t("Automatically syncs sessions, memories, skills, and portable settings between your devices.")}
               </span>
             </div>
             <Switch
@@ -313,14 +343,14 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
               disabled={controlsDisabled}
               onChange={event => {
                 const enabled = event.currentTarget.checked;
-                setConfig(prev => prev ? { ...prev, enabled } : prev);
+                updateConfig(prev => ({ ...prev, enabled }));
               }}
             />
           </div>
 
           <div className={styles.settingRow}>
             <div className={styles.settingCopy}>
-              <span className={styles.label}>{t("Sync transport")}</span>
+              <span className={styles.label}>{t("Sync location")}</span>
             </div>
             <SegmentedControl
               size="xs"
@@ -336,34 +366,19 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
 
           <div className={styles.settingBlock}>
             {config.transport.kind === "git" ? (
-              <div className={styles.fieldGrid}>
-                <TextInput
-                  size="xs"
-                  label={t("Repository URL")}
-                  placeholder="git@github.com:user/agent-sync.git"
-                  disabled={controlsDisabled}
-                  value={config.transport.repo_url}
-                  onChange={event => {
-                    const repo_url = event.currentTarget.value;
-                    setConfig(prev => prev && prev.transport.kind === "git"
-                      ? { ...prev, transport: { ...prev.transport, repo_url } }
-                      : prev);
-                  }}
-                />
-                <TextInput
-                  size="xs"
-                  label={t("Branch")}
-                  placeholder="main"
-                  disabled={controlsDisabled}
-                  value={config.transport.branch}
-                  onChange={event => {
-                    const branch = event.currentTarget.value;
-                    setConfig(prev => prev && prev.transport.kind === "git"
-                      ? { ...prev, transport: { ...prev.transport, branch } }
-                      : prev);
-                  }}
-                />
-              </div>
+              <TextInput
+                size="xs"
+                label={t("Repository URL")}
+                placeholder="git@github.com:user/agent-sync.git"
+                disabled={controlsDisabled}
+                value={config.transport.repo_url}
+                onChange={event => {
+                  const repo_url = event.currentTarget.value;
+                  updateConfig(prev => prev.transport.kind === "git"
+                    ? { ...prev, transport: { ...prev.transport, repo_url } }
+                    : prev);
+                }}
+              />
             ) : (
               <div className={styles.inlineField}>
                 <TextInput
@@ -375,7 +390,7 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
                   value={config.transport.path}
                   onChange={event => {
                     const path = event.currentTarget.value;
-                    setConfig(prev => prev && prev.transport.kind === "folder"
+                    updateConfig(prev => prev.transport.kind === "folder"
                       ? { ...prev, transport: { kind: "folder", path } }
                       : prev);
                   }}
@@ -386,7 +401,7 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
                   disabled={controlsDisabled}
                   onClick={() => void desktop.pick("syncDestination").then(path => {
                     if (path) {
-                      setConfig(prev => prev && prev.transport.kind === "folder"
+                      updateConfig(prev => prev.transport.kind === "folder"
                         ? { ...prev, transport: { kind: "folder", path } }
                         : prev);
                     }
@@ -398,216 +413,26 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
             )}
           </div>
 
-          <div className={styles.settingRow}>
-            <div className={styles.settingCopy}>
-              <span className={styles.label}>{t("Sync schedule")}</span>
-            </div>
-            <SegmentedControl
-              size="xs"
-              disabled={controlsDisabled}
-              value={schedule.mode}
-              onChange={setScheduleMode}
-              data={[
-                { value: "interval", label: t("Interval") },
-                { value: "hourly", label: t("Hourly") },
-                { value: "daily", label: t("Daily") },
-                { value: "weekly", label: t("Weekly") },
-              ]}
-            />
-          </div>
-
-          <div className={styles.settingBlock}>
-            <div className={styles.fieldGrid}>
-              <TextInput
-                size="xs"
-                label={t("Device ID")}
-                disabled={controlsDisabled}
-                value={config.device_id}
-                onChange={event => {
-                  const device_id = event.currentTarget.value;
-                  setConfig(prev => prev ? { ...prev, device_id } : prev);
-                }}
-              />
-              {schedule.mode === "interval" && (
-                <NumberInput
-                  size="xs"
-                  label={t("Sync interval (min)")}
-                  min={1}
-                  max={1440}
-                  disabled={controlsDisabled}
-                  value={schedule.minutes}
-                  onChange={value => {
-                    const num = typeof value === "number" ? value : Number(value) || 15;
-                    updateSchedule({ mode: "interval", minutes: Math.max(1, Math.min(1440, num)) });
-                  }}
-                />
-              )}
-              {schedule.mode === "hourly" && (
-                <NumberInput
-                  size="xs"
-                  label={t("At minute")}
-                  min={0}
-                  max={59}
-                  disabled={controlsDisabled}
-                  value={schedule.minute}
-                  onChange={value => {
-                    const num = typeof value === "number" ? value : Number(value) || 0;
-                    updateSchedule({ mode: "hourly", minute: Math.max(0, Math.min(59, num)) });
-                  }}
-                />
-              )}
-              {(schedule.mode === "daily" || schedule.mode === "weekly") && (
-                <div>
-                  <span className={styles.fieldLabel}>{t("Sync time")}</span>
-                  <div className={styles.timePickerRow}>
-                    <NativeSelect
-                      size="xs"
-                      aria-label={t("Hour")}
-                      disabled={controlsDisabled}
-                      value={String(schedule.hour)}
-                      data={HOURS}
-                      onChange={event => {
-                        const hour = Number(event.currentTarget.value);
-                        if (Number.isFinite(hour)) {
-                          updateSchedule(schedule.mode === "daily"
-                            ? { mode: "daily", hour, minute: schedule.minute }
-                            : { ...schedule, hour });
-                        }
-                      }}
-                    />
-                    <span className={styles.timeSep} aria-hidden="true">:</span>
-                    <NativeSelect
-                      size="xs"
-                      aria-label={t("Minute")}
-                      disabled={controlsDisabled}
-                      value={String(schedule.minute)}
-                      data={MINUTES}
-                      onChange={event => {
-                        const minute = Number(event.currentTarget.value);
-                        if (Number.isFinite(minute)) {
-                          updateSchedule(schedule.mode === "daily"
-                            ? { mode: "daily", hour: schedule.hour, minute }
-                            : { ...schedule, minute });
-                        }
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-            {schedule.mode === "weekly" && (
-              <div className={styles.weekdayRow} role="group" aria-label={t("Weekdays")}>
-                {WEEKDAYS.map(({ day, label }) => {
-                  const activeDay = schedule.days.includes(day);
-                  return (
-                    <button
-                      key={day}
-                      type="button"
-                      className={styles.weekdayBtn}
-                      data-active={activeDay || undefined}
-                      aria-pressed={activeDay}
-                      disabled={controlsDisabled}
-                      onClick={() => {
-                        const nextDays = activeDay
-                          ? schedule.days.filter(d => d !== day)
-                          : [...schedule.days, day].sort((a, b) => a - b);
-                        if (nextDays.length > 0) updateSchedule({ ...schedule, days: nextDays });
-                      }}
-                    >
-                      {t(label)}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
           <div className={styles.settingBlock}>
             <div className={styles.actionRow}>
+              {!config.enabled ? (
+                <Button
+                  size="xs"
+                  disabled={controlsDisabled || !hasDestination}
+                  onClick={() => void enableAndSync()}
+                >
+                  {busy ? t("Setting up…") : t("Enable & start syncing")}
+                </Button>
+              ) : (
+                <Button size="xs" disabled={controlsDisabled || !hasDestination} onClick={() => void syncNow()}>
+                  {busy ? t("Syncing…") : t("Sync now")}
+                </Button>
+              )}
               <Button size="xs" variant="default" disabled={controlsDisabled} onClick={() => void save()}>
                 {t("Save settings")}
               </Button>
-              <Button size="xs" variant="default" disabled={controlsDisabled} onClick={() => void testConnection()}>
+              <Button size="xs" variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void testConnection()}>
                 {t("Test connection")}
-              </Button>
-              <Button size="xs" disabled={controlsDisabled} onClick={() => void syncNow()}>
-                {busy ? t("Syncing…") : t("Sync now")}
-              </Button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className={styles.groupSection}>
-        <h2 className={styles.groupTitle}>{t("Per-file encryption (optional)")}</h2>
-        <div className={styles.card}>
-          <div className={styles.settingBlock}>
-            <TextInput
-              size="xs"
-              label={t("Per-file age public key (optional)")}
-              placeholder="age1..."
-              disabled={controlsDisabled}
-              value={config.recipient ?? ""}
-              onChange={event => {
-                const recipient = event.currentTarget.value.trim() || null;
-                setConfig(prev => prev ? { ...prev, recipient } : prev);
-              }}
-            />
-            <div className={styles.inlineField}>
-              <TextInput
-                size="xs"
-                style={{ flex: 1 }}
-                label={t("Private key file (for encrypted pull)")}
-                placeholder="/path/to/threadtote.key"
-                disabled={controlsDisabled}
-                value={config.identity ?? ""}
-                onChange={event => {
-                  const identity = event.currentTarget.value.trim() || null;
-                  setConfig(prev => prev ? { ...prev, identity } : prev);
-                }}
-              />
-              <Button
-                size="xs"
-                variant="default"
-                disabled={controlsDisabled}
-                onClick={() => void desktop.pick("identity").then(path => {
-                  if (path) setConfig(prev => prev ? { ...prev, identity: path } : prev);
-                })}
-              >
-                {t("Choose key")}
-              </Button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className={styles.groupSection}>
-        <h2 className={styles.groupTitle}>{t("Agent hook trigger")}</h2>
-        <div className={styles.card}>
-          <div className={styles.settingBlock}>
-            <div className={styles.fieldGrid}>
-              <TextInput
-                size="xs"
-                label={t("Hook event")}
-                placeholder="Stop"
-                disabled={controlsDisabled}
-                value={agentHookEvent}
-                onChange={event => setAgentHookEvent(event.currentTarget.value)}
-              />
-              <TextInput
-                size="xs"
-                label={t("Hook command")}
-                disabled={controlsDisabled}
-                value={agentHookCommand}
-                onChange={event => setAgentHookCommand(event.currentTarget.value)}
-              />
-            </div>
-            <div className={styles.actionRow}>
-              <Button size="xs" variant="default" disabled={controlsDisabled} onClick={() => void installCodexHook()}>
-                {t("Install Codex auto-push hook")}
-              </Button>
-              <Button size="xs" variant="default" disabled={controlsDisabled} onClick={() => void installClaudeHook()}>
-                {t("Install Claude Code auto-push hook")}
               </Button>
             </div>
           </div>
@@ -619,15 +444,44 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
           {status.text}
         </p>
       )}
+
       <AutoSyncExtras
         disabled={controlsDisabled}
-        scheduler={scheduler}
         history={history}
         pendingConflicts={pendingConflicts}
-        onInstallScheduler={() => void installScheduler()}
-        onUninstallScheduler={() => void uninstallScheduler()}
         onResolveConflict={(conflict, resolution) => void resolveConflict(conflict, resolution)}
       />
+
+      <div className={styles.actionRow}>
+        <Button
+          size="xs"
+          variant="subtle"
+          aria-expanded={showAdvanced}
+          onClick={() => setShowAdvanced(prev => !prev)}
+        >
+          {showAdvanced ? t("Hide advanced settings") : t("Advanced settings")}
+        </Button>
+      </div>
+
+      {showAdvanced && (
+        <AutoSyncAdvanced
+          disabled={controlsDisabled}
+          config={config}
+          schedule={schedule}
+          scheduler={scheduler}
+          agentHookEvent={agentHookEvent}
+          agentHookCommand={agentHookCommand}
+          onConfigChange={updateConfig}
+          onScheduleModeChange={setScheduleMode}
+          onScheduleChange={updateSchedule}
+          onAgentHookEventChange={setAgentHookEvent}
+          onAgentHookCommandChange={setAgentHookCommand}
+          onInstallScheduler={() => void installScheduler()}
+          onUninstallScheduler={() => void uninstallScheduler()}
+          onInstallCodexHook={() => void installCodexHook()}
+          onInstallClaudeHook={() => void installClaudeHook()}
+        />
+      )}
     </>
   );
 }

@@ -318,6 +318,11 @@ export type SyncSchedule =
   | { mode: "daily"; hour: number; minute: number }
   | { mode: "weekly"; days: number[]; hour: number; minute: number };
 
+export interface AutoSyncPathMapping {
+  remote_prefix: string;
+  local_prefix: string;
+}
+
 export interface AutoSyncConfig {
   enabled: boolean;
   transport: SyncTransport;
@@ -328,6 +333,7 @@ export interface AutoSyncConfig {
   interval_minutes: number;
   schedule?: SyncSchedule | null;
   auto_merge: boolean;
+  path_mappings?: AutoSyncPathMapping[];
 }
 
 export interface AutoSyncConfigResponse {
