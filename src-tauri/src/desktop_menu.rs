@@ -23,7 +23,8 @@ const URL_GITHUB: &str = "https://github.com/lee259/ThreadTote";
 const URL_ISSUES: &str = "https://github.com/lee259/ThreadTote/issues";
 const URL_RELEASES: &str = "https://github.com/lee259/ThreadTote/releases";
 const URL_GUIDE_EN: &str = "https://github.com/lee259/ThreadTote/blob/main/docs/user-guide.md";
-const URL_GUIDE_ZH: &str = "https://github.com/lee259/ThreadTote/blob/main/docs/user-guide.zh-CN.md";
+const URL_GUIDE_ZH: &str =
+    "https://github.com/lee259/ThreadTote/blob/main/docs/user-guide.zh-CN.md";
 
 fn label<'a>(zh: bool, en_text: &'a str, zh_text: &'a str) -> &'a str {
     if zh {
@@ -135,7 +136,11 @@ pub fn build_menu(app: &AppHandle, zh: bool) -> tauri::Result<Menu<Wry>> {
 
     let guide = MenuItem::with_id(
         app,
-        if zh { MENU_OPEN_GUIDE_ZH } else { MENU_OPEN_GUIDE_EN },
+        if zh {
+            MENU_OPEN_GUIDE_ZH
+        } else {
+            MENU_OPEN_GUIDE_EN
+        },
         label(zh, "User Guide", "使用指南"),
         true,
         None::<&str>,
@@ -329,7 +334,9 @@ pub fn build_menu(app: &AppHandle, zh: bool) -> tauri::Result<Menu<Wry>> {
 fn open_external_url(url: &'static str) {
     std::thread::spawn(move || {
         #[cfg(target_os = "macos")]
-        let _ = std::process::Command::new("/usr/bin/open").arg(url).status();
+        let _ = std::process::Command::new("/usr/bin/open")
+            .arg(url)
+            .status();
         #[cfg(target_os = "windows")]
         let _ = std::process::Command::new("cmd")
             .args(["/C", "start", "", url])
@@ -383,14 +390,13 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
 }
 
 #[tauri::command]
-pub fn sync_menu_language(
-    #[allow(unused_variables)] app: AppHandle,
-    #[allow(unused_variables)] language: String,
-) -> Result<(), String> {
+pub fn sync_menu_language(app: AppHandle, language: String) -> Result<(), String> {
+    let zh = language == "zh-CN";
     #[cfg(target_os = "macos")]
     {
-        let menu = build_menu(&app, language == "zh-CN").map_err(|error| error.to_string())?;
+        let menu = build_menu(&app, zh).map_err(|error| error.to_string())?;
         app.set_menu(menu).map_err(|error| error.to_string())?;
     }
+    crate::desktop_tray::set_tray_language(&app, zh);
     Ok(())
 }

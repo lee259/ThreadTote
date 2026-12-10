@@ -20,13 +20,14 @@ import pkg from "../../package.json";
 
 const brandMark = new URL("../../docs/brand/threadtote-mark.png", import.meta.url).href;
 
-type SettingsSection = "general" | "auto-sync" | "hooks";
+export type SettingsSection = "general" | "auto-sync" | "hooks";
 
 interface SettingsViewProps {
   onClose: () => void;
   onLanguageChange: () => void;
   onOpenKeys: () => void;
   onAutoSyncConfigChange?: (config: AutoSyncConfig) => void;
+  initialSection?: SettingsSection;
   disabled: boolean;
   version?: string;
   updates: ReactNode;
@@ -37,17 +38,18 @@ export function SettingsView({
   onLanguageChange,
   onOpenKeys,
   onAutoSyncConfigChange,
+  initialSection = "general",
   disabled,
   version,
   updates,
 }: SettingsViewProps) {
   const { language, setLanguage, t } = useLanguage();
   const { colorScheme, setColorScheme } = useMantineColorScheme({ keepTransitions: true });
-  const [section, setSection] = useState<SettingsSection>("general");
+  const [section, setSection] = useState<SettingsSection>(initialSection);
   const [visited, setVisited] = useState<Record<SettingsSection, boolean>>({
-    general: true,
-    "auto-sync": false,
-    hooks: false,
+    general: initialSection === "general",
+    "auto-sync": initialSection === "auto-sync",
+    hooks: initialSection === "hooks",
   });
   const transitionDuration = useReducedMotion() ? 0 : undefined;
 

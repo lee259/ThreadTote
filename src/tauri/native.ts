@@ -3,7 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { AutoSyncConfig, AutoSyncConfigResponse, AutoSyncReport, HookLogsResponse, HookRule, HookRunRecord, HooksConfigResponse, ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, MenuAction, Pick, RestoreProgress, RestoreReport, SavedBundle, SessionVerification, SyncReport, UpdateDownloadProgress, UpdateStatus } from "./protocol";
+import type { AutoSyncConfig, AutoSyncConfigResponse, AutoSyncReport, AutostartStatus, HookLogsResponse, HookRule, HookRunRecord, HooksConfigResponse, ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, MenuAction, Pick, RestoreProgress, RestoreReport, SavedBundle, SessionVerification, SyncReport, UpdateDownloadProgress, UpdateStatus } from "./protocol";
 
 const t = (message: string) => translate(currentLanguage(), message);
 const pickers: Record<Pick, () => Promise<string | null>> = {
@@ -102,4 +102,9 @@ export const desktop: Desktop = {
   getAutoSyncScheduler: () => invoke("get_auto_sync_scheduler"),
   installAutoSyncScheduler: config => invoke("install_auto_sync_scheduler", { config }),
   uninstallAutoSyncScheduler: () => invoke("uninstall_auto_sync_scheduler"),
+  getAutostartStatus: () => invoke<AutostartStatus>("get_autostart_status"),
+  setAutostartEnabled: enabled => invoke<AutostartStatus>("set_autostart_enabled", { enabled }),
+  onAutoSyncCompleted: handler => listen<AutoSyncReport>("auto-sync-completed", event => {
+    handler(event.payload);
+  }),
 };

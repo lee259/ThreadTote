@@ -10,7 +10,7 @@ import { useExportFlow } from "./export/useExportFlow";
 import { RestoreView } from "./restore/RestoreView";
 import { KeyModal } from "./security/KeyModal";
 import { useRestoreFlow } from "./restore/useRestoreFlow";
-import { SettingsView } from "./settings/SettingsView";
+import { SettingsView, type SettingsSection } from "./settings/SettingsView";
 import { SyncView } from "./sync/SyncView";
 import { useSyncFlow } from "./sync/useSyncFlow";
 import { UpdateBanner } from "./updates/UpdateBanner";
@@ -26,7 +26,7 @@ import {
   IconSettings,
 } from "./shared/icons";
 import { desktop } from "./tauri/native";
-import type { AutoSyncConfig, BundleDrag, MenuAction } from "./tauri/protocol";
+import type { BundleDrag, MenuAction } from "./tauri/protocol";
 
 const theme = createTheme({
   primaryColor: "blue",
@@ -46,6 +46,7 @@ export function App() {
 
   const [view, setView] = useState<View>("export");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const [dialog, setDialog] = useState<"settings-keys" | "receiving-keys">();
   const update = useDesktopUpdate();
@@ -59,7 +60,6 @@ export function App() {
   const [source, setSource] = useState<MigrationSource>({ identity: "" });
   const [incomingBundle, setIncomingBundle] = useState<{ path: string; target: "restore" | "sync" }>();
   const [codexBin, setCodexBin] = useState<string>();
-  const [autoSyncConfig, setAutoSyncConfig] = useState<AutoSyncConfig>();
   const [operation, setOperation] = useState<Operation>();
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const [toastPaused, setToastPaused] = useState(false);
@@ -222,14 +222,6 @@ export function App() {
     void desktop.syncMenuLanguage(language).catch(() => {});
   }, [language]);
 
-  useEffect(() => {
-    let active = true;
-    void desktop.getAutoSyncConfig().then(res => {
-      if (active) setAutoSyncConfig(res.config);
-    }).catch(() => {});
-    return () => { active = false; };
-  }, []);
-
   const reportAutoSyncConflict = useEffectEvent((count: number) => {
     setNotice({
       text: t("Auto-sync finished with {0} conflicts (local files preserved).", count),
@@ -238,52 +230,33 @@ export function App() {
   });
 
   useEffect(() => {
-    if (!autoSyncConfig?.enabled) return;
-    const schedule = autoSyncConfig.schedule ?? { mode: "interval" as const, minutes: Math.max(1, autoSyncConfig.interval_minutes || 15) };
-    let running = false;
-    let lastMinuteKey = "";
-
-    const trigger = () => {
-      if (running || working.current) return;
-      running = true;
-      void desktop.runAutoSync("both").then(report => {
-        if (report.conflicts.length > 0) reportAutoSyncConflict(report.conflicts.length);
-      }).catch(() => {}).finally(() => {
-        running = false;
-      });
-    };
-
-    if (schedule.mode === "interval") {
-      const ms = Math.max(1, schedule.minutes) * 60_000;
-      const timer = window.setInterval(trigger, ms);
-      return () => window.clearInterval(timer);
-    }
-
-    const checkClock = () => {
-      const now = new Date();
-      const hour = now.getHours();
-      const minute = now.getMinutes();
-      const isoDay = now.getDay() === 0 ? 7 : now.getDay();
-      const minuteKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${hour}-${minute}`;
-      if (minuteKey === lastMinuteKey) return;
-
-      const due = (schedule.mode === "hourly" && minute === schedule.minute)
-        || (schedule.mode === "daily" && hour === schedule.hour && minute === schedule.minute)
-        || (schedule.mode === "weekly" && schedule.days.includes(isoDay) && hour === schedule.hour && minute === schedule.minute);
-      if (due) {
-        lastMinuteKey = minuteKey;
-        trigger();
+    let active = true;
+    let dispose: (() => void) | undefined;
+    void desktop.onAutoSyncCompleted?.(report => {
+      if (report.conflicts.length > 0) {
+        reportAutoSyncConflict(report.conflicts.length);
       }
+    })?.then(unlisten => {
+      if (active) {
+        dispose = unlisten;
+      } else {
+        unlisten();
+      }
+    }).catch(() => {});
+    return () => {
+      active = false;
+      dispose?.();
     };
-
-    const timer = window.setInterval(checkClock, 20_000);
-    return () => window.clearInterval(timer);
-  }, [autoSyncConfig]);
+  }, []);
 
   const handleMenuAction = useEffectEvent((action: MenuAction) => {
     if (disabled) return;
     if (action === "settings") {
-      openSettings();
+      openSettings("general");
+      return;
+    }
+    if (action === "auto-sync-settings") {
+      openSettings("auto-sync");
       return;
     }
     if (action === "receiving-keys") {
@@ -442,7 +415,8 @@ export function App() {
     setNotice(undefined);
   }
 
-  function openSettings() {
+  function openSettings(section: SettingsSection = "general") {
+    setSettingsSection(section);
     setSettingsOpen(true);
     setDialog(undefined);
   }
@@ -599,10 +573,11 @@ export function App() {
         />}
 
         {settingsOpen && <SettingsView
+          key={settingsSection}
+          initialSection={settingsSection}
           onClose={closeSettings}
           onLanguageChange={() => setNotice(undefined)}
           onOpenKeys={() => setDialog("settings-keys")}
-          onAutoSyncConfigChange={setAutoSyncConfig}
           disabled={disabled}
           version={update.state.phase === "ready" && update.state.status && "current_version" in update.state.status ? update.state.status.current_version : undefined}
           updates={<UpdateControls disabled={disabled} work={work} update={update} />}

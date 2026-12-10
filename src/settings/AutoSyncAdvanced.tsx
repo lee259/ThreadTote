@@ -1,9 +1,10 @@
-import { Button, NativeSelect, NumberInput, SegmentedControl, TextInput } from "@mantine/core";
+import { Button, NativeSelect, NumberInput, SegmentedControl, Switch, TextInput } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
 import { desktop } from "../tauri/native";
 import type {
   AutoSyncConfig,
   AutoSyncSchedulerStatus,
+  AutostartStatus,
   SyncSchedule,
 } from "../tauri/protocol";
 import { AutoSyncPathMappings } from "./AutoSyncPathMappings";
@@ -34,11 +35,13 @@ interface AutoSyncAdvancedProps {
   config: AutoSyncConfig;
   schedule: SyncSchedule;
   scheduler?: AutoSyncSchedulerStatus;
+  autostart?: AutostartStatus;
   agentHookEvent: string;
   agentHookCommand: string;
   onConfigChange: (updater: (prev: AutoSyncConfig) => AutoSyncConfig) => void;
   onScheduleModeChange: (mode: string) => void;
   onScheduleChange: (next: SyncSchedule) => void;
+  onToggleAutostart: (enabled: boolean) => void;
   onAgentHookEventChange: (value: string) => void;
   onAgentHookCommandChange: (value: string) => void;
   onInstallScheduler: () => void;
@@ -52,11 +55,13 @@ export function AutoSyncAdvanced({
   config,
   schedule,
   scheduler,
+  autostart,
   agentHookEvent,
   agentHookCommand,
   onConfigChange,
   onScheduleModeChange,
   onScheduleChange,
+  onToggleAutostart,
   onAgentHookEventChange,
   onAgentHookCommandChange,
   onInstallScheduler,
@@ -210,18 +215,55 @@ export function AutoSyncAdvanced({
             )}
           </div>
 
+          <div className={styles.settingRow}>
+            <div className={styles.settingCopy}>
+              <span className={styles.label}>{t("Keep running in background when closed")}</span>
+              <span className={styles.desc}>
+                {t("Hides the window to the menu bar or system tray so ThreadTote keeps syncing without needing the CLI.")}
+              </span>
+            </div>
+            <Switch
+              size="xs"
+              aria-label={t("Keep running in background when closed")}
+              checked={config.keep_running_in_background ?? true}
+              disabled={disabled}
+              onChange={event => {
+                const keep_running_in_background = event.currentTarget.checked;
+                onConfigChange(prev => ({ ...prev, keep_running_in_background }));
+              }}
+            />
+          </div>
+
+          {autostart?.supported && (
+            <div className={styles.settingRow}>
+              <div className={styles.settingCopy}>
+                <span className={styles.label}>{t("Launch at login in background")}</span>
+                <span className={styles.desc}>
+                  {t("Starts ThreadTote silently in the menu bar or system tray when you sign in.")}
+                </span>
+              </div>
+              <Switch
+                size="xs"
+                aria-label={t("Launch at login in background")}
+                checked={autostart.enabled}
+                disabled={disabled}
+                onChange={event => onToggleAutostart(event.currentTarget.checked)}
+              />
+            </div>
+          )}
+
           {scheduler?.supported && (
             <div className={styles.settingRow}>
               <div className={styles.settingCopy}>
                 <span className={styles.label}>
                   {scheduler.installed
                     ? t("OS background scheduler active ({0})", scheduler.backend)
-                    : t("Run sync when app is closed")}
+                    : t("CLI background task (optional)")}
                 </span>
                 <span className={styles.desc}>
                   {scheduler.installed
                     ? t("Scheduled via {0}. Re-install after changing the schedule.", scheduler.backend)
-                    : t("Install a native {0} task using the threadtote CLI so sync keeps running in the background.", scheduler.backend)}
+                    : t("Optional standalone {0} task using the threadtote CLI if you quit the desktop app completely.", scheduler.backend)}
                 </span>
               </div>
               <div className={styles.actionRow}>

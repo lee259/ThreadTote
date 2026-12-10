@@ -8,6 +8,7 @@ import type {
   AutoSyncConflictResolution,
   AutoSyncHistoryEntry,
   AutoSyncSchedulerStatus,
+  AutostartStatus,
   SyncSchedule,
 } from "../tauri/protocol";
 import { AutoSyncAdvanced } from "./AutoSyncAdvanced";
@@ -32,6 +33,7 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   const [history, setHistory] = useState<AutoSyncHistoryEntry[]>([]);
   const [pendingConflicts, setPendingConflicts] = useState<AutoSyncConflict[]>([]);
   const [scheduler, setScheduler] = useState<AutoSyncSchedulerStatus>();
+  const [autostart, setAutostart] = useState<AutostartStatus>();
   const [agentHookEvent, setAgentHookEvent] = useState("Stop");
   const [agentHookCommand, setAgentHookCommand] = useState("threadtote auto-sync run --push-only >/dev/null 2>&1 &");
   const [gitMemory, setGitMemory] = useState({ repo_url: "", branch: "main", local_clone: "" });
@@ -66,7 +68,27 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
     void desktop.getAutoSyncScheduler?.()?.then(res => {
       if (active && res) setScheduler(res);
     }).catch(() => {});
-    return () => { active = false; };
+    void desktop.getAutostartStatus?.()?.then(res => {
+      if (active && res) setAutostart(res);
+    }).catch(() => {});
+    let disposeAutoSync: (() => void) | undefined;
+    void desktop.onAutoSyncCompleted?.(() => {
+      void desktop.getAutoSyncHistory?.(10)?.then(res => {
+        if (!active || !res) return;
+        setHistory(res.history);
+        setPendingConflicts(res.pending_conflicts);
+      }).catch(() => {});
+    })?.then(unlisten => {
+      if (active) {
+        disposeAutoSync = unlisten;
+      } else {
+        unlisten();
+      }
+    }).catch(() => {});
+    return () => {
+      active = false;
+      disposeAutoSync?.();
+    };
   }, []);
 
   if (!config) {
@@ -174,18 +196,21 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
     setBusy(true);
     setStatus(undefined);
     try {
-      const nextConfig: AutoSyncConfig = { ...config, enabled: true };
+      const nextConfig: AutoSyncConfig = {
+        ...config,
+        enabled: true,
+        keep_running_in_background: true,
+      };
       const saved = await desktop.saveAutoSyncConfig(nextConfig);
       setConfig(saved.config);
       onConfigSaved?.(saved.config);
 
-      let bgNote: string | undefined;
-      if (scheduler?.supported && !scheduler.installed) {
+      if (autostart?.supported && !autostart.enabled) {
         try {
-          const installed = await desktop.installAutoSyncScheduler(saved.config);
-          setScheduler(installed);
+          const nextAutostart = await desktop.setAutostartEnabled(true);
+          setAutostart(nextAutostart);
         } catch {
-          bgNote = t("Background service skipped (install the threadtote CLI to keep syncing when closed).");
+          // Non-blocking: desktop background sync still runs while app stays in tray.
         }
       }
       await Promise.allSettled([
@@ -194,7 +219,25 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
       ]);
 
       const report = await desktop.runAutoSync("both");
-      await refreshHistoryAndReport(report, bgNote);
+      await refreshHistoryAndReport(report);
+    } catch (error) {
+      setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleAutostart(enabled: boolean) {
+    setBusy(true);
+    setStatus(undefined);
+    try {
+      const next = await desktop.setAutostartEnabled(enabled);
+      setAutostart(next);
+      setStatus({
+        text: enabled
+          ? t("Launch at login enabled (starts silently in background).")
+          : t("Launch at login disabled."),
+      });
     } catch (error) {
       setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
     } finally {
@@ -332,8 +375,8 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
             <div className={styles.settingCopy}>
               <span className={styles.label}>{t("Enable automatic file-level sync")}</span>
               <span className={styles.desc}>
-                {scheduler?.installed
-                  ? t("Automatically syncs sessions, memories, skills, and settings in the background ({0}).", scheduler.backend)
+                {(config.keep_running_in_background ?? true)
+                  ? t("Runs silently in the menu bar / system tray when you close the window — no CLI required.")
                   : t("Automatically syncs sessions, memories, skills, and portable settings between your devices.")}
               </span>
             </div>
@@ -469,11 +512,13 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
           config={config}
           schedule={schedule}
           scheduler={scheduler}
+          autostart={autostart}
           agentHookEvent={agentHookEvent}
           agentHookCommand={agentHookCommand}
           onConfigChange={updateConfig}
           onScheduleModeChange={setScheduleMode}
           onScheduleChange={updateSchedule}
+          onToggleAutostart={enabled => void toggleAutostart(enabled)}
           onAgentHookEventChange={setAgentHookEvent}
           onAgentHookCommandChange={setAgentHookCommand}
           onInstallScheduler={() => void installScheduler()}

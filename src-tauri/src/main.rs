@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod desktop_menu;
+mod desktop_tray;
 mod desktop_update;
 
 use migration::{PreviewCategory, Roots, Selection};
@@ -390,6 +391,7 @@ async fn save_auto_sync_config(
     let home = app.path().home_dir().map_err(|error| error.to_string())?;
     auto_sync::save_config(&home, &config)?;
     let saved = auto_sync::load_config(&home)?;
+    desktop_tray::refresh_tray_menu(&app);
     Ok(serde_json::json!({
         "config_path": auto_sync::config_path(&home),
         "config": saved,
@@ -404,13 +406,21 @@ async fn run_auto_sync(
     let home = app.path().home_dir().map_err(|error| error.to_string())?;
     let roots = Roots::new(&home);
     let dir = direction.unwrap_or(auto_sync::SyncDirection::Both);
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let config = auto_sync::load_config(&home)?;
         let report = auto_sync::run_auto_sync(&home, roots, &config, dir)?;
         serde_json::to_value(report).map_err(|error| error.to_string())
     })
     .await
-    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+    match &result {
+        Ok(_) => app.state::<desktop_tray::TrayState>().set_last_error(None),
+        Err(error) => app
+            .state::<desktop_tray::TrayState>()
+            .set_last_error(Some(error.clone())),
+    }
+    desktop_tray::refresh_tray_menu(&app);
+    result
 }
 
 #[tauri::command]
@@ -491,7 +501,7 @@ async fn resolve_auto_sync_conflict(
 ) -> Result<Value, String> {
     let home = app.path().home_dir().map_err(|error| error.to_string())?;
     let roots = Roots::new(&home);
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let config = auto_sync::load_config(&home)?;
         let result = auto_sync::resolve_conflict(
             &home,
@@ -506,7 +516,9 @@ async fn resolve_auto_sync_conflict(
         serde_json::to_value(result).map_err(|error| error.to_string())
     })
     .await
-    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+    desktop_tray::refresh_tray_menu(&app);
+    result
 }
 
 #[tauri::command]
@@ -545,6 +557,25 @@ async fn uninstall_auto_sync_scheduler(app: AppHandle) -> Result<Value, String> 
     .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+async fn get_autostart_status(app: AppHandle) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let status = auto_sync::autostart_status(&home);
+    serde_json::to_value(status).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let status = auto_sync::set_autostart(&home, &exe, enabled)?;
+        serde_json::to_value(status).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 fn main() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
@@ -555,8 +586,29 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(desktop_update::Installation::default())
+        .manage(desktop_tray::TrayState::default())
         .manage(PendingBundle::default())
         .manage(ExportPreviewCancel::default())
+        .setup(|app| {
+            let handle = app.handle();
+            let _ = desktop_tray::setup_tray(handle);
+            if desktop_tray::started_in_background() {
+                desktop_tray::hide_main_window(handle);
+            }
+            desktop_tray::spawn_background_sync_loop(handle.clone());
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let app = window.app_handle();
+                if !app.state::<desktop_tray::TrayState>().is_quitting()
+                    && desktop_tray::should_keep_running_in_background(app)
+                {
+                    api.prevent_close();
+                    desktop_tray::hide_main_window(app);
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             inventory,
             preview_item,
@@ -596,29 +648,34 @@ fn main() {
             get_auto_sync_scheduler,
             install_auto_sync_scheduler,
             uninstall_auto_sync_scheduler,
+            get_autostart_status,
+            set_autostart_enabled,
             restore
         ])
         .build(tauri::generate_context!())
         .expect("Could not start ThreadTote");
     app.run(|_app, _event| {
         #[cfg(target_os = "macos")]
-        if let tauri::RunEvent::Opened { urls } = _event {
-            let Some(path) = urls
-                .iter()
-                .rev()
-                .find_map(threadtote_desktop::handoff::bundle_path)
-            else {
-                return;
-            };
-            let pending = _app.state::<PendingBundle>();
-            if let Ok(mut bundle) = pending.0.lock() {
-                bundle.replace(path);
+        match _event {
+            tauri::RunEvent::Reopen { .. } => {
+                desktop_tray::show_main_window(_app);
             }
-            let _ = _app.emit_to("main", "bundle-opened", ());
-            if let Some(window) = _app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
+            tauri::RunEvent::Opened { urls } => {
+                let Some(path) = urls
+                    .iter()
+                    .rev()
+                    .find_map(threadtote_desktop::handoff::bundle_path)
+                else {
+                    return;
+                };
+                let pending = _app.state::<PendingBundle>();
+                if let Ok(mut bundle) = pending.0.lock() {
+                    bundle.replace(path);
+                }
+                let _ = _app.emit_to("main", "bundle-opened", ());
+                desktop_tray::show_main_window(_app);
             }
+            _ => {}
         }
     });
 }

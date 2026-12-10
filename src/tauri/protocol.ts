@@ -252,6 +252,7 @@ export type BundleDrag =
 
 export type MenuAction =
   | "settings"
+  | "auto-sync-settings"
   | "receiving-keys"
   | "check-update"
   | "open-bundle"
@@ -334,6 +335,7 @@ export interface AutoSyncConfig {
   schedule?: SyncSchedule | null;
   auto_merge: boolean;
   path_mappings?: AutoSyncPathMapping[];
+  keep_running_in_background?: boolean;
 }
 
 export interface AutoSyncConfigResponse {
@@ -412,6 +414,13 @@ export interface AutoSyncSchedulerStatus {
   detail: string;
 }
 
+export interface AutostartStatus {
+  supported: boolean;
+  enabled: boolean;
+  backend: string;
+  detail: string;
+}
+
 export interface ExportPreviewProgress {
   provider_index: number;
   provider_total: number;
@@ -471,4 +480,7 @@ export interface Desktop {
   getAutoSyncScheduler(): Promise<AutoSyncSchedulerStatus>;
   installAutoSyncScheduler(config?: AutoSyncConfig): Promise<AutoSyncSchedulerStatus>;
   uninstallAutoSyncScheduler(): Promise<AutoSyncSchedulerStatus>;
+  getAutostartStatus(): Promise<AutostartStatus>;
+  setAutostartEnabled(enabled: boolean): Promise<AutostartStatus>;
+  onAutoSyncCompleted(handler: (report: AutoSyncReport) => void): Promise<() => void>;
 }

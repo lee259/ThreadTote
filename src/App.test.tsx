@@ -51,6 +51,9 @@ vi.mock("./tauri/native", () => ({
     getAutoSyncScheduler: vi.fn().mockResolvedValue({ supported: true, installed: false, backend: "launchd", detail: "" }),
     installAutoSyncScheduler: vi.fn().mockResolvedValue({ supported: true, installed: true, backend: "launchd", detail: "" }),
     uninstallAutoSyncScheduler: vi.fn().mockResolvedValue({ supported: true, installed: false, backend: "launchd", detail: "" }),
+    getAutostartStatus: vi.fn().mockResolvedValue({ supported: true, enabled: false, backend: "launchd", detail: "" }),
+    setAutostartEnabled: vi.fn().mockResolvedValue({ supported: true, enabled: true, backend: "launchd", detail: "" }),
+    onAutoSyncCompleted: vi.fn().mockResolvedValue(() => {}),
   },
 }));
 const api = vi.mocked(desktop);
@@ -1800,10 +1803,10 @@ it("adds and saves custom cross-device path mappings in auto-sync settings", asy
   }));
 });
 
-it("enables auto-sync, installs scheduler and hooks, and syncs in one click", async () => {
+it("enables auto-sync, turns on launch at login, and syncs in one click without CLI", async () => {
   const user = userEvent.setup();
-  api.getAutoSyncScheduler.mockResolvedValue({ supported: true, installed: false, backend: "launchd", detail: "" });
-  api.installAutoSyncScheduler.mockResolvedValue({ supported: true, installed: true, backend: "launchd", detail: "" });
+  api.getAutostartStatus.mockResolvedValue({ supported: true, enabled: false, backend: "launchd", detail: "" });
+  api.setAutostartEnabled.mockResolvedValue({ supported: true, enabled: true, backend: "launchd", detail: "" });
   api.installCodexSyncHook.mockResolvedValue({ settings_path: "/tmp/.codex/hooks.json", installed: true });
   api.installClaudeSyncHook.mockResolvedValue({ settings_path: "/tmp/.claude/settings.json", installed: true });
   api.saveAutoSyncConfig.mockImplementation(async config => ({ config_path: "/tmp/sync.toml", config }));
@@ -1839,9 +1842,11 @@ it("enables auto-sync, installs scheduler and hooks, and syncs in one click", as
   await waitFor(() => {
     expect(api.saveAutoSyncConfig).toHaveBeenCalledWith(expect.objectContaining({
       enabled: true,
+      keep_running_in_background: true,
       transport: expect.objectContaining({ kind: "git", repo_url: "git@github.com:team/sync.git" }),
     }));
-    expect(api.installAutoSyncScheduler).toHaveBeenCalled();
+    expect(api.setAutostartEnabled).toHaveBeenCalledWith(true);
+    expect(api.installAutoSyncScheduler).not.toHaveBeenCalled();
     expect(api.runAutoSync).toHaveBeenCalledWith("both");
   });
 });

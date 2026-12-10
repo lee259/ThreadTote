@@ -583,6 +583,7 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
                         }),
                         auto_merge: true,
                         path_mappings,
+                        keep_running_in_background: true,
                     };
                     auto_sync::save_config(&home, &config)?;
                     Ok(json!({

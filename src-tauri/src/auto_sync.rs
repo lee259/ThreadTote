@@ -129,6 +129,8 @@ pub struct AutoSyncConfig {
     pub auto_merge: bool,
     #[serde(default)]
     pub path_mappings: Vec<PathMapping>,
+    #[serde(default = "default_true")]
+    pub keep_running_in_background: bool,
 }
 
 impl AutoSyncConfig {
@@ -150,6 +152,14 @@ impl AutoSyncConfig {
             }),
             auto_merge: true,
             path_mappings: Vec::new(),
+            keep_running_in_background: true,
+        }
+    }
+
+    pub fn has_destination(&self) -> bool {
+        match &self.transport {
+            SyncTransport::Git { repo_url, .. } => !repo_url.trim().is_empty(),
+            SyncTransport::Folder { path } => !path.as_os_str().is_empty(),
         }
     }
 }
@@ -255,6 +265,14 @@ pub struct SchedulerStatus {
     pub backend: String,
     pub target_path: Option<PathBuf>,
     pub cli_path: Option<PathBuf>,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AutostartStatus {
+    pub supported: bool,
+    pub enabled: bool,
+    pub backend: String,
     pub detail: String,
 }
 
@@ -2335,6 +2353,160 @@ pub fn install_codex_stop_hook(
     )
 }
 
+pub fn render_autostart_plist(app_exe: &Path) -> String {
+    let bin = xml_escape(&app_exe.to_string_lossy());
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.agentmigration.desktop.autostart</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{bin}</string>
+    <string>--background</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+</dict>
+</plist>
+"#
+    )
+}
+
+pub fn render_autostart_desktop_entry(app_exe: &Path) -> String {
+    format!(
+        "[Desktop Entry]\nType=Application\nName=ThreadTote\nExec=\"{}\" --background\nX-GNOME-Autostart-enabled=true\n",
+        app_exe.to_string_lossy()
+    )
+}
+
+pub fn autostart_status(home: &Path) -> AutostartStatus {
+    #[cfg(target_os = "macos")]
+    {
+        let plist = home.join("Library/LaunchAgents/dev.agentmigration.desktop.autostart.plist");
+        let enabled = plist.is_file();
+        return AutostartStatus {
+            supported: true,
+            enabled,
+            backend: "launchd".into(),
+            detail: if enabled {
+                "ThreadTote launches silently in the menu bar at login.".into()
+            } else {
+                "Launch at login is disabled.".into()
+            },
+        };
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = home;
+        let enabled = Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "ThreadTote",
+            ])
+            .output()
+            .is_ok_and(|out| out.status.success());
+        return AutostartStatus {
+            supported: true,
+            enabled,
+            backend: "registry".into(),
+            detail: if enabled {
+                "ThreadTote launches silently in the system tray at login.".into()
+            } else {
+                "Launch at login is disabled.".into()
+            },
+        };
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let desktop_file = home.join(".config/autostart/threadtote.desktop");
+        let enabled = desktop_file.is_file();
+        return AutostartStatus {
+            supported: true,
+            enabled,
+            backend: "xdg-autostart".into(),
+            detail: if enabled {
+                "ThreadTote launches silently in the background at login.".into()
+            } else {
+                "Launch at login is disabled.".into()
+            },
+        };
+    }
+}
+
+pub fn set_autostart(
+    home: &Path,
+    app_exe: &Path,
+    enabled: bool,
+) -> Result<AutostartStatus, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let plist = home.join("Library/LaunchAgents/dev.agentmigration.desktop.autostart.plist");
+        if enabled {
+            let content = render_autostart_plist(app_exe);
+            atomic_write(&plist, content.as_bytes())?;
+        } else if plist.is_file() {
+            fs::remove_file(&plist)
+                .map_err(|error| format!("Could not remove autostart LaunchAgent: {error}"))?;
+        }
+        return Ok(autostart_status(home));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = home;
+        if enabled {
+            let cmd = format!("\"{}\" --background", app_exe.to_string_lossy());
+            let output = Command::new("reg")
+                .args([
+                    "add",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "ThreadTote",
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &cmd,
+                    "/f",
+                ])
+                .output()
+                .map_err(|error| format!("Failed to update Windows startup entry: {error}"))?;
+            if !output.status.success() {
+                let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                return Err(format!("Could not enable launch at login: {detail}"));
+            }
+        } else {
+            let _ = Command::new("reg")
+                .args([
+                    "delete",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "ThreadTote",
+                    "/f",
+                ])
+                .output();
+        }
+        return Ok(autostart_status(home));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let desktop_file = home.join(".config/autostart/threadtote.desktop");
+        if enabled {
+            let content = render_autostart_desktop_entry(app_exe);
+            atomic_write(&desktop_file, content.as_bytes())?;
+        } else if desktop_file.is_file() {
+            fs::remove_file(&desktop_file)
+                .map_err(|error| format!("Could not remove autostart entry: {error}"))?;
+        }
+        return Ok(autostart_status(home));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2371,6 +2543,7 @@ mod tests {
             schedule: None,
             auto_merge: true,
             path_mappings: Vec::new(),
+            keep_running_in_background: true,
         };
         let cfg_b = AutoSyncConfig {
             device_id: "mac-b".into(),
@@ -2464,6 +2637,7 @@ mod tests {
             schedule: None,
             auto_merge: true,
             path_mappings: Vec::new(),
+            keep_running_in_background: true,
         };
         // Seed git identity in clone after first init if global git config is absent.
         let cfg_b = AutoSyncConfig {
@@ -2546,6 +2720,7 @@ mod tests {
             schedule: None,
             auto_merge: true,
             path_mappings: Vec::new(),
+            keep_running_in_background: true,
         };
         let cfg_b = AutoSyncConfig {
             device_id: "mac-b".into(),
@@ -2654,6 +2829,7 @@ mod tests {
             schedule: None,
             auto_merge: true,
             path_mappings: Vec::new(),
+            keep_running_in_background: true,
         };
         let cfg_b = AutoSyncConfig {
             device_id: "mac-b".into(),
@@ -2760,6 +2936,7 @@ mod tests {
             schedule: None,
             auto_merge: true,
             path_mappings: Vec::new(),
+            keep_running_in_background: true,
         };
         let cfg_b = AutoSyncConfig {
             device_id: "mac-bob".into(),
@@ -2862,6 +3039,7 @@ mod tests {
             schedule: None,
             auto_merge: true,
             path_mappings: Vec::new(),
+            keep_running_in_background: true,
         };
         let cfg_b = AutoSyncConfig {
             device_id: "mac-b".into(),
@@ -2957,6 +3135,7 @@ mod tests {
             schedule: None,
             auto_merge: true,
             path_mappings: Vec::new(),
+            keep_running_in_background: true,
         };
         let cfg_b = AutoSyncConfig {
             device_id: "home-mac".into(),
@@ -3007,5 +3186,17 @@ mod tests {
         fs::write(&lock_file, serde_json::to_vec(&dead_meta).unwrap()).unwrap();
         let recovered_dead = DirLock::acquire(&sync_dir).unwrap();
         drop(recovered_dead);
+    }
+
+    #[test]
+    fn renders_autostart_entries_with_background_flag() {
+        let exe = Path::new("/Applications/ThreadTote.app/Contents/MacOS/threadtote-desktop");
+        let plist = render_autostart_plist(exe);
+        assert!(plist.contains("<string>--background</string>"));
+        assert!(plist.contains("<key>RunAtLoad</key>"));
+
+        let desktop = render_autostart_desktop_entry(exe);
+        assert!(desktop.contains("--background"));
+        assert!(desktop.contains("X-GNOME-Autostart-enabled=true"));
     }
 }
