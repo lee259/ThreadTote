@@ -13,6 +13,7 @@ import {
 } from "../shared/icons";
 import { type ReactNode, useState } from "react";
 import { useLanguage, type Language } from "../i18n/i18n";
+import { desktop } from "../tauri/native";
 import type { AutoSyncConfig } from "../tauri/protocol";
 import { AutoSyncTab } from "./AutoSyncTab";
 import { HooksTab } from "./HooksTab";
@@ -214,7 +215,16 @@ export function SettingsView({
                           </div>
                         </div>
                         <div className={styles.aboutLinks}>
-                          <a className={styles.aboutLink} href="https://github.com/lee259/ThreadTote" target="_blank" rel="noreferrer">
+                          <a
+                            className={styles.aboutLink}
+                            href="https://github.com/lee259/ThreadTote"
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={event => {
+                              event.preventDefault();
+                              void desktop.openExternalUrl("https://github.com/lee259/ThreadTote").catch(() => {});
+                            }}
+                          >
                             GitHub
                           </a>
                           <span className={`${styles.desc} mono`}>{pkg.license}</span>

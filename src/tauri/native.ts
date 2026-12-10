@@ -72,6 +72,7 @@ export const desktop: Desktop = {
     return invoke<RestoreReport>("restore", { bundle, identity, dest, approvedPlan, relinks, existingProject, progress });
   },
   openRestoredProject: (dest, index) => invoke<void>("open_restored_project", { dest, index }),
+  openExternalUrl: url => invoke<void>("open_external_url", { url }),
   loadRestoreReport: dest => invoke<RestoreReport>("load_restore_report", { dest }),
   manageConfiguration: (dest, action, approvedPlan) => invoke<ConfigurationPlan>("manage_configuration", { dest, action, approvedPlan }),
   verifyRestoredSessions: (dest, codexBin) => invoke<SessionVerification>("verify_restored_sessions", { dest, codexBin }),

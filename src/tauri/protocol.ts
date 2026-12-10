@@ -436,6 +436,7 @@ export interface Desktop {
   onBundleDrag(notify: (event: BundleDrag) => void): Promise<() => void>;
   onMenuAction(notify: (action: MenuAction) => void): Promise<() => void>;
   syncMenuLanguage(language: string): Promise<void>;
+  openExternalUrl(url: string): Promise<void>;
   takeOpenedBundle(): Promise<string | null>;
   checkUpdate(): Promise<UpdateStatus>;
   installUpdate(version: string, onProgress: (progress: UpdateDownloadProgress) => void): Promise<void>;

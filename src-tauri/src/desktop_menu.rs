@@ -331,42 +331,52 @@ pub fn build_menu(app: &AppHandle, zh: bool) -> tauri::Result<Menu<Wry>> {
     Ok(menu)
 }
 
-fn open_external_url(url: &'static str) {
+fn spawn_open_external_url(url: String) {
     std::thread::spawn(move || {
         #[cfg(target_os = "macos")]
         let _ = std::process::Command::new("/usr/bin/open")
-            .arg(url)
+            .arg(&url)
             .status();
         #[cfg(target_os = "windows")]
         let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
+            .args(["/C", "start", "", &url])
             .spawn();
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let _ = std::process::Command::new("xdg-open").arg(url).status();
+        let _ = std::process::Command::new("xdg-open").arg(&url).status();
     });
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    let parsed = url::Url::parse(url.trim()).map_err(|_| "Invalid URL.".to_owned())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("Only http and https URLs are supported.".to_owned());
+    }
+    spawn_open_external_url(parsed.into());
+    Ok(())
 }
 
 pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
     let id = event.id().as_ref();
     match id {
         MENU_OPEN_GUIDE_EN => {
-            open_external_url(URL_GUIDE_EN);
+            spawn_open_external_url(URL_GUIDE_EN.to_owned());
             return;
         }
         MENU_OPEN_GUIDE_ZH => {
-            open_external_url(URL_GUIDE_ZH);
+            spawn_open_external_url(URL_GUIDE_ZH.to_owned());
             return;
         }
         MENU_OPEN_GITHUB => {
-            open_external_url(URL_GITHUB);
+            spawn_open_external_url(URL_GITHUB.to_owned());
             return;
         }
         MENU_OPEN_ISSUES => {
-            open_external_url(URL_ISSUES);
+            spawn_open_external_url(URL_ISSUES.to_owned());
             return;
         }
         MENU_OPEN_RELEASES => {
-            open_external_url(URL_RELEASES);
+            spawn_open_external_url(URL_RELEASES.to_owned());
             return;
         }
         MENU_SETTINGS

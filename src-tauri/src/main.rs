@@ -629,6 +629,7 @@ fn main() {
             manage_configuration,
             load_restore_report,
             desktop_menu::sync_menu_language,
+            desktop_menu::open_external_url,
             desktop_update::check_update,
             desktop_update::install_update,
             desktop_update::restart_after_update,

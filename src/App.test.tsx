@@ -13,6 +13,7 @@ vi.mock("./tauri/native", () => ({
     onBundleDrag: vi.fn(),
     onMenuAction: vi.fn(),
     syncMenuLanguage: vi.fn(),
+    openExternalUrl: vi.fn().mockResolvedValue(undefined),
     takeOpenedBundle: vi.fn(),
     checkUpdate: vi.fn(),
     installUpdate: vi.fn(),
