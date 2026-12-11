@@ -141,7 +141,7 @@ jobs:
             $binary = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($app.FullName))
             if (!$binary.Contains($pubkey)) { throw 'Missing production updater public key' }
           }
-      - name: Verify desktop navigation in the installed Windows WebView
+      - name: Verify navigation and incremental sync in the installed Windows app
         shell: pwsh
         run: |
           $port = 9261
@@ -149,16 +149,24 @@ jobs:
           # Use the per-executable machine policy only while testing (tauri-apps/wry#1782).
           $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
           $exe = 'threadtote-desktop.exe'
-          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'threadtote-layout-webview'
-          $env:CODEX_HOME = Join-Path $env:RUNNER_TEMP 'threadtote-layout-codex'
-          $env:CLAUDE_CONFIG_DIR = Join-Path $env:RUNNER_TEMP 'threadtote-layout-claude'
+          $fixture = Join-Path $env:RUNNER_TEMP 'threadtote-installed-app'
+          node scripts/verify-desktop-sync.mjs --prepare $fixture
+          if ($LASTEXITCODE -ne 0) { throw "Could not prepare the installed sync fixture" }
+          $env:THREADTOTE_WINDOWS_SYNC_FIXTURE = $fixture
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $fixture 'webview'
+          $env:CODEX_HOME = Join-Path $fixture 'codex'
+          $env:CLAUDE_CONFIG_DIR = Join-Path $fixture 'claude'
+          $env:THREADTOTE_SYNC_CONFIG = Join-Path $fixture 'sync.toml'
+          $env:THREADTOTE_HOOKS_CONFIG = Join-Path $fixture 'hooks.toml'
+          $env:GIT_CONFIG_GLOBAL = Join-Path $fixture 'gitconfig'
+          $env:GIT_CONFIG_NOSYSTEM = '1'
           $app = Join-Path $env:RUNNER_TEMP "ThreadTote/$exe"
           New-Item -Path $policy -Force | Out-Null
           New-ItemProperty -Path $policy -Name $exe -Value "--remote-debugging-port=$port" -PropertyType String -Force | Out-Null
           try {
             $process = Start-Process -FilePath $app -PassThru
             node scripts/verify-desktop-navigation.mjs $port
-            if ($LASTEXITCODE -ne 0) { throw "Desktop navigation check failed ($LASTEXITCODE)" }
+            if ($LASTEXITCODE -ne 0) { throw "Installed app check failed ($LASTEXITCODE)" }
           } finally {
             if ($process) { Stop-Process -Id $process.Id -ErrorAction SilentlyContinue }
             Remove-ItemProperty -Path $policy -Name $exe
