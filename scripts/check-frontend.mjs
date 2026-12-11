@@ -7,6 +7,24 @@ const globalStyles = new Set([
   "./app.css",
   "./shared/flow.css",
 ]);
+const nativeAdapter = "src/tauri/native.ts";
+const desktopModal = "src/shared/DesktopModal.tsx";
+const localePath = "src/i18n/zh-CN.ts";
+const localeSource = ts.createSourceFile(localePath, readFileSync(localePath, "utf8"), ts.ScriptTarget.Latest, true);
+const localeDeclaration = localeSource.statements
+  .filter(ts.isVariableStatement)
+  .flatMap(statement => [...statement.declarationList.declarations])
+  .find(declaration => ts.isIdentifier(declaration.name) && declaration.name.text === "zhCN");
+if (!localeDeclaration?.initializer || !ts.isObjectLiteralExpression(localeDeclaration.initializer)) {
+  throw new Error(`${localePath}: expected zhCN to be an object literal`);
+}
+const translations = new Map();
+for (const property of localeDeclaration.initializer.properties) {
+  if (ts.isPropertyAssignment(property) && ts.isStringLiteralLike(property.name) && ts.isStringLiteralLike(property.initializer)) {
+    translations.set(property.name.text, property.initializer.text);
+  }
+}
+const placeholders = value => [...new Set(value.match(/\{\d+\}/g) ?? [])].sort().join(",");
 const toProjectPath = path => relative(".", path).split(sep).join("/");
 const files = readdirSync("src", { recursive: true, withFileTypes: true })
   .filter(entry => entry.isFile())
@@ -14,6 +32,30 @@ const files = readdirSync("src", { recursive: true, withFileTypes: true })
 const sourceFiles = files
   .filter(path => /\.tsx?$/.test(path) && !/\.(test|spec)\.tsx?$/.test(path))
   .sort();
+const config = ts.readConfigFile("tsconfig.json", ts.sys.readFile);
+if (config.error) throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, "\n"));
+const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, ".");
+const program = ts.createProgram(sourceFiles, options);
+const checker = program.getTypeChecker();
+const i18nPath = "src/i18n/i18n.tsx";
+
+function localizedMessage(call) {
+  if (!call.arguments.some(ts.isStringLiteralLike)) return undefined;
+  const signature = checker.getResolvedSignature(call)?.getDeclaration();
+  if (!signature || toProjectPath(signature.getSourceFile().fileName) !== i18nPath) return undefined;
+  if (ts.isFunctionTypeNode(signature) && ts.isTypeAliasDeclaration(signature.parent) &&
+      signature.parent.name.text === "Translate") return call.arguments[0];
+  if (ts.isFunctionDeclaration(signature) && signature.name?.text === "translate") return call.arguments[1];
+}
+
+function isMantineModal(tag) {
+  const symbol = checker.getSymbolAtLocation(tag);
+  if (!symbol) return false;
+  const component = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  return component.name === "Modal" && component.declarations?.some(declaration =>
+    declaration.getSourceFile().fileName.replaceAll("\\", "/").includes("/node_modules/@mantine/core/"),
+  );
+}
 
 let failures = 0;
 let reviewNotes = 0;
@@ -38,9 +80,8 @@ function getJsxAttrNames(node) {
 
 for (const path of sourceFiles) {
   const name = toProjectPath(path);
-  const text = readFileSync(path, "utf8");
-  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-  const lineCount = text.trimEnd().split(/\r?\n/).length;
+  const source = program.getSourceFile(path);
+  const lineCount = source.text.trimEnd().split(/\r?\n/).length;
   const isStyleFile = name.endsWith(".css.ts");
 
   if (path.endsWith(".tsx") && lineCount > 450) {
@@ -55,8 +96,21 @@ for (const path of sourceFiles) {
   }
 
   function visit(node) {
+    if (ts.isCallExpression(node)) {
+      const message = localizedMessage(node);
+      if (message && ts.isStringLiteralLike(message)) {
+        const translated = translations.get(message.text);
+        if (!translated?.trim() || placeholders(translated) !== placeholders(message.text)) {
+          fail(message, "TT-FE-05", `Add a zh-CN translation with matching placeholders for ${JSON.stringify(message.text)}.`);
+        }
+      }
+    }
+
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = ts.isIdentifier(node.tagName) ? node.tagName.text : null;
+      if (name !== desktopModal && isMantineModal(node.tagName)) {
+        fail(node, "TT-FE-05", `Use ${desktopModal} for a named close button and reduced-motion transitions.`);
+      }
       if (tag === "svg") {
         fail(node, "TT-FE-06", "Use a shared icon component or import SVG artwork as an asset.");
       }
@@ -64,15 +118,6 @@ for (const path of sourceFiles) {
         const attrs = getJsxAttrNames(node);
         if (!attrs.has("className")) {
           fail(node, "TT-FE-06", "Style <details> with a shared or component disclosure class instead of raw browser defaults.");
-        }
-      }
-      if (tag === "Modal") {
-        const attrs = getJsxAttrNames(node);
-        if (!attrs.has("closeButtonProps")) {
-          fail(node, "TT-FE-05", "Provide localized closeButtonProps (including aria-label) on <Modal>.");
-        }
-        if (!attrs.has("transitionProps")) {
-          fail(node, "TT-FE-05", "Provide transitionProps on <Modal> and respect useReducedMotion().");
         }
       }
       if (tag === "ActionIcon") {
@@ -98,8 +143,16 @@ for (const path of sourceFiles) {
       }
     }
 
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const imported = node.moduleSpecifier.text;
+    const moduleSpecifier = ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+      ? node.moduleSpecifier
+      : ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
+        ? node.arguments[0]
+        : undefined;
+    if (moduleSpecifier && ts.isStringLiteralLike(moduleSpecifier)) {
+      const imported = moduleSpecifier.text;
+      if (/^@tauri-apps\/(?:api|plugin-[^/]+)(?:\/|$)/.test(imported) && name !== nativeAdapter) {
+        fail(node, "TT-FE-04", `Route native API access through ${nativeAdapter}.`);
+      }
       if (imported.endsWith(".css") &&
           !(name === "src/App.tsx" && globalStyles.has(imported))) {
         const target = resolve(dirname(path), imported);

@@ -74,7 +74,8 @@ pub struct HookRule {
 
 impl HookRule {
     pub fn is_blocking(&self) -> bool {
-        self.blocking.unwrap_or_else(|| self.event.default_blocking())
+        self.blocking
+            .unwrap_or_else(|| self.event.default_blocking())
     }
 
     pub fn matches_agent(&self, agent: Option<&str>) -> bool {
@@ -137,7 +138,8 @@ pub fn load_config(path: &Path) -> Result<HooksConfig, String> {
     if !path.exists() {
         return Ok(HooksConfig::default());
     }
-    let text = fs::read_to_string(path).map_err(|error| format!("Could not read hooks config: {error}"))?;
+    let text = fs::read_to_string(path)
+        .map_err(|error| format!("Could not read hooks config: {error}"))?;
     toml::from_str(&text).map_err(|error| format!("Invalid hooks config: {error}"))
 }
 
@@ -151,7 +153,8 @@ pub fn save_config(path: &Path, config: &HooksConfig) -> Result<(), String> {
         }
     }
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| format!("Could not create hooks directory: {error}"))?;
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create hooks directory: {error}"))?;
     }
     let text = toml::to_string_pretty(config)
         .map_err(|error| format!("Could not serialize hooks config: {error}"))?;
@@ -163,7 +166,8 @@ pub fn init_sample_config(path: &Path) -> Result<bool, String> {
         return Ok(false);
     }
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| format!("Could not create hooks directory: {error}"))?;
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create hooks directory: {error}"))?;
     }
     let sample = r#"# ThreadTote lifecycle hooks configuration
 # Events: pre_export, post_export, pre_restore, post_restore, pre_sync, post_sync, on_conflict, on_error
@@ -178,7 +182,8 @@ pub fn init_sample_config(path: &Path) -> Result<bool, String> {
 # timeout_secs = 30
 # agents = []
 "#;
-    fs::write(path, sample).map_err(|error| format!("Could not write sample hooks config: {error}"))?;
+    fs::write(path, sample)
+        .map_err(|error| format!("Could not write sample hooks config: {error}"))?;
     Ok(true)
 }
 
@@ -223,8 +228,8 @@ pub fn recent_runs(config_file: &Path, limit: usize) -> Result<Vec<HookRunRecord
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let text = fs::read_to_string(&path)
-        .map_err(|error| format!("Could not read hook log: {error}"))?;
+    let text =
+        fs::read_to_string(&path).map_err(|error| format!("Could not read hook log: {error}"))?;
     let mut records: Vec<HookRunRecord> = text
         .lines()
         .filter_map(|line| serde_json::from_str::<HookRunRecord>(line).ok())
@@ -325,14 +330,18 @@ pub fn execute_rule(rule: &HookRule, context: &HookContext) -> HookRunRecord {
     let stdout_handle = child.stdout.take().map(|pipe| {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
-            let _ = pipe.take((MAX_OUTPUT_BYTES + 1) as u64).read_to_end(&mut buf);
+            let _ = pipe
+                .take((MAX_OUTPUT_BYTES + 1) as u64)
+                .read_to_end(&mut buf);
             buf
         })
     });
     let stderr_handle = child.stderr.take().map(|pipe| {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
-            let _ = pipe.take((MAX_OUTPUT_BYTES + 1) as u64).read_to_end(&mut buf);
+            let _ = pipe
+                .take((MAX_OUTPUT_BYTES + 1) as u64)
+                .read_to_end(&mut buf);
             buf
         })
     });
@@ -355,7 +364,10 @@ pub fn execute_rule(rule: &HookRule, context: &HookContext) -> HookRunRecord {
                 std::thread::sleep(Duration::from_millis(25));
             }
             Err(error) => {
-                break Err(format!("Failed while waiting for hook '{}': {error}", rule.id));
+                break Err(format!(
+                    "Failed while waiting for hook '{}': {error}",
+                    rule.id
+                ));
             }
         }
     };
@@ -422,11 +434,9 @@ pub fn run_hooks(
     let log = log_path(config_file);
     let mut records = Vec::new();
 
-    for rule in config
-        .hooks
-        .iter()
-        .filter(|rule| rule.enabled && rule.event == event && rule.matches_agent(context.agent.as_deref()))
-    {
+    for rule in config.hooks.iter().filter(|rule| {
+        rule.enabled && rule.event == event && rule.matches_agent(context.agent.as_deref())
+    }) {
         let record = execute_rule(rule, context);
         append_log(&log, &record);
         let failed_blocking = !record.success && record.blocking;

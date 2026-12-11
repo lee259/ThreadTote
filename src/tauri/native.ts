@@ -1,11 +1,11 @@
-import { currentLanguage, translate } from "../i18n/i18n";
+import { currentLanguage, translate, type Translate } from "../i18n/i18n";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { AutoSyncConfig, AutoSyncConfigResponse, AutoSyncProgress, AutoSyncReport, AutoSyncStatusSnapshot, AutostartStatus, HookLogsResponse, HookRule, HookRunRecord, HooksConfigResponse, ReconnectionCheck, RestoreHistory, SyncRollback, ConfigurationPlan, Desktop, ExportPreview, Inventory, ItemPreview, MemoryVerification, MenuAction, Pick, RestoreProgress, RestoreReport, SavedBundle, SessionVerification, SyncReport, UpdateDownloadProgress, UpdateStatus } from "./protocol";
 
-const t = (message: string) => translate(currentLanguage(), message);
+const t: Translate = (message, ...args) => translate(currentLanguage(), message, ...args);
 const pickers: Record<Pick, () => Promise<string | null>> = {
   project: () => open({ title: t("Choose Git workspace"), directory: true, multiple: false }),
   bundle: () => open({ title: t("Choose migration bundle"), filters: [{ name: t("Migration bundle"), extensions: ["zip", "age"] }], multiple: false }),

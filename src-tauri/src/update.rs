@@ -1,14 +1,14 @@
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(all(unix, feature = "cli"))]
+use std::process::Stdio;
 use std::{fs, path::Path, process::Command};
 #[cfg(feature = "cli")]
 use std::{
     fs::File,
     io::{self, Read, Seek},
 };
-#[cfg(all(unix, feature = "cli"))]
-use std::process::Stdio;
 use tempfile::NamedTempFile;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

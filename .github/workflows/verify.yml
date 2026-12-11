@@ -28,6 +28,8 @@ jobs:
       - uses: pnpm/action-setup@v4
       - name: Install Rust
         run: rustup update stable && rustup default stable
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: pnpm install --frozen-lockfile
       - name: Check frontend conventions
         run: pnpm check:frontend

@@ -124,9 +124,7 @@ pub fn sync_with_options(
         |_, _| {},
     )?;
     if manifest.agent != target_agent {
-        return Err(
-            "Choose a bundle matching the agent of this restore folder".into(),
-        );
+        return Err("Choose a bundle matching the agent of this restore folder".into());
     }
     if target_agent == Agent::ClaudeCode {
         return sync_claude(
@@ -542,9 +540,7 @@ fn sync_claude(
                 Some(&name),
             ) {
                 Ok(()) => applied.push(&session.id),
-                Err(error) => {
-                    errors.push(json!({ "id": session.id, "reason": error.to_string() }))
-                }
+                Err(error) => errors.push(json!({ "id": session.id, "reason": error.to_string() })),
             }
         }
     }

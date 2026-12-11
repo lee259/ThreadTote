@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Button, Modal, SegmentedControl, Text } from "@mantine/core";
-import { useReducedMotion } from "@mantine/hooks";
+import { Button, SegmentedControl, Text } from "@mantine/core";
+import { DesktopModal } from "../shared/DesktopModal";
 import { useLanguage } from "../i18n/i18n";
 import { agentLogos, agentName } from "../shared/agents";
 import { pill } from "../shared/appearance.css";
@@ -206,10 +206,9 @@ export function ItemPreviewModal({ preview, onClose, ...content }: Omit<ItemPrev
   onClose: () => void;
 }) {
   const { t } = useLanguage();
-  const transitionDuration = useReducedMotion() ? 0 : 120;
 
   return (
-    <Modal
+    <DesktopModal
       opened={Boolean(preview)}
       onClose={onClose}
       title={<span className="modal-title">{t("Content preview")}</span>}
@@ -217,7 +216,6 @@ export function ItemPreviewModal({ preview, onClose, ...content }: Omit<ItemPrev
       centered
       size="xl"
       radius={12}
-      transitionProps={{ duration: transitionDuration }}
       classNames={{
         content: styles.modalContent,
         header: styles.modalHeader,
@@ -225,7 +223,7 @@ export function ItemPreviewModal({ preview, onClose, ...content }: Omit<ItemPrev
       }}
     >
       {preview && <ItemPreviewContent preview={preview} onClose={onClose} {...content} />}
-    </Modal>
+    </DesktopModal>
   );
 }
 
@@ -321,13 +319,16 @@ export function ItemPreviewContent({ preview, included, onLoadMore, onToggleIncl
         )}
       </div>
 
-      {preview.error ? (
+      {preview.error && (
         <div className={styles.metadataCard}>
           <Text size="sm" c="red" role="alert">
-            {t("Preview unavailable · {0}", errorText(preview.error))}
+            {result
+              ? t("Could not load more · {0}", errorText(preview.error))
+              : t("Preview unavailable · {0}", errorText(preview.error))}
           </Text>
         </div>
-      ) : result ? (
+      )}
+      {result ? (
         result.kind === "session" ? (
           <SessionTranscriptView
             itemPath={item.path}
@@ -357,7 +358,7 @@ export function ItemPreviewContent({ preview, included, onLoadMore, onToggleIncl
             </Text>
           </div>
         )
-      ) : (
+      ) : !preview.error && (
         <div className={styles.metadataCard}>
           <Text size="sm" c="dimmed" role="status">{t("Reading…")}</Text>
         </div>

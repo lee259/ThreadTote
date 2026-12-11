@@ -1,5 +1,5 @@
-import { Button, Group, Loader, Modal, Stack, Text } from "@mantine/core";
-import { useReducedMotion } from "@mantine/hooks";
+import { Button, Group, Loader, Stack, Text } from "@mantine/core";
+import { DesktopModal } from "../shared/DesktopModal";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentScopeSummary } from "../export/ExportView.types";
 import { ItemPreviewContent } from "../export/ItemPreviewModal";
@@ -51,7 +51,6 @@ export function SyncActivity({ items, excluded, scopes, disabled, readPreview }:
   readPreview: Desktop["previewItem"];
 }) {
   const { t } = useLanguage();
-  const reducedMotion = useReducedMotion();
   const [dialog, setDialog] = useState<"pending" | "history" | null>(null);
   const { itemPreview, openItemPreview, loadMoreItemPreview, closeItemPreview } = useSyncItemPreview(readPreview);
   const list = useRef<HTMLDivElement>(null);
@@ -103,7 +102,7 @@ export function SyncActivity({ items, excluded, scopes, disabled, readPreview }:
           {t("Sync history")}
         </Button>
       </Group>
-      <Modal opened={dialog !== null} onClose={() => {
+      <DesktopModal opened={dialog !== null} onClose={() => {
         returnTo.current = null;
         closeItemPreview();
         setDialog(null);
@@ -114,8 +113,7 @@ export function SyncActivity({ items, excluded, scopes, disabled, readPreview }:
           content: `${previewStyles.modalContent} ${styles.pendingContent}`,
           header: previewStyles.modalHeader,
           body: previewStyles.modalShellBody,
-        } : undefined}
-        transitionProps={{ duration: reducedMotion ? 0 : 120 }}>
+        } : undefined}>
         {dialog === "pending" ? <>
           <div ref={list} className={styles.pendingList} hidden={showingPreview} tabIndex={-1}>
             <SyncPreviewFiles
@@ -139,7 +137,7 @@ export function SyncActivity({ items, excluded, scopes, disabled, readPreview }:
             <ItemPreviewContent preview={itemPreview} onLoadMore={limit => void loadMoreItemPreview(limit)} />
           </>}
         </> : dialog === "history" ? <HistoryContent /> : null}
-      </Modal>
+      </DesktopModal>
     </>
   );
 }
