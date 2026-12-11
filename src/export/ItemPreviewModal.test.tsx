@@ -178,6 +178,7 @@ describe("ExportPreviewPanel", () => {
             onIncludeProject={vi.fn()}
             onBackToSelect={vi.fn()}
             onSave={vi.fn()}
+            onRefreshPreview={vi.fn()}
           />
         </LanguageProvider>
       </MantineProvider>,

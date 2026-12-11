@@ -1,4 +1,12 @@
 export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
+  "The local copy is missing. Choose whether to restore it from the remote copy.": "本机副本缺失，请选择是否从远端恢复。",
+  "The remote copy has not arrived. Try syncing again.": "远端副本尚未到达，请稍后重试同步。",
+  "The remote copy differs from its sync index. Try syncing again.": "远端副本与同步索引不一致，请稍后重试同步。",
+  "Could not record sync history: {0}": "无法写入同步历史：{0}",
+  "Could not save sync state: {0}": "无法保存同步状态：{0}",
+  "Could not read sync state: {0}": "无法读取同步状态：{0}",
+  "Could not read remote sync index: {0}": "无法读取远端同步索引：{0}",
+  "Could not read remote sync file: {0}": "无法读取远端同步文件：{0}",
   "Claude Code attachments are not supported": "Claude Code 附件暂不支持打包。",
   "Claude Code attachments and dependency checklists are not supported": "Claude Code 附件和依赖清单暂不支持打包。",
   "Invalid Claude Code settings object": "Claude Code 用户设置必须是有效的 JSON 对象。",

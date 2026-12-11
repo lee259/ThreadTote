@@ -133,13 +133,19 @@ pub(super) fn read(
     };
     if !is_chunked(&entry.stored_path) {
         let path = root.join(safe_relative_path(&entry.stored_path)?);
-        let Ok(raw) = fs::read(path) else {
-            return Ok(None);
+        let raw = match read_limited(&path, SINGLE_FILE_BYTES + 1024 * 1024) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("Could not read remote sync file: {error}")),
         };
-        return match decryption_key()? {
-            Some(identity) => decrypt_bytes(&raw, identity).map(Some),
-            None => Ok(Some(raw)),
+        let plain = match decryption_key()? {
+            Some(identity) => decrypt_bytes(&raw, identity)?,
+            None => raw,
         };
+        if plain.len() as u64 != entry.bytes || sha256_hex(&plain) != entry.source_sha256 {
+            return Err("The remote copy differs from its sync index. Try syncing again.".into());
+        }
+        return Ok(Some(plain));
     }
 
     if entry.bytes <= SINGLE_FILE_BYTES || entry.bytes > MAX_SOURCE_BYTES {
@@ -154,23 +160,25 @@ pub(super) fn read(
         }
         let path = part_path(&dir, index);
         // Allow age framing overhead but cap untrusted part sizes.
-        let raw = fs::symlink_metadata(&path)
-            .and_then(|meta| {
-                if !meta.is_file() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "Expected a regular sync part.",
-                    ));
-                }
-                read_limited(&path, PART_BYTES as u64 + 1024 * 1024)
-            })
-            .map_err(|error| {
-                format!(
+        let raw = match fs::symlink_metadata(&path).and_then(|meta| {
+            if !meta.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Expected a regular sync part.",
+                ));
+            }
+            read_limited(&path, PART_BYTES as u64 + 1024 * 1024)
+        }) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(format!(
                     "Could not read sync part {} for {}: {error}",
                     index + 1,
                     entry.relative_path
-                )
-            })?;
+                ))
+            }
+        };
         let part = match encrypted_key {
             Some(identity) => decrypt_bytes(&raw, identity)?,
             None => raw,

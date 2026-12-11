@@ -6,9 +6,10 @@ English · [简体中文](README.zh-CN.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-555?style=flat-square)](https://github.com/lee259/ThreadTote/releases/latest)
 
-**Sync and migrate your Codex & Claude Code workspace across machines — locally and end-to-end encrypted.**
+**Pick up your Codex or Claude Code work on another computer.**
 
-Leave a task mid-flight on your work Mac and pick up the exact session on your home PC or new laptop. ThreadTote keeps your sessions, Git workspaces with uncommitted changes, skills, memories, rules, and MCP/plugin checklists in sync — via your own **Private Git repo**, **Shared folder (iCloud / Syncthing / NAS)**, or **offline `.zip` / `.age` bundles**. Zero third-party cloud.
+- **Changing computers?** Export a bundle with your sessions, Git workspaces and uncommitted changes, skills, and memories. Restore it on the new computer and resume the original session. [Move to a new computer](#desktop-quick-start)
+- **Switching between two computers?** Sync sessions, skills, and settings through a private Git repository or a shared folder you choose. That destination stores the synced copies. You can enable per-file `age` encryption. [Set up daily sync](docs/user-guide.md#daily-device-sync)
 
 **[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.4.15/ThreadTote-0.4.15-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.4.15/ThreadTote-0.4.15-windows-x64-setup.exe)** · **[All releases & CLI](https://github.com/lee259/ThreadTote/releases/latest)**
 
@@ -91,8 +92,8 @@ For scripts, use `threadtote inventory`, `threadtote export` / `threadtote resto
 
 Install ThreadTote on both computers (and Git if you’re moving Git workspaces):
 
-1. **Daily multi-device sync.** Open **Settings → Auto-sync**, choose **Private Git repository** or **Shared folder**, click **Test connection**, and enable the background schedule or Agent Stop hooks.
-2. **Offline machine migration.** Select sessions, Git workspaces, skills, and memories in **Export**, preview and save a `.zip` (or `age`-encrypted `.age`) bundle, then open it under **Import** on the new computer.
+1. **Export on the old computer.** Select sessions, Git workspaces, skills, and memories in **Export**. Preview and save a `.zip` or an `age`-encrypted `.age` bundle.
+2. **Restore on the new computer.** Open the bundle in **Import**, preview the destination, and confirm.
 3. **Pick up your session.** Copy the generated resume command and run it in a terminal on the receiving machine.
 
 [macOS first launch](docs/user-guide.md#install)

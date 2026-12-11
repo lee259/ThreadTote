@@ -29,6 +29,8 @@ export function ExportView({
   encrypt,
   recipient,
   exportPreview,
+  stalePreviewReason,
+  changedPreviewPaths,
   savedPath,
   savedBytes,
   exportHeading,
@@ -198,6 +200,9 @@ export function ExportView({
           onIncludeProject={(path, source) => onIncludeProject(path, source, true)}
           onBackToSelect={onBackToSelect}
           onSave={onSave}
+          onRefreshPreview={onPreview}
+          staleReason={stalePreviewReason}
+          changedPaths={changedPreviewPaths}
           remoteConfig={remoteConfig}
           lastRemoteSyncReport={lastRemoteSyncReport}
           syncingRemote={syncingRemote}

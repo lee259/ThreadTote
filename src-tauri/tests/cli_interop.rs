@@ -258,6 +258,12 @@ fn confirmed_plans_reject_changed_content_and_restore_destinations() -> migratio
     assert_eq!(stale.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&stale.stderr).contains("Refresh the preview"));
     assert!(!fixture.home.join("changed.zip").exists());
+    let refreshed = fixture.ok(&["export", "--skill", "take"]);
+    let key = "shared/skills/take/SKILL.md";
+    let old_fingerprint = &old_export["file_fingerprints"][key];
+    let new_fingerprint = &refreshed["file_fingerprints"][key];
+    assert!(old_fingerprint[0].is_string() && new_fingerprint[0].is_string());
+    assert_ne!(old_fingerprint[0], new_fingerprint[0]);
 
     let wrong_dest = fixture.cli(&[
         "restore",
@@ -2485,6 +2491,128 @@ fn file_sync_cli_previews_removals_and_pushes_only_selected_files() -> migration
     assert_eq!(removed["pushed_removed"], 1);
     assert!(!remote.join("guidance/AGENTS.md").exists());
     assert!(remote.join("skills/take/SKILL.md").is_file());
+    Ok(())
+}
+
+#[test]
+fn folder_sync_reports_incomplete_receipts_and_preserves_local_deletions() -> migration::Result<()>
+{
+    let sender = Fixture::new()?;
+    let receiver = Fixture::new()?;
+    fs::remove_dir_all(&receiver.skills)?;
+    let shared = sender.home.join("shared");
+    fs::create_dir(&shared)?;
+    let cli = |device: &Fixture, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_threadtote"))
+            .current_dir(&device.home)
+            .env("HOME", &device.home)
+            .env("USERPROFILE", &device.home)
+            .env("THREADTOTE_SYNC_CONFIG", device.home.join("sync.toml"))
+            .env("THREADTOTE_HOOKS_CONFIG", device.home.join("hooks.toml"))
+            .args(["--codex-home", device.codex.to_str().unwrap()])
+            .args([
+                "--claude-home",
+                device.home.join(".claude").to_str().unwrap(),
+            ])
+            .args(["--skills-root", device.skills.to_str().unwrap()])
+            .args(["auto-sync"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for (device, name) in [(&sender, "sender"), (&receiver, "receiver")] {
+        let output = cli(
+            device,
+            &[
+                "init",
+                "--device",
+                name,
+                "--transport",
+                "folder",
+                "--folder",
+                shared.to_str().unwrap(),
+            ],
+        );
+        assert!(output.status.success(), "{:?}", output);
+    }
+    let run = |device, direction| {
+        let output = cli(device, &["run", direction]);
+        let report: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("{error}: {output:?}"));
+        (output.status.code(), report)
+    };
+
+    fs::write(sender.codex.join("AGENTS.md"), "synthetic guidance")?;
+    assert_eq!(run(&sender, "--push-only").0, Some(0));
+    let published = shared.join("devices/sender/codex/guidance/AGENTS.md");
+    let delayed = sender.home.join("not-yet-replicated");
+    fs::rename(&published, &delayed)?;
+
+    let destination = receiver.codex.join("AGENTS.md");
+    let (status, partial) = run(&receiver, "--pull-only");
+    assert_eq!(status, Some(3));
+    assert_eq!(partial["pulled_new"], 2); // Both synthetic skills arrived.
+    assert_eq!(partial["pull_issues"][0]["relative_path"], "AGENTS.md");
+    assert!(!destination.exists());
+    let history: Value = serde_json::from_slice(&cli(&receiver, &["history"]).stdout)?;
+    assert_eq!(history["history"][0]["pull_issues"], partial["pull_issues"]);
+
+    fs::rename(delayed, published)?;
+    let history_path = receiver.home.join("sync-history.jsonl");
+    let saved_history = receiver.home.join("previous-history");
+    fs::rename(&history_path, &saved_history)?;
+    fs::create_dir(&history_path)?;
+    let (status, report) = run(&receiver, "--pull-only");
+    assert_eq!(status, Some(3));
+    assert_eq!(report["pulled_new"], 1);
+    assert!(report["recording_error"]
+        .as_str()
+        .unwrap()
+        .contains("sync history"));
+    assert_eq!(fs::read_to_string(&destination)?, "synthetic guidance");
+    fs::remove_dir(&history_path)?;
+    fs::rename(saved_history, history_path)?;
+    let (status, report) = run(&receiver, "--pull-only");
+    assert_eq!(status, Some(0));
+    assert_eq!(report["pulled_skipped"], 3);
+
+    fs::remove_file(&destination)?;
+    let (status, report) = run(&receiver, "--pull-only");
+    assert_eq!(status, Some(3));
+    assert_eq!(report["conflicts"][0]["local_missing"], true);
+    assert!(!destination.exists());
+    let resolve = |choice| {
+        cli(
+            &receiver,
+            &[
+                "resolve",
+                "--device",
+                "sender",
+                "--agent",
+                "codex",
+                "--category",
+                "guidance",
+                "--path",
+                "AGENTS.md",
+                choice,
+            ],
+        )
+    };
+    let resolved = resolve("--keep-local");
+    assert!(resolved.status.success(), "{resolved:?}");
+    assert_eq!(run(&receiver, "--pull-only").0, Some(0));
+    assert!(!destination.exists());
+
+    fs::write(sender.codex.join("AGENTS.md"), "updated synthetic guidance")?;
+    assert_eq!(run(&sender, "--push-only").0, Some(0));
+    assert_eq!(run(&receiver, "--pull-only").0, Some(3));
+    let resolved = resolve("--use-remote");
+    assert!(resolved.status.success(), "{resolved:?}");
+    assert_eq!(
+        fs::read_to_string(destination)?,
+        "updated synthetic guidance"
+    );
+    assert_eq!(run(&receiver, "--pull-only").0, Some(0));
     Ok(())
 }
 

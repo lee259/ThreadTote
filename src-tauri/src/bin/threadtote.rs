@@ -277,8 +277,8 @@ enum AutoSyncCommand {
     Resolve {
         #[arg(long)]
         device: String,
-        #[arg(long)]
-        agent: String,
+        #[arg(long, value_enum, ignore_case = true)]
+        agent: migration::Agent,
         #[arg(long)]
         category: String,
         #[arg(long)]
@@ -681,7 +681,7 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
                 }
                 AutoSyncCommand::History { limit } => {
                     let history = auto_sync::load_history(&home, limit);
-                    let pending_conflicts = auto_sync::pending_conflicts(&home);
+                    let pending_conflicts = auto_sync::pending_conflicts(&home)?;
                     Ok(json!({
                         "history": history,
                         "pending_conflicts": pending_conflicts,
@@ -698,11 +698,6 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
                     if !keep_local && !use_remote {
                         return Err("Specify either --keep-local or --use-remote.".into());
                     }
-                    let parsed_agent = match agent.to_ascii_lowercase().as_str() {
-                        "codex" => migration::Agent::Codex,
-                        "claude" | "claude-code" | "claude_code" => migration::Agent::ClaudeCode,
-                        other => return Err(format!("Unsupported agent '{other}'.").into()),
-                    };
                     let resolution = if use_remote {
                         auto_sync::ConflictResolution::UseRemote
                     } else {
@@ -714,7 +709,7 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
                         roots()?,
                         &config,
                         &device,
-                        parsed_agent,
+                        agent,
                         &category,
                         &path,
                         resolution,
@@ -752,6 +747,11 @@ fn main() -> ExitCode {
         let has_errors = |items: &Value| items.as_array().is_some_and(|items| !items.is_empty());
         let partial = has_errors(&report["failed"])
             || has_errors(&report["errors"])
+            || has_errors(&report["pull_issues"])
+            || report["recording_error"].is_string()
+            || report["conflicts"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|item| item["local_missing"] == true))
             || has_errors(&report["verification"]["failed"])
             || report["verification_error"].is_string()
             || report["providers"].as_array().is_some_and(|providers| {

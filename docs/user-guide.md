@@ -14,6 +14,8 @@ Install ThreadTote on both devices. For this walkthrough, use a Codex session th
 2. **Restore on the new device.** Transfer the saved `.zip` to the new device. Choose **Import** in the top bar, use **Choose file** to select the ZIP, and use **Set location** to set a new restore folder. Click **Preview restore**, then **Confirm restore**.
 3. **Resume in a terminal.** Under **Restore complete**, click **Verify with Codex**. For the verified session, click **Copy resume command**, paste the command into a terminal on the new device, and run it.
 
+If local files change between preview and save, select **Refresh preview**. ThreadTote keeps the selected scope and lists changed files or workspaces in **Task details**. Review the refreshed plan before saving.
+
 If ThreadTote can't find Codex, click **Choose Codex CLI** and select the executable. If your session is under **Archive-only sessions** in the export preview, go back and include its Git project. A session needs a mapped working directory to be resumable.
 
 When moving both providers, keep both checked and save one bundle. On the current source build, creating a bundle with archive-only sessions opens the preview before saving. Use the suggested workspace in the affected provider's section and preview again. After restoring a combined bundle, open either provider's result and use **Back to combined restore** to switch providers.
@@ -216,6 +218,16 @@ threadtote rollback-sync restored OPERATION_ID --apply ROLLBACK_PLAN_ID
 ```
 
 If a sync partially succeeds, preview again before retrying. In the app, open **Restore history** to preview rollback. Rollback restores the operation's backups or removes files it added when those files still match what it wrote.
+
+## Daily device sync
+
+On both devices, open **Settings → Auto-sync**, select the same private Git repository or shared folder, and run **Test connection**. Run **Sync now** on the source, then on the receiving device. Check the received count and open a known session on the receiver before enabling the background schedule or Agent Stop hook. The [CLI setup](../README.md#set-up-automatic-cross-device-sync) covers the same workflow.
+
+A shared folder may deliver its index before all its files. ThreadTote lists copies that are still missing under **Sync → Task details**. After your storage provider finishes transferring them, select **Sync now** again. Other files received in the same run remain on the device.
+
+When a file that was previously received is missing locally, open **Settings → Auto-sync** and choose **Restore remote copy** or **Keep deleted**. Keeping it deleted applies to that remote version. A newer remote version asks again.
+
+`threadtote auto-sync run` returns a JSON report and exits with code 3 when incoming items need attention, a previous local copy is missing, or a sync record could not be saved. Check `pull_issues`, `conflicts[].local_missing`, and `recording_error` alongside the counts of files already written. Use `auto-sync resolve --use-remote` or `--keep-local` with the device, agent, category, and path from the report.
 
 ## Update ThreadTote
 

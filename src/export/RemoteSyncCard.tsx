@@ -56,7 +56,7 @@ export function RemoteSyncCard({
   disabled,
   onConfigure,
 }: RemoteSyncCardProps) {
-  const { t } = useLanguage();
+  const { t, errorText } = useLanguage();
   const configured = Boolean(
     config && (config.transport.kind === "git"
       ? config.transport.repo_url.trim().length > 0
@@ -104,6 +104,7 @@ export function RemoteSyncCard({
               ? (lastReport.pushed_added + lastReport.pushed_updated > 0
                 ? t("Synced +{0} ~{1} to remote.", lastReport.pushed_added, lastReport.pushed_updated)
                 : t("Already up to date on remote."))
+                + (lastReport.recording_error ? ` · ${lastReport.recording_error.split("\n").map(errorText).join(" ")}` : "")
               : config.transport.kind === "git"
                 ? config.transport.repo_url
                 : config.transport.path}

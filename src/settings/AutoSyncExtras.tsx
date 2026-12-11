@@ -21,7 +21,7 @@ export function AutoSyncExtras({
   pendingConflicts,
   onResolveConflict,
 }: AutoSyncExtrasProps) {
-  const { t } = useLanguage();
+  const { t, errorText } = useLanguage();
 
   return (
     <>
@@ -37,7 +37,7 @@ export function AutoSyncExtras({
                 <div className={styles.settingCopy}>
                   <span className={`${styles.label} mono`}>{conflict.relative_path}</span>
                   <span className={styles.desc}>
-                    {t("From {0} · {1}", conflict.device_id, conflict.reason)}
+                    {t("From {0} · {1}", conflict.device_id, errorText(conflict.reason))}
                   </span>
                 </div>
                 <div className={styles.actionRow}>
@@ -47,7 +47,7 @@ export function AutoSyncExtras({
                     disabled={disabled}
                     onClick={() => onResolveConflict(conflict, "keep_local")}
                   >
-                    {t("Keep local")}
+                    {t(conflict.local_missing ? "Keep deleted" : "Keep local")}
                   </Button>
                   <Button
                     size="compact-xs"
@@ -56,7 +56,7 @@ export function AutoSyncExtras({
                     disabled={disabled}
                     onClick={() => onResolveConflict(conflict, "use_remote")}
                   >
-                    {t("Use remote")}
+                    {t(conflict.local_missing ? "Restore remote copy" : "Use remote")}
                   </Button>
                 </div>
               </div>

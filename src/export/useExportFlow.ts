@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import type { Work } from "../shared/migrationFlow";
+import { agentName } from "../shared/agents";
 import { desktop } from "../tauri/native";
 import type { Agent, AutoSyncConfig, AutoSyncProgress, AutoSyncReport, ExportPreview, ExportPreviewProgress, Inventory, Selection } from "../tauri/protocol";
 import type { ExportViewProps, ScopeEditorState } from "./ExportView.types";
@@ -33,7 +34,37 @@ const emptyDraft = {
 type Draft = typeof emptyDraft;
 
 type ExportPlan = { selections: Selection[]; plan: ExportPreview; recipient?: string };
-type Phase = { kind: "select" } | { kind: "preview"; preview: ExportPlan } | { kind: "saved"; path: string; bytes?: number };
+type Phase = { kind: "select" }
+  | { kind: "preview"; preview: ExportPlan; staleReason?: string; changedPaths?: string[] }
+  | { kind: "saved"; path: string; bytes?: number };
+
+function changedExportPaths(previous: ExportPreview, current: ExportPreview) {
+  const oldProviders = previous.providers ?? [previous];
+  const newProviders = current.providers ?? [current];
+  const changed = new Set<string>();
+  for (const provider of newProviders) {
+    const old = oldProviders.find(item => item.agent === provider.agent);
+    const addChange = (path: string) => {
+      changed.add(newProviders.length > 1 && provider.agent ? `${agentName(provider.agent)} · ${path}` : path);
+    };
+    if (old?.file_fingerprints && provider.file_fingerprints) {
+      const paths = new Set([...Object.keys(old.file_fingerprints), ...Object.keys(provider.file_fingerprints)]);
+      for (const path of paths) {
+        if (JSON.stringify(old.file_fingerprints[path]) === JSON.stringify(provider.file_fingerprints[path])) continue;
+        const gitEntry = /^(?:workspaces\/(\d+)\/)?git\//.exec(path);
+        const index = Number(gitEntry?.[1] ?? 0);
+        const workspace = gitEntry ? provider.workspaces?.[index] ?? old.workspaces?.[index] : undefined;
+        addChange(workspace?.source ?? path);
+      }
+    }
+    const before = new Map(old?.workspaces?.map(item => [item.source, item]));
+    const after = new Map(provider.workspaces?.map(item => [item.source, item]));
+    for (const path of new Set([...before.keys(), ...after.keys()])) {
+      if (JSON.stringify(before.get(path)) !== JSON.stringify(after.get(path))) addChange(path);
+    }
+  }
+  return [...changed].sort();
+}
 
 function allDependencyKeys(inventory: Inventory): string[] {
   return Array.from(new Set((inventory.dependencies?.entries ?? []).map(dependencyKey)));
@@ -64,7 +95,7 @@ export function useExportFlow({
   disabled: boolean;
   work: Work;
   onEmpty: () => void;
-  notify?: (text: string) => void;
+  notify?: (text: string, error?: boolean) => void;
 }) {
   const { t } = useLanguage();
   const [agent, setAgent] = useState<Agent>("codex");
@@ -320,6 +351,14 @@ export function useExportFlow({
   ): Promise<ExportPlan> {
     const selections = buildSelections(draftsMap);
     const approvedRecipient = encrypt ? recipient.trim() : undefined;
+    return previewSelection(selections, approvedRecipient, onProgress);
+  }
+
+  async function previewSelection(
+    selections: Selection[],
+    approvedRecipient?: string,
+    onProgress?: (progress: ExportPreviewProgress) => void,
+  ): Promise<ExportPlan> {
     const plan = selections.length === 1
       ? await desktop.previewExport(selections[0]!, approvedRecipient, onProgress)
       : await desktop.previewExportSet(selections, approvedRecipient, onProgress);
@@ -334,6 +373,12 @@ export function useExportFlow({
         : await desktop.saveExportSet(plan.selections, plan.plan.plan_id, plan.recipient);
       if (result) setPhase({ kind: "saved", path: result.bundle, bytes: result.bundle_bytes ?? undefined });
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message === "The export inputs changed. Refresh the preview."
+        || message.startsWith("The source file changed during export:")) {
+        setPhase({ kind: "preview", preview: plan, staleReason: message });
+        return;
+      }
       setPhase({ kind: "select" });
       throw error;
     } finally {
@@ -366,7 +411,9 @@ export function useExportFlow({
         const report = await desktop.pushSelectionToRemote(selections, runId);
         setLastRemoteSyncReport(report);
         const totalChanged = report.pushed_added + report.pushed_updated;
-        if (totalChanged > 0) {
+        if (report.recording_error) {
+          notify?.(t("Sync records could not be saved"), true);
+        } else if (totalChanged > 0) {
           notify?.(t("Synced +{0} ~{1} to remote.", report.pushed_added, report.pushed_updated));
         } else {
           notify?.(t("Already up to date on remote."));
@@ -430,6 +477,8 @@ export function useExportFlow({
     encrypt,
     recipient,
     exportPreview: phase.kind === "preview" ? phase.preview : undefined,
+    stalePreviewReason: phase.kind === "preview" ? phase.staleReason : undefined,
+    changedPreviewPaths: phase.kind === "preview" ? phase.changedPaths : undefined,
     savedPath: phase.kind === "saved" ? phase.path : undefined,
     savedBytes: phase.kind === "saved" ? phase.bytes : undefined,
     exportHeading,
@@ -523,7 +572,8 @@ export function useExportFlow({
         ? desktop.previewItem(category, name)
         : desktop.previewItem(category, name, source),
     onPreview: () => {
-      if (!canExport) return;
+      const stale = phase.kind === "preview" && phase.staleReason ? phase.preview : undefined;
+      if (!canExport && !stale) return;
       const seq = ++previewSeq.current;
       const activeProviders = scopesFor(drafts)
         .filter(scope => includedAgents.includes(scope.source) && scope.count > 0)
@@ -534,10 +584,16 @@ export function useExportFlow({
       setPreviewProgress(undefined);
       void work(t("Preparing the export preview…"), async () => {
         try {
-          const preview = await prepare(drafts, p => {
-            if (previewSeq.current === seq) setPreviewProgress(p);
-          });
-          if (previewSeq.current === seq) setPhase({ kind: "preview", preview });
+          const onProgress = (progress: ExportPreviewProgress) => {
+            if (previewSeq.current === seq) setPreviewProgress(progress);
+          };
+          const preview = stale
+            ? await previewSelection(stale.selections, stale.recipient, onProgress)
+            : await prepare(drafts, onProgress);
+          if (previewSeq.current === seq) {
+            const changedPaths = stale ? changedExportPaths(stale.plan, preview.plan) : undefined;
+            setPhase({ kind: "preview", preview, changedPaths });
+          }
         } finally {
           if (previewSeq.current === seq) {
             setPreparingPreview(false);
@@ -556,7 +612,7 @@ export function useExportFlow({
     },
     onBackToSelect: () => setPhase({ kind: "select" }),
     onSave: () => {
-      if (phase.kind === "preview") void work(t("Exporting the bundle…"), () => save(phase.preview), { allowNavigation: true });
+      if (phase.kind === "preview" && !phase.staleReason) void work(t("Exporting the bundle…"), () => save(phase.preview), { allowNavigation: true });
     },
     remoteConfig,
     lastRemoteSyncReport,

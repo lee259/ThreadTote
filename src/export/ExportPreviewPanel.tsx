@@ -76,6 +76,9 @@ interface ExportPreviewPanelProps {
   onIncludeProject: (path: string, source: Agent) => void;
   onBackToSelect: () => void;
   onSave: () => void;
+  onRefreshPreview: () => void;
+  staleReason?: string;
+  changedPaths?: string[];
   remoteConfig?: AutoSyncConfig | null;
   lastRemoteSyncReport?: AutoSyncReport;
   syncingRemote?: boolean;
@@ -90,11 +93,11 @@ export function ExportPreviewPanel({
   modeNav,
   task,
   onCancelTask, plan, heading, count, providerCounts, source, encrypt, recipient, includesMemories,
-  disabled, onIncludeProject, onBackToSelect, onSave,
+  disabled, onIncludeProject, onBackToSelect, onSave, onRefreshPreview, staleReason, changedPaths,
   remoteConfig, lastRemoteSyncReport, syncingRemote, remoteSyncCancelling, remoteSyncProgress,
   onSyncToRemote, onOpenRemoteSetup, onCancelRemoteSync,
 }: ExportPreviewPanelProps) {
-  const { t } = useLanguage();
+  const { t, errorText } = useLanguage();
   const [activeAgent, setActiveAgent] = useState<Agent | "all">("all");
   const providerList = plan.providers ?? [{ ...plan, agent: plan.agent ?? source }];
   const visibleProviders = activeAgent === "all"
@@ -189,9 +192,15 @@ export function ExportPreviewPanel({
               source={{ label: t("Source"), value: t("Local agent files") }}
               destination={{ label: t("Destination"), value: t("Choose when saving") }}
             />
-            {task ?? (!syncingRemote && !lastRemoteSyncReport && <WorkbenchTask label={t("Review the export plan")}
-              meta={t("{0} selected", count)}
-              detail={t("Choose where to save the bundle after reviewing the plan.")} />)}
+            {task ?? (staleReason
+              ? <WorkbenchTask label={t("Export preview needs refresh")} tone="warning" meta={errorText(staleReason)} />
+              : changedPaths?.length
+                ? <WorkbenchTask label={t("Export preview refreshed")}
+                  meta={t("{0} files or workspaces changed", changedPaths.length)}
+                  detail={<ul>{changedPaths.map(path => <li key={path}><code>{path}</code></li>)}</ul>} />
+                : !syncingRemote && !lastRemoteSyncReport && <WorkbenchTask label={t("Review the export plan")}
+                  meta={t("{0} selected", count)}
+                  detail={t("Choose where to save the bundle after reviewing the plan.")} />)}
             <div className={previewStyles.summaryGrid}>
               <div className={previewStyles.summaryTile}>
                 <span className={previewStyles.summaryLabel}>{t("Selected items")}</span>
@@ -305,7 +314,7 @@ export function ExportPreviewPanel({
             ) : (
               <>
                 <Button variant="default" disabled={disabled} onClick={onBackToSelect}>{t("Back to selection")}</Button>
-                {onSyncToRemote && (
+                {!staleReason && onSyncToRemote && (
                   <Button
                     variant="default"
                     leftSection={<IconSync size={14} />}
@@ -317,9 +326,9 @@ export function ExportPreviewPanel({
                 )}
                 <Button
                   disabled={disabled || (encrypt && !isValidRecipient(recipient))}
-                  onClick={onSave}
+                  onClick={staleReason ? onRefreshPreview : onSave}
                 >
-                  {encrypt ? t("Save encrypted bundle") : t("Save bundle")}
+                  {staleReason ? t("Refresh preview") : encrypt ? t("Save encrypted bundle") : t("Save bundle")}
                 </Button>
               </>
             )}

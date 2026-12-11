@@ -87,6 +87,7 @@ export interface ExportPreview {
   dependencies?: DependencyChecklist | null;
   plan_id: string;
   files: string[];
+  file_fingerprints?: Record<string, [string, number, number]>;
   project: string | null;
   project_head?: string | null;
   project_branch?: string | null;
@@ -350,6 +351,13 @@ export interface AutoSyncConflict {
   category: string;
   relative_path: string;
   reason: string;
+  local_missing?: boolean;
+}
+
+export interface SyncPullIssue {
+  device_id: string;
+  relative_path?: string | null;
+  reason: string;
 }
 
 export interface ProgressCount {
@@ -401,6 +409,7 @@ export interface AutoSyncStatusSnapshot {
 }
 
 export interface AutoSyncReport {
+  recording_error?: string | null;
   timestamp: number;
   direction: "both" | "push" | "pull";
   device_id: string;
@@ -412,6 +421,7 @@ export interface AutoSyncReport {
   pulled_new: number;
   pulled_updated: number;
   pulled_skipped: number;
+  pull_issues?: SyncPullIssue[];
   conflicts: AutoSyncConflict[];
   backup_directory?: string | null;
   hooks_ran: HookRunRecord[];
@@ -430,6 +440,7 @@ export interface AutoSyncHistoryEntry {
   pulled_new: number;
   pulled_updated: number;
   pulled_skipped: number;
+  pull_issues?: SyncPullIssue[];
   conflicts: AutoSyncConflict[];
   backup_directory?: string | null;
   error?: string | null;

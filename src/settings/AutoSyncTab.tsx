@@ -178,13 +178,6 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
     } else {
       setPendingConflicts(report.conflicts);
     }
-    if (report.conflicts.length > 0) {
-      setStatus({
-        text: t("Auto-sync finished with {0} conflicts (local files preserved).", report.conflicts.length),
-        error: true,
-      });
-      return;
-    }
     const base = t(
       "Pushed +{0} ~{1} -{2}, pulled +{3} ~{4}.",
       report.pushed_added,
@@ -196,7 +189,15 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
     const pending = report.pending_removals
       ? t("{0} remote removals pending confirmation.", report.pending_removals)
       : undefined;
-    setStatus({ text: [base, pending, suffix].filter(Boolean).join(" ") });
+    const conflicts = report.conflicts.length
+      ? t("Auto-sync finished with {0} conflicts (local files preserved).", report.conflicts.length)
+      : undefined;
+    const incoming = report.pull_issues?.length ? t("{0} incoming items need attention", report.pull_issues.length) : undefined;
+    const recording = report.recording_error?.split("\n").map(errorText).join(" ");
+    setStatus({
+      text: [base, pending, conflicts, incoming, recording, suffix].filter(Boolean).join(" "),
+      error: Boolean(conflicts || incoming || recording),
+    });
   }
 
   async function save() {
@@ -372,8 +373,8 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
       setPendingConflicts(res.remaining_conflicts);
       setStatus({
         text: resolution === "use_remote"
-          ? t("Applied remote copy for {0} (local copy backed up).", conflict.relative_path)
-          : t("Kept local copy for {0}.", conflict.relative_path),
+          ? t(res.backup_path ? "Applied remote copy for {0} (local copy backed up)." : "Restored remote copy for {0}.", conflict.relative_path)
+          : t(conflict.local_missing ? "Kept {0} deleted on this device." : "Kept local copy for {0}.", conflict.relative_path),
       });
     } catch (error) {
       setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });

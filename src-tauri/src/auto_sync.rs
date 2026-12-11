@@ -210,6 +210,8 @@ struct LocalSyncState {
     applied_local_hashes: BTreeMap<String, String>,
     #[serde(default)]
     pending_conflicts: Vec<SyncConflict>,
+    #[serde(default)]
+    kept_local_deletions: BTreeMap<String, String>,
     last_sync_at: Option<u64>,
     last_error: Option<String>,
 }
@@ -220,6 +222,15 @@ pub struct SyncConflict {
     pub agent: Agent,
     pub category: String,
     pub relative_path: String,
+    pub reason: String,
+    #[serde(default)]
+    pub local_missing: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SyncPullIssue {
+    pub device_id: String,
+    pub relative_path: Option<String>,
     pub reason: String,
 }
 
@@ -250,6 +261,8 @@ pub struct AutoSyncHistoryEntry {
     pub pulled_new: usize,
     pub pulled_updated: usize,
     pub pulled_skipped: usize,
+    #[serde(default)]
+    pub pull_issues: Vec<SyncPullIssue>,
     pub conflicts: Vec<SyncConflict>,
     pub backup_directory: Option<PathBuf>,
     #[serde(default)]
@@ -584,7 +597,7 @@ fn inspect_auto_sync_snapshot(
 ) -> Result<AutoSyncStatusSnapshot, String> {
     let configured = config.has_destination();
     let sync_cfg_path = config_path(home);
-    let state = load_state(&state_path(&sync_cfg_path));
+    let state = read_state(&state_path(&sync_cfg_path))?;
     let mut source_cache = SourceCache::load(&sync_cfg_path);
     let device_id = sanitize_device_id(&config.device_id);
     let encrypt_recipient = config
@@ -769,9 +782,13 @@ pub struct AutoSyncReport {
     pub pulled_new: usize,
     pub pulled_updated: usize,
     pub pulled_skipped: usize,
+    #[serde(default)]
+    pub pull_issues: Vec<SyncPullIssue>,
     pub conflicts: Vec<SyncConflict>,
     pub backup_directory: Option<PathBuf>,
     pub hooks_ran: Vec<HookRunRecord>,
+    #[serde(default)]
+    pub recording_error: Option<String>,
 }
 
 pub fn config_path(home: &Path) -> PathBuf {
@@ -811,23 +828,61 @@ pub fn load_history(home: &Path, limit: usize) -> Vec<AutoSyncHistoryEntry> {
     entries
 }
 
-pub fn pending_conflicts(home: &Path) -> Vec<SyncConflict> {
+pub fn pending_conflicts(home: &Path) -> Result<Vec<SyncConflict>, String> {
     let state_file = state_path(&config_path(home));
-    load_state(&state_file).pending_conflicts
+    Ok(read_state(&state_file)?.pending_conflicts)
 }
 
-fn append_history(history_file: &Path, entry: &AutoSyncHistoryEntry) {
-    if let Some(parent) = history_file.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(line) = serde_json::to_string(entry) {
-        if let Ok(mut file) = OpenOptions::new()
+fn append_history(history_file: &Path, entry: &AutoSyncHistoryEntry) -> Result<(), String> {
+    let write = || -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(parent) = history_file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut line = serde_json::to_vec(entry)?;
+        line.push(b'\n');
+        let mut file = OpenOptions::new()
             .create(true)
             .append(true)
-            .open(history_file)
-        {
-            let _ = writeln!(file, "{line}");
-        }
+            .open(history_file)?;
+        file.write_all(&line)?;
+        file.sync_data()?;
+        Ok(())
+    };
+    write().map_err(|error| format!("Could not record sync history: {error}"))
+}
+
+fn finish_sync_report(
+    config_file: &Path,
+    state: &mut LocalSyncState,
+    report: &mut AutoSyncReport,
+    trigger: SyncTrigger,
+) {
+    state.last_sync_at = Some(report.timestamp);
+    state.last_error = None;
+    report.recording_error = save_state(&state_path(config_file), state).err();
+    let history = AutoSyncHistoryEntry {
+        timestamp: report.timestamp,
+        trigger,
+        direction: report.direction,
+        device_id: report.device_id.clone(),
+        pushed_added: report.pushed_added,
+        pushed_updated: report.pushed_updated,
+        pushed_removed: report.pushed_removed,
+        pending_removals: report.pending_removals,
+        pushed_unchanged: report.pushed_unchanged,
+        pulled_new: report.pulled_new,
+        pulled_updated: report.pulled_updated,
+        pulled_skipped: report.pulled_skipped,
+        pull_issues: report.pull_issues.clone(),
+        conflicts: report.conflicts.clone(),
+        backup_directory: report.backup_directory.clone(),
+        error: report.recording_error.clone(),
+    };
+    if let Err(error) = append_history(&history_path(config_file), &history) {
+        report.recording_error = Some(match &report.recording_error {
+            Some(prior) => format!("{prior}\n{error}"),
+            None => error,
+        });
     }
 }
 
@@ -959,20 +1014,20 @@ pub fn save_config(home: &Path, config: &AutoSyncConfig) -> Result<(), String> {
     fs::write(&path, text).map_err(|error| format!("Could not write sync config: {error}"))
 }
 
-fn load_state(path: &Path) -> LocalSyncState {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+fn read_state(path: &Path) -> Result<LocalSyncState, String> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|error| format!("Could not read sync state: {error}")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(LocalSyncState::default()),
+        Err(error) => Err(format!("Could not read sync state: {error}")),
+    }
 }
 
-fn save_state(path: &Path, state: &LocalSyncState) {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(text) = serde_json::to_string_pretty(state) {
-        let _ = fs::write(path, text);
-    }
+fn save_state(path: &Path, state: &LocalSyncState) -> Result<(), String> {
+    serde_json::to_vec_pretty(state)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| atomic_write(path, &bytes))
+        .map_err(|error| format!("Could not save sync state: {error}"))
 }
 
 fn unix_now() -> u64 {
@@ -1868,7 +1923,6 @@ pub fn push_selection_with_controls(
     let timestamp = unix_now();
     let sync_cfg_path = config_path(home);
     let state_file = state_path(&sync_cfg_path);
-    let mut state = load_state(&state_file);
     let device_id = sanitize_device_id(&config.device_id);
 
     on_progress(AutoSyncProgress {
@@ -1893,6 +1947,7 @@ pub fn push_selection_with_controls(
         ..Default::default()
     });
     let (sync_root, _lock) = open_sync_transport(home, &config.transport, cancel)?;
+    let mut state = read_state(&state_file)?;
     let devices_dir = sync_root.join("devices");
     fs::create_dir_all(&devices_dir)
         .map_err(|error| format!("Could not initialize devices directory: {error}"))?;
@@ -1917,9 +1972,11 @@ pub fn push_selection_with_controls(
         pulled_new: 0,
         pulled_updated: 0,
         pulled_skipped: 0,
+        pull_issues: Vec::new(),
         conflicts: Vec::new(),
         backup_directory: None,
         hooks_ran: Vec::new(),
+        recording_error: None,
     };
 
     let total_local = selected_files.len();
@@ -2153,29 +2210,7 @@ pub fn push_selection_with_controls(
         }
     }
 
-    state.last_sync_at = Some(timestamp);
-    state.last_error = None;
-    save_state(&state_file, &state);
-    append_history(
-        &history_path(&sync_cfg_path),
-        &AutoSyncHistoryEntry {
-            timestamp: report.timestamp,
-            trigger: SyncTrigger::Manual,
-            direction: report.direction,
-            device_id: report.device_id.clone(),
-            pushed_added: report.pushed_added,
-            pushed_updated: report.pushed_updated,
-            pushed_removed: 0,
-            pending_removals: 0,
-            pushed_unchanged: report.pushed_unchanged,
-            pulled_new: 0,
-            pulled_updated: 0,
-            pulled_skipped: 0,
-            conflicts: Vec::new(),
-            backup_directory: None,
-            error: None,
-        },
-    );
+    finish_sync_report(&sync_cfg_path, &mut state, &mut report, SyncTrigger::Manual);
     Ok(report)
 }
 
@@ -2468,7 +2503,6 @@ fn run_sync(
     let hooks_cfg = hooks::config_path(home);
     let sync_cfg_path = config_path(home);
     let state_file = state_path(&sync_cfg_path);
-    let mut state = load_state(&state_file);
     let mut hooks_ran = Vec::new();
     let device_id = sanitize_device_id(&config.device_id);
 
@@ -2478,6 +2512,7 @@ fn run_sync(
     });
 
     let (sync_root, _lock) = open_sync_transport(home, &config.transport, cancel)?;
+    let mut state = read_state(&state_file)?;
     let mut source_cache = SourceCache::load(&sync_cfg_path);
     let devices_dir = sync_root.join("devices");
     fs::create_dir_all(&devices_dir)
@@ -2495,9 +2530,11 @@ fn run_sync(
         pulled_new: 0,
         pulled_updated: 0,
         pulled_skipped: 0,
+        pull_issues: Vec::new(),
         conflicts: Vec::new(),
         backup_directory: None,
         hooks_ran: Vec::new(),
+        recording_error: None,
     };
 
     // 1. Push local changes into devices/<self>/ (file-level incremental)
@@ -2905,8 +2942,6 @@ fn run_sync(
         hooks_ran.extend(hooks::run_hooks(&hooks_cfg, HookEvent::PreSync, &pre_ctx)?);
 
         let backup_dir = default_backup_root(home).join(format!("auto-sync-{timestamp}"));
-        let mut created_backup = false;
-
         for entry in fs::read_dir(&devices_dir)
             .map_err(|error| format!("Could not read devices directory: {error}"))?
         {
@@ -2919,11 +2954,22 @@ fn run_sync(
                 continue;
             }
             let index_file = entry.path().join("index.json");
-            let Ok(index_text) = fs::read_to_string(&index_file) else {
-                continue;
-            };
-            let Ok(remote_index) = serde_json::from_str::<DeviceIndex>(&index_text) else {
-                continue;
+            let remote_index = fs::read(&index_file)
+                .map_err(|error| format!("Could not read remote sync index: {error}"))
+                .and_then(|bytes| {
+                    serde_json::from_slice::<DeviceIndex>(&bytes)
+                        .map_err(|error| format!("Could not read remote sync index: {error}"))
+                });
+            let remote_index = match remote_index {
+                Ok(index) => index,
+                Err(reason) => {
+                    report.pull_issues.push(SyncPullIssue {
+                        device_id: remote_device,
+                        relative_path: None,
+                        reason,
+                    });
+                    continue;
+                }
             };
             let mappings = build_path_mappings(config, remote_index.home_dir.as_deref(), home);
 
@@ -2934,140 +2980,177 @@ fn run_sync(
                 if !config.agents.contains(&file_entry.agent) {
                     continue;
                 }
-                let state_key = format!("{remote_device}:{key}");
-                if state.applied.get(&state_key).map(String::as_str)
-                    == Some(file_entry.source_sha256.as_str())
-                {
-                    report.pulled_skipped += 1;
-                    continue;
-                }
-
-                let Some(plain_bytes) = mirror_file::read(
-                    &entry.path(),
-                    &file_entry,
-                    config.identity.as_deref(),
-                    cancel,
-                )?
-                else {
-                    continue;
-                };
-
-                let is_session = file_entry.category == "sessions";
-                let (remote_decoded_session, bytes_to_write) = if is_session {
-                    if let Some(decoded) =
-                        decode_session_bytes(&file_entry.relative_path, &plain_bytes)
-                    {
-                        let (remapped, changed) = remap_session_jsonl(&decoded, &mappings);
-                        let encoded = if changed {
-                            encode_session_bytes(&file_entry.relative_path, &remapped)?
+                let receive = (|| -> Result<(), String> {
+                    let state_key = format!("{remote_device}:{key}");
+                    let dest_path = local_destination_path(
+                        &roots,
+                        file_entry.agent,
+                        &file_entry.category,
+                        &file_entry.relative_path,
+                        &mappings,
+                    )?;
+                    let exists = dest_path.try_exists().map_err(|error| {
+                        format!(
+                            "Could not inspect local file {}: {error}",
+                            dest_path.display()
+                        )
+                    })?;
+                    if !exists && state.applied.contains_key(&state_key) {
+                        if state.kept_local_deletions.get(&state_key)
+                            == Some(&file_entry.source_sha256)
+                        {
+                            report.pulled_skipped += 1;
                         } else {
-                            plain_bytes
-                        };
-                        (Some(remapped), encoded)
+                            report.conflicts.push(SyncConflict {
+                            device_id: remote_device.clone(),
+                            agent: file_entry.agent,
+                            category: file_entry.category.clone(),
+                            relative_path: file_entry.relative_path.clone(),
+                            reason: "The local copy is missing. Choose whether to restore it from the remote copy.".into(),
+                            local_missing: true,
+                        });
+                        }
+                        return Ok(());
+                    }
+                    state.kept_local_deletions.remove(&state_key);
+                    if state.applied.get(&state_key) == Some(&file_entry.source_sha256) {
+                        report.pulled_skipped += 1;
+                        return Ok(());
+                    }
+
+                    let plain_bytes = mirror_file::read(
+                        &entry.path(),
+                        &file_entry,
+                        config.identity.as_deref(),
+                        cancel,
+                    )?
+                    .ok_or("The remote copy has not arrived. Try syncing again.")?;
+
+                    let is_session = file_entry.category == "sessions";
+                    let (remote_decoded_session, bytes_to_write) = if is_session {
+                        if let Some(decoded) =
+                            decode_session_bytes(&file_entry.relative_path, &plain_bytes)
+                        {
+                            let (remapped, changed) = remap_session_jsonl(&decoded, &mappings);
+                            let encoded = if changed {
+                                encode_session_bytes(&file_entry.relative_path, &remapped)?
+                            } else {
+                                plain_bytes
+                            };
+                            (Some(remapped), encoded)
+                        } else {
+                            (None, plain_bytes)
+                        }
                     } else {
                         (None, plain_bytes)
+                    };
+
+                    if !exists {
+                        if config.auto_merge {
+                            atomic_write(&dest_path, &bytes_to_write)?;
+                            state
+                                .applied_local_hashes
+                                .insert(state_key.clone(), sha256_hex(&bytes_to_write));
+                            state
+                                .applied
+                                .insert(state_key, file_entry.source_sha256.clone());
+                            report.pulled_new += 1;
+                        } else {
+                            report.pulled_skipped += 1;
+                        }
+                        return Ok(());
                     }
-                } else {
-                    (None, plain_bytes)
-                };
 
-                let dest_path = local_destination_path(
-                    &roots,
-                    file_entry.agent,
-                    &file_entry.category,
-                    &file_entry.relative_path,
-                    &mappings,
-                )?;
+                    let local_bytes = fs::read(&dest_path).map_err(|error| {
+                        format!("Could not read local file {}: {error}", dest_path.display())
+                    })?;
+                    if local_bytes == bytes_to_write {
+                        state
+                            .applied_local_hashes
+                            .insert(state_key.clone(), sha256_hex(&local_bytes));
+                        state
+                            .applied
+                            .insert(state_key, file_entry.source_sha256.clone());
+                        report.pulled_skipped += 1;
+                        return Ok(());
+                    }
 
-                if !dest_path.exists() {
-                    if config.auto_merge {
+                    let local_hash = sha256_hex(&local_bytes);
+                    let (same_decoded, fast_forward, target_ahead) =
+                        if let Some(remote_plain) = remote_decoded_session.as_deref() {
+                            if let Some(local_plain) =
+                                decode_session_bytes(&file_entry.relative_path, &local_bytes)
+                            {
+                                (
+                                    local_plain == remote_plain,
+                                    remote_plain.starts_with(&local_plain),
+                                    local_plain.starts_with(remote_plain),
+                                )
+                            } else {
+                                (false, false, false)
+                            }
+                        } else {
+                            (false, false, false)
+                        };
+
+                    if same_decoded || target_ahead {
+                        // Local session matches decoded content or already has strictly more turns; keep local safely.
+                        state
+                            .applied_local_hashes
+                            .insert(state_key.clone(), local_hash);
+                        state
+                            .applied
+                            .insert(state_key, file_entry.source_sha256.clone());
+                        report.pulled_skipped += 1;
+                        return Ok(());
+                    }
+
+                    let clean_base = state.applied.get(&state_key).map(String::as_str)
+                        == Some(local_hash.as_str())
+                        || state
+                            .applied_local_hashes
+                            .get(&state_key)
+                            .map(String::as_str)
+                            == Some(local_hash.as_str());
+
+                    if (fast_forward || clean_base) && config.auto_merge {
+                        backup_file(&backup_dir, &key, &dest_path)?;
+                        report.backup_directory = Some(backup_dir.clone());
                         atomic_write(&dest_path, &bytes_to_write)?;
                         state
                             .applied_local_hashes
                             .insert(state_key.clone(), sha256_hex(&bytes_to_write));
-                        state.applied.insert(state_key, file_entry.source_sha256);
-                        report.pulled_new += 1;
+                        state
+                            .applied
+                            .insert(state_key, file_entry.source_sha256.clone());
+                        report.pulled_updated += 1;
                     } else {
-                        report.pulled_skipped += 1;
+                        report.conflicts.push(SyncConflict {
+                            device_id: remote_device.clone(),
+                            agent: file_entry.agent,
+                            category: file_entry.category.clone(),
+                            relative_path: file_entry.relative_path.clone(),
+                            local_missing: false,
+                            reason: if is_session {
+                                "Session diverged on both devices; local copy was preserved.".into()
+                            } else {
+                                "File changed on both devices; local copy was preserved.".into()
+                            },
+                        });
                     }
-                    continue;
-                }
-
-                let local_bytes = fs::read(&dest_path).map_err(|error| {
-                    format!("Could not read local file {}: {error}", dest_path.display())
-                })?;
-                if local_bytes == bytes_to_write {
-                    state
-                        .applied_local_hashes
-                        .insert(state_key.clone(), sha256_hex(&local_bytes));
-                    state.applied.insert(state_key, file_entry.source_sha256);
-                    report.pulled_skipped += 1;
-                    continue;
-                }
-
-                let local_hash = sha256_hex(&local_bytes);
-                let (same_decoded, fast_forward, target_ahead) =
-                    if let Some(remote_plain) = remote_decoded_session.as_deref() {
-                        if let Some(local_plain) =
-                            decode_session_bytes(&file_entry.relative_path, &local_bytes)
-                        {
-                            (
-                                local_plain == remote_plain,
-                                remote_plain.starts_with(&local_plain),
-                                local_plain.starts_with(remote_plain),
-                            )
-                        } else {
-                            (false, false, false)
-                        }
-                    } else {
-                        (false, false, false)
-                    };
-
-                if same_decoded || target_ahead {
-                    // Local session matches decoded content or already has strictly more turns; keep local safely.
-                    state
-                        .applied_local_hashes
-                        .insert(state_key.clone(), local_hash);
-                    state.applied.insert(state_key, file_entry.source_sha256);
-                    report.pulled_skipped += 1;
-                    continue;
-                }
-
-                let clean_base = state.applied.get(&state_key).map(String::as_str)
-                    == Some(local_hash.as_str())
-                    || state
-                        .applied_local_hashes
-                        .get(&state_key)
-                        .map(String::as_str)
-                        == Some(local_hash.as_str());
-
-                if (fast_forward || clean_base) && config.auto_merge {
-                    backup_file(&backup_dir, &key, &dest_path)?;
-                    created_backup = true;
-                    atomic_write(&dest_path, &bytes_to_write)?;
-                    state
-                        .applied_local_hashes
-                        .insert(state_key.clone(), sha256_hex(&bytes_to_write));
-                    state.applied.insert(state_key, file_entry.source_sha256);
-                    report.pulled_updated += 1;
-                } else {
-                    report.conflicts.push(SyncConflict {
+                    Ok(())
+                })();
+                if let Err(reason) = receive {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(reason);
+                    }
+                    report.pull_issues.push(SyncPullIssue {
                         device_id: remote_device.clone(),
-                        agent: file_entry.agent,
-                        category: file_entry.category,
-                        relative_path: file_entry.relative_path,
-                        reason: if is_session {
-                            "Session diverged on both devices; local copy was preserved.".into()
-                        } else {
-                            "File changed on both devices; local copy was preserved.".into()
-                        },
+                        relative_path: Some(file_entry.relative_path),
+                        reason,
                     });
                 }
             }
-        }
-
-        if created_backup {
-            report.backup_directory = Some(backup_dir);
         }
 
         if !report.conflicts.is_empty() {
@@ -3104,31 +3187,24 @@ fn run_sync(
     }
 
     if direction == SyncDirection::Both || direction == SyncDirection::Pull {
+        report.conflicts.extend(
+            state
+                .pending_conflicts
+                .iter()
+                .filter(|conflict| {
+                    report.pull_issues.iter().any(|issue| {
+                        issue.device_id == conflict.device_id
+                            && issue
+                                .relative_path
+                                .as_ref()
+                                .is_none_or(|path| path == &conflict.relative_path)
+                    })
+                })
+                .cloned(),
+        );
         state.pending_conflicts = report.conflicts.clone();
     }
-    state.last_sync_at = Some(timestamp);
-    state.last_error = None;
-    save_state(&state_file, &state);
-    append_history(
-        &history_path(&sync_cfg_path),
-        &AutoSyncHistoryEntry {
-            timestamp: report.timestamp,
-            trigger,
-            direction: report.direction,
-            device_id: report.device_id.clone(),
-            pushed_added: report.pushed_added,
-            pushed_updated: report.pushed_updated,
-            pushed_removed: report.pushed_removed,
-            pending_removals: report.pending_removals,
-            pushed_unchanged: report.pushed_unchanged,
-            pulled_new: report.pulled_new,
-            pulled_updated: report.pulled_updated,
-            pulled_skipped: report.pulled_skipped,
-            conflicts: report.conflicts.clone(),
-            backup_directory: report.backup_directory.clone(),
-            error: None,
-        },
-    );
+    finish_sync_report(&sync_cfg_path, &mut state, &mut report, trigger);
     report.hooks_ran = hooks_ran;
     Ok(report)
 }
@@ -3250,9 +3326,9 @@ pub fn resolve_conflict(
 ) -> Result<ConflictResolveResult, String> {
     let sync_cfg_path = config_path(home);
     let state_file = state_path(&sync_cfg_path);
-    let mut state = load_state(&state_file);
 
     let (sync_root, _lock) = open_sync_transport(home, &config.transport, &AtomicBool::new(false))?;
+    let mut state = read_state(&state_file)?;
     let remote_device_dir = sync_root
         .join("devices")
         .join(sanitize_device_id(remote_device_id));
@@ -3306,10 +3382,28 @@ pub fn resolve_conflict(
 
     if let Some(hash) = written_hash {
         state.applied_local_hashes.insert(state_key.clone(), hash);
-    } else if let Ok(local_bytes) = fs::read(&dest_path) {
-        state
-            .applied_local_hashes
-            .insert(state_key.clone(), sha256_hex(&local_bytes));
+        state.kept_local_deletions.remove(&state_key);
+    } else {
+        match fs::read(&dest_path) {
+            Ok(local_bytes) => {
+                state.kept_local_deletions.remove(&state_key);
+                state
+                    .applied_local_hashes
+                    .insert(state_key.clone(), sha256_hex(&local_bytes));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                state.applied_local_hashes.remove(&state_key);
+                state
+                    .kept_local_deletions
+                    .insert(state_key.clone(), entry.source_sha256.clone());
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Could not read local file {}: {error}",
+                    dest_path.display()
+                ))
+            }
+        }
     }
     state.applied.insert(state_key, entry.source_sha256.clone());
     state.pending_conflicts.retain(|item| {
@@ -3319,7 +3413,7 @@ pub fn resolve_conflict(
             && item.relative_path == relative_path)
     });
     let remaining = state.pending_conflicts.clone();
-    save_state(&state_file, &state);
+    save_state(&state_file, &state)?;
 
     Ok(ConflictResolveResult {
         resolved: true,
@@ -4074,6 +4168,58 @@ mod tests {
     }
 
     #[test]
+    fn reports_state_save_failure_after_receiving_a_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let sender = temp.path().join("sender");
+        let receiver = temp.path().join("receiver");
+        let source = sender.join(".codex/AGENTS.md");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, "synthetic guidance").unwrap();
+        let sender_config = AutoSyncConfig {
+            transport: SyncTransport::Folder {
+                path: temp.path().join("shared"),
+            },
+            device_id: "sender".into(),
+            agents: vec![Agent::Codex],
+            ..AutoSyncConfig::default_for_home(&sender)
+        };
+        run_auto_sync(
+            &sender,
+            Roots::new(&sender),
+            &sender_config,
+            SyncDirection::Push,
+        )
+        .unwrap();
+        let receiver_config = AutoSyncConfig {
+            device_id: "receiver".into(),
+            ..sender_config
+        };
+        let state_file = state_path(&config_path(&receiver));
+        let report = run_auto_sync_with_controls(
+            &receiver,
+            Roots::new(&receiver),
+            &receiver_config,
+            SyncDirection::Pull,
+            &AtomicBool::new(false),
+            &mut |progress| {
+                if progress.stage == "pulling" {
+                    fs::create_dir_all(&state_file).unwrap();
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(report.pulled_new, 1);
+        assert!(receiver.join(".codex/AGENTS.md").is_file());
+        let error = report.recording_error.unwrap();
+        assert!(error.contains("Could not save sync state"));
+        assert_eq!(
+            load_history(&receiver, 1)[0].error.as_deref(),
+            Some(error.as_str())
+        );
+        assert!(state_file.is_dir());
+    }
+
+    #[test]
     fn large_encrypted_sync_file_round_trips_through_git_parts() {
         let dir = tempfile::tempdir().unwrap();
         let bare = dir.path().join("remote.git");
@@ -4382,7 +4528,7 @@ mod tests {
         let pull =
             run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
         assert_eq!(pull.conflicts.len(), 1);
-        assert_eq!(pending_conflicts(&home_b).len(), 1);
+        assert_eq!(pending_conflicts(&home_b).unwrap().len(), 1);
         assert_eq!(load_history(&home_b, 10).len(), 1);
 
         // Resolve by taking remote: backs up local and overwrites with A's file.

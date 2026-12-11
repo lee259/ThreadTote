@@ -35,6 +35,7 @@ interface AutoSyncWorkbenchProps {
   scanning: boolean;
   onScan: () => void;
   onPreviewItem: Desktop["previewItem"];
+  onOpenSyncSettings: () => void;
   onNotify?: (text: string, error?: boolean) => void;
 }
 
@@ -89,6 +90,7 @@ export function AutoSyncWorkbench({
   onScan,
   onPreviewItem,
   onNotify,
+  onOpenSyncSettings,
 }: AutoSyncWorkbenchProps) {
   const { t, errorText } = useLanguage();
   const [config, setConfig] = useState<AutoSyncConfig | null>(cachedSyncState.config);
@@ -502,19 +504,31 @@ export function AutoSyncWorkbench({
   const webUrl = config?.transport.kind === "git" ? gitWebUrl(config.transport.repo_url) : null;
   const report = outcome?.kind === "complete" ? outcome.report : undefined;
   const conflicts = report?.conflicts ?? [];
+  const pullIssues = report?.pull_issues ?? [];
+  const needsAttention = Boolean(report?.recording_error || pullIssues.length);
   const isFolder = config?.transport.kind === "folder";
   const confirmedPushes = isFolder ? undefined : liveSyncedKeys.size;
   const result = report ? <WorkbenchTask
-    label={conflicts.length ? t("Sync completed with conflicts") : t("Sync complete")}
-    tone={conflicts.length ? "warning" : "success"}
+    label={needsAttention ? t("Sync needs attention") : conflicts.length ? t("Sync completed with conflicts") : t("Sync complete")}
+    tone={needsAttention || conflicts.length ? "warning" : "success"}
     meta={[
       t(config?.transport.kind === "folder" ? "Written to sync folder: {0}" : "Pushed: {0}", report.pushed_added + report.pushed_updated),
       t(config?.transport.kind === "folder" ? "Removed from sync folder: {0}" : "Removed: {0}", report.pushed_removed),
       t("Pulled: {0}", report.pulled_new + report.pulled_updated),
       t("Conflicts: {0}", conflicts.length),
-    ].join(" · ")}
-    detail={(conflicts.length > 0 || report.backup_directory) ? <>
-      {conflicts.map(item => <div key={item.device_id + ":" + item.relative_path}><code>{item.relative_path}</code> · {errorText(item.reason)}</div>)}
+      pullIssues.length ? t("{0} incoming items need attention", pullIssues.length) : undefined,
+      report.recording_error ? t("Sync records could not be saved") : undefined,
+    ].filter(Boolean).join(" · ")}
+    detail={(needsAttention || conflicts.length > 0 || report.backup_directory) ? <>
+      {report.recording_error?.split("\n").map(error => <div key={error}>{errorText(error)}</div>)}
+      {pullIssues.map(issue => <div key={JSON.stringify([issue.device_id, issue.relative_path, issue.reason])}>
+        <code>{issue.device_id}{issue.relative_path ? ` · ${issue.relative_path}` : ""}</code> · {errorText(issue.reason)}
+      </div>)}
+      {pullIssues.length > 0 && <div>{t("Check the sync destination, then run Sync now again.")}</div>}
+      {conflicts.map(item => <div key={JSON.stringify([item.device_id, item.agent, item.category, item.relative_path])}><code>{item.relative_path}</code> · {errorText(item.reason)}</div>)}
+      {conflicts.length > 0 && <Button size="compact-xs" variant="subtle" onClick={onOpenSyncSettings}>
+        {t("Review conflicts in Settings")}
+      </Button>}
       {report.backup_directory && <code>{report.backup_directory}</code>}
     </> : undefined}
   /> : outcome && outcome.kind !== "complete" ? <WorkbenchTask

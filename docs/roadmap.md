@@ -6,9 +6,11 @@ ThreadTote's immediate goal is to let people pick up an in-progress Codex projec
 
 ## Current status
 
-The desktop app and CLI share migration code and can restore selected sessions, multiple Git workspaces, attachments, and knowledge files to an isolated directory. They also support local memory and selected portable settings. The ThreadTote skill can call the CLI, which can hand a local bundle to the macOS app. Manual one-way session updates support previews, preserve conflicts, and back up sessions before fast-forwarding.
+The desktop app and CLI share a Rust core. ThreadTote can restore selected Codex and Claude Code sessions, Git workspaces, memories, and portable settings from one bundle. Daily file sync uses a private Git repository or a shared folder, with optional per-file encryption. Bundle-based session sync remains available for existing Codex restore directories.
 
-The table below describes the source tree. The [public v0.3.0 preview](https://github.com/lee259/threadtote/releases/tag/v0.3.0) has a separate release scope. Isolated tests on one Mac resumed sessions with the actual model service after restoring to a new directory and after linking an existing checkout. First sign-in on a separate device remains unverified. The historical review and test records use baseline `2ac8698`.
+The [v0.4.15 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.15) is the download linked from the README. The source tree has CI coverage for incremental pushes from the installed Windows app. The current sync changes add synthetic two-profile checks for delayed incoming files, local deletion decisions, and sync record write failures. These checks verify file delivery and reporting. The next native migration check is to restore a bundle from macOS on an independent Windows receiver, sign in there, and append a turn to the original session in each agent.
+
+The historical reviews below retain their original baseline and verification scope.
 
 ## Codex coverage
 

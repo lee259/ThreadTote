@@ -38,6 +38,8 @@ export interface ExportViewProps {
   encrypt: boolean;
   recipient: string;
   exportPreview?: { selections: Selection[]; plan: ExportPreview };
+  stalePreviewReason?: string;
+  changedPreviewPaths?: string[];
   savedPath?: string;
   savedBytes?: number;
   exportHeading: RefObject<HTMLHeadingElement | null>;

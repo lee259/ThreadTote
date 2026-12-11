@@ -931,16 +931,23 @@ describe("桌面迁移", () => {
   it("保存因计划过期而失败时，保留范围并重新生成计划", async () => {
     const user = userEvent.setup();
     const plan = { files: [], project: null, project_tracked_files: [], project_tracked_changes: [] };
-    api.previewExport.mockResolvedValueOnce({ ...plan, plan_id: "old" })
-      .mockResolvedValueOnce({ ...plan, plan_id: "fresh" });
-    api.saveExport.mockRejectedValueOnce("Plan expired").mockResolvedValueOnce({ bundle: "/tmp/fresh.zip" });
+    const path = "shared/skills/keep-skill/SKILL.md";
+    api.previewExport.mockResolvedValueOnce({ ...plan, plan_id: "old", file_fingerprints: { [path]: ["before", 12, 0] } })
+      .mockResolvedValueOnce({ ...plan, plan_id: "fresh", file_fingerprints: { [path]: ["after", 15, 0] } });
+    api.saveExport.mockRejectedValueOnce("The export inputs changed. Refresh the preview.")
+      .mockResolvedValueOnce({ bundle: "/tmp/fresh.zip" });
     render(<DesktopApp />);
     const create = await screen.findByRole("button", { name: "预览迁移包" });
     await waitFor(() => expect(create).toHaveProperty("disabled", false));
     await user.click(create);
     await user.click(await screen.findByRole("button", { name: "保存迁移包" }));
-    await screen.findByText("Plan expired");
-    await previewBundle(user);
+    await screen.findByText("迁移包预览需要更新");
+    expect(screen.queryByRole("button", { name: "保存迁移包" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "重新预览" }));
+    await screen.findByText("1 个文件或工作区有变动");
+    await user.click(screen.getByRole("button", { name: "任务详情" }));
+    await screen.findByText(path);
+    await user.keyboard("{Escape}");
     await user.click(await screen.findByRole("button", { name: "保存迁移包" }));
     await screen.findByText("/tmp/fresh.zip");
     expect(api.saveExport.mock.calls.map(([selection, planId]) => [selection.skills, planId])).toEqual([
@@ -2053,6 +2060,36 @@ it("shows synced and pending items in the Sync workbench tab", async () => {
   await user.click(screen.getByRole("tab", { name: /未同步/ }));
   expect(screen.getByText("keep-skill")).toBeTruthy();
   expect(screen.queryByText("skip-skill")).toBeNull();
+});
+
+it("shows completed writes and incoming issues together in the sync result", async () => {
+  const user = userEvent.setup();
+  const existing = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: {
+    ...existing.config,
+    enabled: true,
+    transport: { kind: "folder", path: "/tmp/shared-fixture" },
+  } });
+  api.runWorkbenchSync.mockResolvedValue({
+    timestamp: 1700000000, direction: "both", device_id: "receiver",
+    pushed_added: 0, pushed_updated: 0, pushed_removed: 0, pushed_unchanged: 0,
+    pulled_new: 1, pulled_updated: 0, pulled_skipped: 0, conflicts: [], hooks_ran: [],
+    pull_issues: [{
+      device_id: "sender", relative_path: "AGENTS.md",
+      reason: "The remote copy has not arrived. Try syncing again.",
+    }],
+    recording_error: "Could not record sync history: fixture",
+  });
+
+  render(<DesktopApp />);
+  const syncButton = await screen.findByRole("button", { name: "立即同步" });
+  await user.click(syncButton);
+  await screen.findByText("同步需要处理");
+  expect(screen.getByText(/已拉取 1.*1 个接收条目待处理.*同步记录保存失败/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "任务详情" }));
+  expect(await screen.findByText(/远端副本尚未到达/)).toBeTruthy();
+  expect(screen.getByText("sender · AGENTS.md")).toBeTruthy();
+  expect(screen.getByText("无法写入同步历史：fixture")).toBeTruthy();
 });
 
 it("opens cross-workspace pending files and sync history from the Sync footer", async () => {

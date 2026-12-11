@@ -6,9 +6,10 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-555?style=flat-square)](https://github.com/lee259/ThreadTote/releases/latest)
 
-**在多台电脑之间，本地加密同步与迁移你的 Codex / Claude Code 工作环境。**
+**换台电脑，接着做手上的 Codex 或 Claude Code 任务。**
 
-公司在 Mac 上写到一半的任务，回家换台电脑接着原会话继续做。ThreadTote 可以把会话、Git 工作区（含未提交改动）、Skills、记忆、规则和 MCP/插件清单统一打包搬家，或通过你自己的 **私有 Git 仓库 / 共享目录（iCloud、Syncthing、NAS）** 逐文件增量自动同步——支持 `age` 端到端加密，全程不经过任何第三方云服务。
+- **换一台新电脑。** 把会话、Git 工作区和未提交改动、Skills、记忆一起打包，到新电脑恢复并续接原会话。[桌面搬家步骤](#桌面端快速上手)
+- **每天在两台电脑之间切换。** 把会话、Skills 和设置增量同步到你选的私有 Git 仓库或共享目录。同步副本存放在你选择的位置，可开启逐文件 `age` 加密。[配置双机同步](docs/user-guide.zh-CN.md#日常双机同步)
 
 **[下载 macOS 版（Apple Silicon）](https://github.com/lee259/ThreadTote/releases/download/v0.4.15/ThreadTote-0.4.15-macos-arm64.dmg)** · **[下载 Windows 版（x64）](https://github.com/lee259/ThreadTote/releases/download/v0.4.15/ThreadTote-0.4.15-windows-x64-setup.exe)** · **[全部发行版与跨平台 CLI](https://github.com/lee259/ThreadTote/releases/latest)**
 
@@ -18,7 +19,7 @@
 
 ## 核心特性
 
-- **双机私密增量自动同步（无第三方云）**：基于你自己的 **私有 Git 仓库** 或 **共享目录（iCloud / Syncthing / NAS）** 逐文件增量同步会话、记忆、规则、Plans 与配置；可选逐文件 `age` 端到端加密（未变动文件零重写），支持系统原生后台定时服务（macOS `launchd` / Windows 计划任务 / Linux `systemd`）、Codex & Claude Code 对话结束自动触发同步，以及分叉冲突保护与一键解决。
+- **双机私密增量自动同步**：基于你自己的 **私有 Git 仓库** 或 **共享目录（iCloud / Syncthing / NAS）** 逐文件增量同步会话、记忆、规则、Plans 与配置；可选逐文件 `age` 端到端加密（未变动文件零重写），支持系统原生后台定时服务（macOS `launchd` / Windows 计划任务 / Linux `systemd`）、Codex & Claude Code 对话结束自动触发同步，以及分叉冲突保护与一键解决。
 - **完整换机迁移与原会话续接**：支持活跃与归档会话（完整兼容新版 Codex `.jsonl.zst` 压缩会话）、Git 分支与暂存/未暂存改动、Skills、记忆、规则、Slash Commands、Subagents 及 MCP/插件重连清单，恢复后在新电脑直接续接原会话 ID。
 - **桌面端 + CLI + TUI + Agent Skill 四端同源**：一套 Rust 核心同时驱动原生 Tauri v2 桌面端（浅色/深色主题、中英文双语）、交互式终端 `threadtote tui`、可脚本化 JSON CLI 以及可安装的 Agent Skill。
 - **本机生命周期 Hooks**：通过 `~/.config/threadtote/hooks.toml` 在 `pre_export`、`post_export`、`pre_restore`、`post_restore`、`pre_sync`、`post_sync`、`on_conflict`、`on_error` 节点挂接自定义脚本。
@@ -91,8 +92,8 @@ threadtote auto-sync install-claude-hook
 
 两台电脑都安装 ThreadTote（搬运 Git 项目需本机已装 Git；中文界面可在 **Settings → Language** 切换）：
 
-1. **日常双机自动同步。** 打开 **设置 → 自动同步**，填入私有 Git 仓库或共享目录，点「测试连接」，按需开启系统后台定时任务或一键安装 Agent 自动触发 Hook。
-2. **离线打包搬家。** 在「导出」页勾选会话、Git 工作区、Skills 与记忆，预览后保存 `.zip` 或 `age` 加密包，到新电脑「导入」页一键恢复。
+1. **旧电脑导出。** 在「导出」页勾选会话、Git 工作区、Skills 与记忆，预览后保存 `.zip` 或 `age` 加密包。
+2. **新电脑导入。** 在「导入」页打开迁移包，预览后确认恢复。
 3. **接着上次的会话做。** 复制生成的续接命令在终端运行即可回到原对话继续推进。
 
 [macOS 首次打开说明](docs/user-guide.zh-CN.md#macos-首次打开)

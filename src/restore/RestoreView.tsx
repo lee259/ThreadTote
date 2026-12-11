@@ -298,6 +298,7 @@ export function RestoreView({
                             <div className={styles.restoreSessionMeta}>
                               <strong>{pathName(item.cwd ?? "")}</strong>
                               <span className="mono item-preview-path">{item.id}</span>
+                              {item.cwd && <span className="mono item-preview-path">{item.cwd}</span>}
                             </div>
                             <CopyCommand primary command={item.resume_command!} label={t("Copy resume command")}
                               ariaLabel={t("Copy resume command for {0}", item.id)} />

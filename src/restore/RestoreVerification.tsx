@@ -177,6 +177,7 @@ export function SessionVerificationPanel({
                     <div className={styles.restoreSessionMeta}>
                       {item.name && <strong>{item.name}</strong>}
                       <span className="mono">{t("{0} · Turns: {1}", item.id, item.turns_truncated ? `${item.turns}+` : item.turns)}</span>
+                      {item.cwd && <span className="mono item-preview-path">{item.cwd}</span>}
                     </div>
                     {item.resume_command && (
                       <CopyCommand primary command={item.resume_command} label={t("Copy resume command")} ariaLabel={t("Copy resume command for {0}", item.id)} />

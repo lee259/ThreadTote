@@ -237,7 +237,8 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         .unwrap_or_default();
     let conflicts = home
         .as_deref()
-        .map(|h| auto_sync::pending_conflicts(h).len())
+        .and_then(|h| auto_sync::pending_conflicts(h).ok())
+        .map(|items| items.len())
         .unwrap_or(0);
 
     let has_dest = config.as_ref().is_some_and(AutoSyncConfig::has_destination);
@@ -273,6 +274,9 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         "○ Auto-sync paused".to_owned()
     };
 
+    let last_run = history.first();
+    let last_error = last_error.or_else(|| last_run.and_then(|entry| entry.error.clone()));
+    let incoming = last_run.map_or(0, |entry| entry.pull_issues.len());
     let last_line = if let Some(err) = last_error {
         let short = truncate_inline(&err, 36);
         if zh {
@@ -286,7 +290,13 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         } else {
             format!("⚠ Pending conflicts: {conflicts}")
         }
-    } else if let Some(entry) = history.first() {
+    } else if incoming > 0 {
+        if zh {
+            format!("⚠ 接收待处理：{incoming} 项")
+        } else {
+            format!("⚠ Incoming items need attention: {incoming}")
+        }
+    } else if let Some(entry) = last_run {
         let when = relative_time(entry.timestamp, zh);
         let pushed = entry.pushed_added + entry.pushed_updated;
         let pulled = entry.pulled_new + entry.pulled_updated;
@@ -628,7 +638,8 @@ fn trigger_tray_sync(app: AppHandle, trigger: SyncTrigger) {
         events.finish(&result);
         match result {
             Ok(report) => {
-                app.state::<TrayState>().set_last_error(None);
+                app.state::<TrayState>()
+                    .set_last_error(report.recording_error.clone());
                 let _ = app.emit("auto-sync-completed", &report);
             }
             Err(error) if error == "Sync cancelled." => {}

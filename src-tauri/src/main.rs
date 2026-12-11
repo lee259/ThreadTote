@@ -474,7 +474,9 @@ async fn push_selection_to_remote(
     .and_then(|result| result);
     events.finish(&result);
     match &result {
-        Ok(_) => app.state::<desktop_tray::TrayState>().set_last_error(None),
+        Ok(report) => app
+            .state::<desktop_tray::TrayState>()
+            .set_last_error(report.recording_error.clone()),
         Err(error) if error == "Sync cancelled." => {}
         Err(error) => app
             .state::<desktop_tray::TrayState>()
@@ -557,7 +559,9 @@ async fn execute_auto_sync(
     .and_then(|result| result);
     events.finish(&result);
     match &result {
-        Ok(_) => app.state::<desktop_tray::TrayState>().set_last_error(None),
+        Ok(report) => app
+            .state::<desktop_tray::TrayState>()
+            .set_last_error(report.recording_error.clone()),
         Err(error) if error == "Sync cancelled." => {}
         Err(error) => app
             .state::<desktop_tray::TrayState>()
@@ -627,7 +631,7 @@ async fn test_auto_sync_connection(
 async fn get_auto_sync_history(app: AppHandle, limit: Option<usize>) -> Result<Value, String> {
     let home = app.path().home_dir().map_err(|error| error.to_string())?;
     let history = auto_sync::load_history(&home, limit.unwrap_or(20));
-    let pending_conflicts = auto_sync::pending_conflicts(&home);
+    let pending_conflicts = auto_sync::pending_conflicts(&home)?;
     Ok(serde_json::json!({
         "history": history,
         "pending_conflicts": pending_conflicts,

@@ -27,7 +27,7 @@ import {
   IconSync,
 } from "./shared/icons";
 import { desktop } from "./tauri/native";
-import type { BundleDrag, MenuAction } from "./tauri/protocol";
+import type { AutoSyncReport, BundleDrag, MenuAction } from "./tauri/protocol";
 
 const theme = createTheme({
   primaryColor: "blue",
@@ -118,7 +118,7 @@ export function App() {
     disabled,
     work,
     onEmpty: () => setView(previous => previous === "export" ? "restore" : previous),
-    notify: text => setNotice({ text }),
+    notify: (text, error) => setNotice({ text, error }),
   });
 
   const suppressFloatingStatus = ((view === "export" || view === "auto-sync") && (exportViewProps.scanning || (view === "export" && (exportViewProps.preparingPreview || exportViewProps.saving || exportViewProps.syncingRemote))))
@@ -230,9 +230,15 @@ export function App() {
     void desktop.syncMenuLanguage(language).catch(() => {});
   }, [language]);
 
-  const reportAutoSyncConflict = useEffectEvent((count: number) => {
+  const reportAutoSyncAttention = useEffectEvent((report: AutoSyncReport) => {
+    const text = [
+      report.conflicts.length ? t("Auto-sync finished with {0} conflicts (local files preserved).", report.conflicts.length) : undefined,
+      report.pull_issues?.length ? t("{0} incoming items need attention", report.pull_issues.length) : undefined,
+      report.recording_error ? t("Sync records could not be saved") : undefined,
+    ].filter(Boolean).join(" · ");
+    if (!text) return;
     setNotice({
-      text: t("Auto-sync finished with {0} conflicts (local files preserved).", count),
+      text,
       error: true,
     });
   });
@@ -255,9 +261,7 @@ export function App() {
     let active = true;
     let dispose: (() => void) | undefined;
     void desktop.onAutoSyncCompleted?.(report => {
-      if (report.conflicts.length > 0) {
-        reportAutoSyncConflict(report.conflicts.length);
-      }
+      reportAutoSyncAttention(report);
     })?.then(unlisten => {
       if (active) {
         dispose = unlisten;
@@ -625,6 +629,7 @@ export function App() {
           scanning={exportViewProps.scanning}
           onScan={exportViewProps.onScan}
           onPreviewItem={exportViewProps.onPreviewItem}
+          onOpenSyncSettings={() => openSettings("auto-sync")}
           onNotify={(text, error) => setNotice({ text, error })}
         />
 

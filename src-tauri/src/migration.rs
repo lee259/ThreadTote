@@ -56,6 +56,7 @@ const CODEX_ARCHIVE_ONLY_FORMAT: u32 = 7;
 pub enum Agent {
     #[default]
     Codex,
+    #[cfg_attr(feature = "cli", value(alias = "claude", alias = "claude_code"))]
     ClaudeCode,
 }
 
@@ -805,7 +806,7 @@ fn preview_cache_key(selected: &Selected, recipient: Option<&str>) -> Option<Str
     };
 
     let mut hasher = Sha256::new();
-    hasher.update(b"export-preview-cache-v1\0");
+    hasher.update(b"export-preview-cache-v2\0");
     hasher.update(serde_json::to_vec(&selected.agent).ok()?);
     hasher.update(b"\0");
     if let Some(rec) = recipient {
@@ -1119,6 +1120,9 @@ pub fn preview_export_cancellable(
         "agent": selected.agent,
         "plan_id": plan_id,
         "files": explicit_files,
+        "file_fingerprints": planned_files(&entries)
+            .map(|(name, entry)| (name, (&entry.sha256, entry.bytes, entry.mode)))
+            .collect::<BTreeMap<_, _>>(),
         "project": selected.projects.first(),
         "workspaces": workspace_plan,
         "project_head": project.as_ref().map(|repo| &repo.head),
@@ -1181,6 +1185,16 @@ fn parent(path: &Path) -> &Path {
         .unwrap_or_else(|| Path::new("."))
 }
 
+fn planned_files(entries: &BTreeMap<String, Entry>) -> impl Iterator<Item = (&str, &Entry)> {
+    entries
+        .iter()
+        .filter(|(name, _)| {
+            name.as_str() != "git/project.bundle"
+                && !(name.starts_with("workspaces/") && name.ends_with("/git/project.bundle"))
+        })
+        .map(|(name, entry)| (name.as_str(), entry))
+}
+
 fn export_plan_id(
     selected: &Selected,
     project: &Option<Project>,
@@ -1189,12 +1203,7 @@ fn export_plan_id(
     recipient: Option<&x25519::Recipient>,
 ) -> Result<String> {
     // A bundle's pack encoding can vary. Its checked HEAD identifies the reachable Git history.
-    let files = entries
-        .iter()
-        .filter(|(name, _)| {
-            name.as_str() != "git/project.bundle"
-                && !(name.starts_with("workspaces/") && name.ends_with("/git/project.bundle"))
-        })
+    let files = planned_files(entries)
         .map(|(name, entry)| (name, &entry.sha256, entry.bytes, entry.mode))
         .collect::<Vec<_>>();
     plan_id(json!([
