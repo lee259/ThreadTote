@@ -137,9 +137,17 @@ threadtote configuration restored rollback --apply ROLLBACK_PLAN_ID
 
 Start a new Codex process using the restored home after activating or rolling back configuration. Rebinding covers the supported local image and Markdown link fields. Other history text and link formats are preserved as written.
 
-### Open a bundle in the macOS app
+### Use the CLI with Codex
 
-When the CLI and desktop build both support bundle handoff, run `threadtote open move.zip` to open **Restore bundle** with the file selected. Choose a new restore folder, review the preview, and confirm in the app.
+The [ThreadTote skill](../skills/threadtote/SKILL.md) guides Codex through selecting sessions, previewing an export or restore, and finding the resume command. Install the CLI first, then install the skill from a local checkout into the project where you want to use it:
+
+```sh
+gh skill install /path/to/threadtote threadtote --from-local --agent codex --scope project
+```
+
+In Codex, try `$threadtote Export the Codex session for this Git project. Show me the preview first.`
+
+On macOS, with a CLI and desktop build that both support bundle handoff, use `threadtote open move.zip` to open **Restore bundle** with the local file selected. The skill can run this when you ask to continue in the desktop app. Choose a new restore folder, preview, and confirm in the app.
 
 ## What moves
 

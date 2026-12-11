@@ -97,6 +97,20 @@ threadtote auto-sync install-claude-hook
 
 [macOS 首次打开说明](docs/user-guide.zh-CN.md#macos-首次打开)
 
+## 在 Agent 中使用 Skill
+
+安装 CLI 后，用 GitHub CLI 在项目目录里安装 [ThreadTote Skill](skills/threadtote/SKILL.md)：
+
+```sh
+gh skill install lee259/ThreadTote threadtote --agent codex --scope project
+```
+
+Claude Code 把参数换成 `--agent claude-code`。之后直接对 Agent 说：
+
+> $threadtote 帮我把这个 Git 项目的 Codex 会话和工作区打包，先给我看预览。
+
+[Skill 与桌面端交接](docs/user-guide.zh-CN.md#在-codex-中使用-cli)
+
 ---
 
 [使用手册](docs/user-guide.zh-CN.md) · [产品路线图](docs/roadmap.zh-CN.md) · [MIT 许可证](LICENSE)

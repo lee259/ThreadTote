@@ -1,6 +1,6 @@
 # ThreadTote agent text audit
 
-Condition C met the pre-registered prune rule. The active guidance went from 39,147 bytes across six files to 135 bytes in AGENTS.md, a 99.7% reduction. The retained root covers synthetic fixtures and the distinction between native observations and simulated UI checks.
+Condition C met the pre-registered prune rule on the two sampled tasks. Repository development guidance went from 30,885 bytes across five files to 135 bytes in AGENTS.md, a 99.6% reduction. The retained root covers synthetic fixtures and the distinction between native observations and simulated UI checks. The separately installed ThreadTote CLI skill remains available to product users.
 
 ## Scorecard
 
@@ -42,13 +42,13 @@ The audit found no cross-trial, judge-material, parent-guidance, or private-fixt
 - A typed desktop modal requires a close-button label and applies reduced motion for all four callers. The frontend check rejects direct named Mantine Modal imports outside that component.
 - Verify now checks Rust formatting. Existing frontend, CLI interoperability, and Windows WebView checks continue to carry the executable behavior and layout contracts.
 - Six Sync regressions cover closing and reopening the same item, switching providers, stale pagination success or failure, and retry without hiding the last successful page.
-- The design spec, all three harness docs, and the published CLI skill were removed by the prune rule. Skill installation links were removed from both README and user-guide locales. The public roadmaps were reduced from 42,297 to 3,958 bytes. They retain product milestones and link to the investigation at its original revision.
+- The design spec and all three harness docs were removed. Both localized README and user-guide files still document installation of the original CLI skill. The public roadmaps were reduced from 42,297 to 3,958 bytes. They retain product milestones and link to the investigation at its original revision.
 
 The [inventory](inventory.md) records the baseline files, byte counts, and claim classifications. The two roadmaps were available in every condition because they are public product documents. Their reduction removes implementation restatements independently of the experiment. Release history and public user guides remain available.
 
 ## Measurement limits and validation
 
-Two tasks, three replicates per cell, one implementation model, and one judging model provide scoped evidence. The experiment estimates the effect of whole text sets and cannot isolate the contribution of one file. It does not cover visual redesign, Rust architecture work, or live cross-device operator assistance.
+Two tasks, three replicates per cell, one implementation model, and one judging model provide scoped evidence. The experiment estimates the effect of whole text sets and cannot isolate the contribution of one file. The CLI task built a restore wrapper and did not measure the installed skill in actual user migrations, so the skill was kept outside the scope of the pruning decision. It does not cover visual redesign, Rust architecture work, or live cross-device operator assistance.
 
 An initial setup used a skill projection that Codex did not advertise. Its attempts were discarded. The replacement projection was confirmed in the host prompt, and all 18 scored turns completed. During scoring, the CLI probe was corrected to accept equivalent Clap flag forms and the regression detector was corrected to recognize Testing Library's missing-element assertions. Neither correction changed the rubric. One desktop trial's unrelated 5-second App.test.tsx timeouts cleared on an unchanged-artifact replay.
 

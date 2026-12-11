@@ -155,9 +155,17 @@ threadtote configuration restored rollback --apply ROLLBACK_PLAN_ID
 
 启用或回滚配置后，用恢复出的 Codex 目录启动新的 Codex 进程。引用重绑覆盖受支持的本地图片和 Markdown 链接，其他历史正文和链接格式按原样保留。
 
-### 在 macOS 桌面端打开迁移包
+### 在 Codex 中使用 CLI
 
-如果 CLI 和桌面端版本都支持交接，运行 `threadtote open move.zip` 会打开「导入并恢复」并选好本机的迁移包。在 App 中选择新的恢复目录，查看预览后确认。
+[ThreadTote Skill](../skills/threadtote/SKILL.md) 可以帮你找会话、预览导出或恢复，并找到对应的续用命令。先安装 CLI，再在要使用的项目目录里运行下面的命令，把路径替换为 ThreadTote 的本地仓库路径。
+
+```sh
+gh skill install /path/to/threadtote threadtote --from-local --agent codex --scope project
+```
+
+在 Codex 里试一句：`$threadtote 帮我导出这个 Git 项目的 Codex 会话，先给我看预览。`
+
+在 macOS 上，如果 CLI 和桌面端版本都支持交接，运行 `threadtote open move.zip` 会打开「导入并恢复」并选好本机的迁移包。你也可以让 Skill 执行这一步，接着在 App 里选恢复目录、预览并确认。
 
 当前源码构建也会盘点 Codex 用户目录 `skills/` 中的 Skill。与共享 Skill 同名时，优先使用共享目录里的版本。
 
