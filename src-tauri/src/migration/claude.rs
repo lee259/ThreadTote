@@ -343,6 +343,60 @@ pub(super) fn preview_session(file: &Path, name: &str, limit: Option<usize>) -> 
     }))
 }
 
+fn visit_project_files(
+    home: &Path,
+    mut visit: impl FnMut(&str, String, PathBuf) -> Result<()>,
+) -> Result<()> {
+    if !home.is_dir() {
+        return Ok(());
+    }
+    let home = home.canonicalize()?;
+    let projects = home.join("projects");
+    if !projects.is_dir() || projects.canonicalize()? != projects {
+        return Ok(());
+    }
+    for folder in fs::read_dir(projects)? {
+        let folder = folder?;
+        if !folder.file_type()?.is_dir() {
+            continue;
+        }
+        let folder_name = folder.file_name();
+        let folder_key = folder_name.to_string_lossy();
+        for file in fs::read_dir(folder.path())? {
+            let file = file?;
+            if !file.file_type()?.is_file() {
+                continue;
+            }
+            let path = file.path();
+            if let Ok(name) = super::relative_name(&path, &home) {
+                visit(&folder_key, name, path)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn sync_session_paths(
+    home: &Path,
+    is_confirmed: impl Fn(&str, &Path) -> bool,
+) -> Result<Vec<String>> {
+    let mut sessions = Vec::new();
+    visit_project_files(home, |_, name, path| {
+        if session_id(&name).is_ok()
+            && (is_confirmed(&name, &path)
+                || File::open(&path)
+                    .map_err(Into::into)
+                    .and_then(|file| metadata(file, &name, false))
+                    .is_ok())
+        {
+            sessions.push(name);
+        }
+        Ok(())
+    })?;
+    sessions.sort();
+    Ok(sessions)
+}
+
 pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
     let mut sessions = Vec::new();
     let mut groups = BTreeMap::<String, Vec<String>>::new();
@@ -356,77 +410,57 @@ pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
     let mut folder_sessions = BTreeMap::<String, Vec<String>>::new();
     let mut slug_sessions = BTreeMap::<String, Vec<String>>::new();
     let mut slug_workspaces = BTreeMap::<String, String>::new();
-    if home.is_dir() {
-        let home = home.canonicalize()?;
-        let projects = home.join("projects");
-        if projects.is_dir() && projects.canonicalize()? == projects {
-            for folder in fs::read_dir(projects)? {
-                let folder = folder?;
-                if !folder.file_type()?.is_dir() {
-                    continue;
-                }
-                let folder_key = folder.file_name().to_string_lossy().into_owned();
-                for file in fs::read_dir(folder.path())? {
-                    let file = file?;
-                    if !file.file_type()?.is_file() {
-                        continue;
-                    }
-                    let path = file.path();
-                    let Ok(name) = super::relative_name(&path, &home) else {
-                        continue;
-                    };
-                    let Ok(data) = File::open(&path)
-                        .map_err(Into::into)
-                        .and_then(|file| metadata(file, &name, true))
-                    else {
-                        continue;
-                    };
-                    let cwd = data.cwd;
-                    let git_root = roots
-                        .entry(cwd.clone())
-                        .or_insert_with(|| continuation::git_root(&cwd));
-                    let git_root_str = git_root.as_deref().map(path_name).transpose()?;
-                    let group = git_root_str.clone().unwrap_or(cwd);
-                    if let Some(root_str) = git_root_str.as_ref() {
-                        folder_workspaces
-                            .entry(folder_key.clone())
-                            .or_insert_with(|| root_str.clone());
-                    }
-                    folder_sessions
-                        .entry(folder_key.clone())
-                        .or_default()
-                        .push(name.clone());
-                    if let Some(slug) = data.slug {
-                        slug_sessions
-                            .entry(slug.clone())
-                            .or_default()
-                            .push(name.clone());
-                        if let Some(root_str) = git_root_str.as_ref() {
-                            slug_workspaces
-                                .entry(slug)
-                                .or_insert_with(|| root_str.clone());
-                        }
-                    }
-                    groups.entry(group).or_default().push(name.clone());
-                    locations.insert(
-                        name.clone(),
-                        json!({"git_root": git_root, "within_codex_home": false}),
-                    );
-                    dates.insert(name.clone(), data.timestamp);
-                    if let Ok(metadata) = file.metadata() {
-                        session_sizes.insert(name.clone(), metadata.len());
-                    }
-                    if let Some(title) = data.text.as_deref().and_then(super::session_label) {
-                        titles.insert(name.clone(), title);
-                    }
-                    if let Some(modified) = super::session_modified(&path) {
-                        activity.insert(name.clone(), modified);
-                    }
-                    sessions.push(name);
-                }
+    visit_project_files(home, |folder_key, name, path| {
+        let Ok(data) = File::open(&path)
+            .map_err(Into::into)
+            .and_then(|file| metadata(file, &name, true))
+        else {
+            return Ok(());
+        };
+        let cwd = data.cwd;
+        let git_root = roots
+            .entry(cwd.clone())
+            .or_insert_with(|| continuation::git_root(&cwd));
+        let git_root_str = git_root.as_deref().map(path_name).transpose()?;
+        let group = git_root_str.clone().unwrap_or(cwd);
+        if let Some(root_str) = git_root_str.as_ref() {
+            folder_workspaces
+                .entry(folder_key.to_owned())
+                .or_insert_with(|| root_str.clone());
+        }
+        folder_sessions
+            .entry(folder_key.to_owned())
+            .or_default()
+            .push(name.clone());
+        if let Some(slug) = data.slug {
+            slug_sessions
+                .entry(slug.clone())
+                .or_default()
+                .push(name.clone());
+            if let Some(root_str) = git_root_str.as_ref() {
+                slug_workspaces
+                    .entry(slug)
+                    .or_insert_with(|| root_str.clone());
             }
         }
-    }
+        groups.entry(group).or_default().push(name.clone());
+        locations.insert(
+            name.clone(),
+            json!({"git_root": git_root, "within_codex_home": false}),
+        );
+        dates.insert(name.clone(), data.timestamp);
+        if let Ok(metadata) = fs::metadata(&path) {
+            session_sizes.insert(name.clone(), metadata.len());
+        }
+        if let Some(title) = data.text.as_deref().and_then(super::session_label) {
+            titles.insert(name.clone(), title);
+        }
+        if let Some(modified) = super::session_modified(&path) {
+            activity.insert(name.clone(), modified);
+        }
+        sessions.push(name);
+        Ok(())
+    })?;
     sessions.sort();
     let session_projects = groups
         .into_iter()
@@ -478,7 +512,7 @@ pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
         "workspace_object_sizes": super::workspace::object_sizes(roots.values().flatten()),
         "session_titles": titles, "session_activity_ms": activity,
         "skills": super::available_skills(&home.join("skills"))?,
-        "guidance": if home.join("CLAUDE.md").is_file() { vec!["CLAUDE.md"] } else { vec![] },
+        "guidance": super::guidance_files(home, "CLAUDE.md"),
         "memories": memories.keys().collect::<Vec<_>>(), "memory_sizes": memories,
         "memory_workspaces": memory_workspaces, "memory_sessions": memory_sessions,
         "configuration": settings, "artifacts": artifacts,

@@ -507,7 +507,7 @@ pub fn preview_sync_removals(
     config: &AutoSyncConfig,
 ) -> Result<AutoSyncStatusSnapshot, String> {
     let previous = read_sync_index(config, &sanitize_device_id(&config.device_id));
-    let local_files = collect_local_files(&roots, &config.agents)?;
+    let local_files = collect_local_files(&roots, &config.agents, &previous, None)?;
     let removals = sync_removals(&roots, config, &previous, &local_files)?;
     let items = removals
         .iter()
@@ -557,7 +557,8 @@ fn inspect_auto_sync_snapshot(
 
     let previous_index = read_sync_index(config, &device_id);
 
-    let local_files = collect_local_files(&roots, &config.agents)?;
+    let local_files =
+        collect_local_files(&roots, &config.agents, &previous_index, Some(&source_cache))?;
     let removals = sync_removals(&roots, config, &previous_index, &local_files)?;
     let hashes = if preview {
         Some(hash_sync_sources(
@@ -1614,79 +1615,59 @@ fn logical_key(agent: Agent, category: &str, relative_path: &str) -> String {
 fn collect_local_files(
     roots: &Roots,
     agents: &[Agent],
-) -> Result<Vec<(Agent, String, String, PathBuf)>, String> {
+    previous: &DeviceIndex,
+    source_cache: Option<&SourceCache>,
+) -> Result<Vec<LocalSyncFile>, String> {
     let mut collected = Vec::new();
     for &agent in agents {
-        let inv = migration::inventory_for(roots.clone(), agent)
-            .map_err(|error| format!("Could not inventory {agent:?}: {error}"))?;
         let base_dir = match agent {
             Agent::Codex => &roots.codex,
             Agent::ClaudeCode => &roots.claude,
         };
+        let paths = migration::sync_source_paths(roots, agent, |name, path| {
+            source_cache.is_some_and(|cache| {
+                let key = logical_key(Agent::ClaudeCode, "sessions", name);
+                previous.files.get(&key).is_some_and(|entry| {
+                    // Use the same path as SourceCache::read, including for a symlinked profile root.
+                    fs::metadata(path).is_ok_and(|meta| {
+                        cache.matches(&base_dir.join(name), &meta, &entry.source_sha256)
+                    })
+                })
+            })
+        })
+        .map_err(|error| format!("Could not inventory {agent:?}: {error}"))?;
 
-        let categories: &[(&str, &str)] = match agent {
-            Agent::Codex => &[
-                ("sessions", "sessions"),
-                ("memories", "memories"),
-                ("guidance", "guidance"),
-                ("configuration", "configuration"),
-            ],
-            Agent::ClaudeCode => &[
-                ("sessions", "sessions"),
-                ("memories", "memories"),
-                ("guidance", "guidance"),
-                ("configuration", "configuration"),
-                ("artifacts", "artifacts"),
-            ],
-        };
-
-        for (inv_field, category) in categories {
-            if let Some(items) = inv[inv_field].as_array() {
-                for item in items.iter().filter_map(Value::as_str) {
-                    // For Claude Code artifacts in auto-sync, only sync plans/ (skip noisy paste-cache).
-                    if agent == Agent::ClaudeCode
-                        && *category == "artifacts"
-                        && !item.starts_with("plans/")
-                    {
-                        continue;
-                    }
-                    let disk = if agent == Agent::ClaudeCode && item == ".claude.json" {
-                        roots.claude_user_config.clone()
-                    } else {
-                        base_dir.join(item)
-                    };
-                    if disk.is_file() {
-                        collected.push((agent, (*category).into(), item.into(), disk));
-                    }
+        for (category, items) in paths.files {
+            for item in items {
+                let disk = if agent == Agent::ClaudeCode && item == ".claude.json" {
+                    roots.claude_user_config.clone()
+                } else {
+                    base_dir.join(&item)
+                };
+                if disk.is_file() {
+                    collected.push((agent, category.into(), item, disk));
                 }
             }
         }
 
-        // Collect user-installed skills (Codex: ~/.agents/skills + legacy ~/.codex/skills; Claude: ~/.claude/skills).
-        if let Some(skill_names) = inv["skills"].as_array() {
-            for skill_name in skill_names.iter().filter_map(Value::as_str) {
-                match agent {
-                    Agent::Codex => {
-                        let shared_dir = roots.skills.join(skill_name);
-                        if shared_dir.join("SKILL.md").is_file() {
-                            collect_skill_files(&roots.skills, skill_name, agent, &mut collected);
-                        } else {
-                            let legacy_root = roots.codex.join("skills");
-                            if legacy_root.join(skill_name).join("SKILL.md").is_file() {
-                                collect_skill_files(
-                                    &legacy_root,
-                                    skill_name,
-                                    agent,
-                                    &mut collected,
-                                );
-                            }
+        // Codex prefers shared skills over legacy skills of the same name.
+        for skill_name in &paths.skills {
+            match agent {
+                Agent::Codex => {
+                    let shared_dir = roots.skills.join(skill_name);
+                    if shared_dir.join("SKILL.md").is_file() {
+                        collect_skill_files(&roots.skills, skill_name, agent, &mut collected);
+                    } else {
+                        let legacy_root = roots.codex.join("skills");
+                        if legacy_root.join(skill_name).join("SKILL.md").is_file() {
+                            collect_skill_files(&legacy_root, skill_name, agent, &mut collected);
                         }
                     }
-                    Agent::ClaudeCode => {
-                        let claude_skills = roots.claude.join("skills");
-                        if claude_skills.join(skill_name).join("SKILL.md").is_file() {
-                            collect_skill_files(&claude_skills, skill_name, agent, &mut collected);
-                        }
+                }
+                Agent::ClaudeCode => {
+                    let claude_skills = roots.claude.join("skills");
+                    if claude_skills.join(skill_name).join("SKILL.md").is_file() {
+                        collect_skill_files(&claude_skills, skill_name, agent, &mut collected);
                     }
                 }
             }
@@ -2427,7 +2408,8 @@ fn run_sync(
             stage: "scanning".into(),
             ..Default::default()
         });
-        let mut local_files = collect_local_files(&roots, &config.agents)?;
+        let mut local_files =
+            collect_local_files(&roots, &config.agents, &previous_index, Some(&source_cache))?;
         let mut removals = sync_removals(&roots, config, &previous_index, &local_files)?;
         local_files.retain(|(_, _, _, path)| within_sync_limit(path));
         let approved_hashes = match approval {

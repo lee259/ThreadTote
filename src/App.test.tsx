@@ -2158,7 +2158,7 @@ it("starts workbench sync directly, keeps progress across tabs, and preserves co
   expect(api.getAutoSyncStatus).not.toHaveBeenCalledWith(true);
   await act(async () => { finishRefresh(); });
   await act(async () => progress({ stage: "pushing", completed: 1, total: 2 }));
-  expect(screen.getByRole("progressbar", { name: "正在准备本地文件…" }).getAttribute("aria-valuenow")).toBe("50");
+  expect(screen.getByRole("progressbar", { name: "正在检查本地文件变更…" }).getAttribute("aria-valuenow")).toBe("50");
   const runningDetails = screen.getByRole("button", { name: "任务详情" });
   await user.click(runningDetails);
   const runningDialog = await screen.findByRole("dialog");

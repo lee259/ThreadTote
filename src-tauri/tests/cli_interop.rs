@@ -2477,3 +2477,133 @@ fn file_sync_cli_previews_removals_and_pushes_only_selected_files() -> migration
     assert!(remote.join("skills/take/SKILL.md").is_file());
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn file_sync_checks_changes_without_building_workspace_inventory() -> migration::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new()?;
+    let mirror = f.home.join("mirror");
+    let sync_config = f.home.join("sync.toml");
+    fs::write(
+        &sync_config,
+        format!(
+            "device_id = \"cli-test\"\nagents = [\"codex\", \"claude-code\"]\n[transport]\nkind = \"folder\"\npath = {}\n",
+            serde_json::to_string(&mirror)?
+        ),
+    )?;
+    let workspace = f.home.join("workspace");
+    fs::create_dir(&workspace)?;
+    assert!(Command::new("git")
+        .current_dir(&workspace)
+        .args(["init", "--quiet"])
+        .status()?
+        .success());
+    assert!(Command::new("git")
+        .current_dir(&workspace)
+        .args([
+            "-c",
+            "user.name=ThreadTote",
+            "-c",
+            "user.email=threadtote@example.test",
+            "commit",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "--quiet",
+            "-m",
+            "fixture",
+        ])
+        .status()?
+        .success());
+    let sessions = f.codex.join("sessions");
+    let claude = f.home.join("claude");
+    let project_dir = claude.join("projects/workspace");
+    fs::create_dir_all(&sessions)?;
+    fs::create_dir_all(&project_dir)?;
+    for index in 0..64 {
+        let id = uuid::Uuid::from_u128(index + 1);
+        let codex_name = format!("rollout-2026-01-01T00-00-00-{id}.jsonl");
+        fs::write(
+            sessions.join(codex_name),
+            json!({"type": "session_meta", "payload": {"id": id.to_string(), "cwd": workspace}})
+                .to_string()
+                + "\n",
+        )?;
+        fs::write(
+            project_dir.join(format!("{id}.jsonl")),
+            json!({
+                "type": "user", "sessionId": id.to_string(), "cwd": workspace,
+                "message": {"content": "Synthetic conversation"},
+            })
+            .to_string()
+                + "\n",
+        )?;
+    }
+    fs::write(project_dir.join("not-a-session.jsonl"), "{}\n")?;
+    let trace = f.home.join("git-trace.txt");
+    let tools = f.home.join("bin");
+    fs::create_dir(&tools)?;
+    let git = tools.join("git");
+    fs::write(
+        &git,
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$THREADTOTE_TEST_GIT_TRACE\"\nPATH=\"$THREADTOTE_TEST_GIT_PATH\" exec git \"$@\"\n",
+    )?;
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755))?;
+    let system_path = std::env::var_os("PATH").unwrap_or_default();
+    let path =
+        std::env::join_paths(std::iter::once(tools).chain(std::env::split_paths(&system_path)))?;
+    let run = |args: &[&str]| -> migration::Result<Value> {
+        let output = Command::new(env!("CARGO_BIN_EXE_threadtote"))
+            .current_dir(&f.home)
+            .env("THREADTOTE_SYNC_CONFIG", &sync_config)
+            .env("THREADTOTE_HOOKS_CONFIG", f.home.join("hooks.toml"))
+            .env("THREADTOTE_TEST_GIT_TRACE", &trace)
+            .env("THREADTOTE_TEST_GIT_PATH", &system_path)
+            .env("PATH", &path)
+            .arg("--codex-home")
+            .arg(&f.codex)
+            .arg("--skills-root")
+            .arg(&f.skills)
+            .arg("--claude-home")
+            .arg(&claude)
+            .args(args)
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+
+    let inventory = run(&["inventory"])?;
+    assert_eq!(
+        inventory["workspace_object_sizes"]
+            .as_object()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(fs::read_to_string(&trace)?.contains("count-objects"));
+    fs::remove_file(&trace)?;
+
+    let first = run(&["auto-sync", "run", "--push-only"])?;
+    assert_eq!(first["pushed_added"], 130);
+    let plans = claude.join("plans");
+    fs::create_dir(&plans)?;
+    for index in 0..16 {
+        fs::write(plans.join(format!("plan-{index}.md")), "# A new plan\n")?;
+    }
+    let status = run(&["auto-sync", "status", "--files"])?;
+    assert_eq!(status["snapshot"]["pending_new"], 16);
+    assert_eq!(status["snapshot"]["synced"], 130);
+    let second = run(&["auto-sync", "run", "--push-only"])?;
+    assert_eq!(second["pushed_added"], 16);
+    assert_eq!(second["pushed_unchanged"], 130);
+    assert!(
+        !trace.exists(),
+        "Folder sync must not invoke Git for workspace inventory"
+    );
+    Ok(())
+}

@@ -275,7 +275,7 @@ pub fn inventory_for(roots: Roots, agent: Agent) -> Result<Value> {
     }
 }
 
-pub fn inventory(roots: Roots) -> Result<Value> {
+fn codex_skill_names(roots: &Roots) -> Result<Vec<String>> {
     let mut skills = available_skills(&roots.skills)?;
     let legacy = roots.codex.join("skills");
     if fs::symlink_metadata(&legacy).is_ok_and(|metadata| metadata.is_dir()) {
@@ -287,6 +287,62 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         skills.sort();
         skills.dedup();
     }
+    Ok(skills)
+}
+
+pub(crate) struct SyncSourcePaths {
+    pub(crate) files: [(&'static str, Vec<String>); 5],
+    pub(crate) skills: Vec<String>,
+}
+
+/// Discover sync inputs without loading export titles, workspaces, or Git object sizes.
+pub(crate) fn sync_source_paths(
+    roots: &Roots,
+    agent: Agent,
+    confirmed_claude_session: impl Fn(&str, &Path) -> bool,
+) -> Result<SyncSourcePaths> {
+    let paths = match agent {
+        Agent::Codex => SyncSourcePaths {
+            files: [
+                ("sessions", discover(&roots.codex, &SESSION_ROOTS, true)?),
+                ("memories", memory::inventory(&roots.codex)?.0),
+                ("guidance", guidance_files(&roots.codex, "AGENTS.md")),
+                ("configuration", configuration::inventory(&roots.codex)?),
+                ("artifacts", Vec::new()),
+            ],
+            skills: codex_skill_names(roots)?,
+        },
+        Agent::ClaudeCode => {
+            let (memories, configuration) =
+                claude_profile::inventory(&roots.claude, &roots.claude_user_config)?;
+            SyncSourcePaths {
+                files: [
+                    (
+                        "sessions",
+                        claude::sync_session_paths(&roots.claude, confirmed_claude_session)?,
+                    ),
+                    ("memories", memories.into_keys().collect()),
+                    ("guidance", guidance_files(&roots.claude, "CLAUDE.md")),
+                    ("configuration", configuration),
+                    ("artifacts", discover(&roots.claude, &["plans"], false)?),
+                ],
+                skills: available_skills(&roots.claude.join("skills"))?,
+            }
+        }
+    };
+    Ok(paths)
+}
+
+fn guidance_files(home: &Path, name: &str) -> Vec<String> {
+    if home.join(name).is_file() {
+        vec![name.to_owned()]
+    } else {
+        Vec::new()
+    }
+}
+
+pub fn inventory(roots: Roots) -> Result<Value> {
+    let skills = codex_skill_names(&roots)?;
     let sessions = discover(&roots.codex, &SESSION_ROOTS, true)?;
     let state = local_project_state(&roots.codex).unwrap_or_default();
     let titles = codex_session_titles(&roots.codex).unwrap_or_default();
@@ -386,7 +442,7 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         "memory_sessions": memory_sessions,
         "configuration": configuration::inventory(&roots.codex)?,
         "artifacts": discover(&roots.codex, &ARTIFACT_ROOTS, false)?,
-        "guidance": if roots.codex.join("AGENTS.md").is_file() { vec!["AGENTS.md"] } else { vec![] },
+        "guidance": guidance_files(&roots.codex, "AGENTS.md"),
         "dependencies": reconnect::inspect(&roots.codex, &[]),
     }))
 }
