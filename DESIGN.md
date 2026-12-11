@@ -33,6 +33,7 @@ The [theme contract](src/shared/theme.css.ts) gives typed styles access to that 
 ## Window layout and actions
 
 - Keep Sync, Import, and Export as fixed workbench navigation entries. Settings is a separate control in the same bar. Show source agent logos in the migration checklist. Keep incremental sync from a migration bundle and existing restore folders accessible from Import. Show a compact Settings indicator when an update is available or a restart is required. Keep receiving keys reachable from the encrypted restore flow.
+- Give the Settings icon its own fixed-size button when it shares a row with the navigation. At narrow sidebar widths, keep all three mode labels visible and drop their decorative icons as space runs out.
 - Open Move out when the local scan finds migratable content. When all supported agents have been checked and the inventory is empty, open Move in. Keep a visible scan error and rescan action when detection fails.
 - Give each stage one primary action. Use secondary controls for choosing files, reviewing details, and revisiting the other direction.
 - The current minimum window is `720 × 560`. Check long paths, English and Chinese labels, scrollable content, and footer actions at that size. Keep the primary action reachable and any blocking reason discoverable. Keep keyboard focus visible as it moves through scrollable regions.
@@ -96,5 +97,6 @@ Keep native button, checkbox, and dialog interactions available by keyboard. Giv
 ## UI checks
 
 - Review light and dark themes, English and Chinese labels, and both a typical window and the `720 × 560` minimum. Check lists, long paths, statuses, and footer actions.
+- The Windows Verify job launches the installed app and checks navigation bounds and pointer hit targets in WebView2 at typical, narrow-sidebar, and minimum viewport sizes across both languages and themes.
 - Walk through default selection, removing a session or workspace, creating and saving a bundle, restoring it, verifying with Codex, and copying the resume command. Check the primary action at each stage.
 - Check archive-only sessions, expired previews, sync conflicts, and verification failures. Confirm that the reasons and next actions are visible. Use the keyboard to select items, confirm, close dialogs, and copy a command.
