@@ -2,6 +2,13 @@ import { useLanguage } from "../i18n/i18n";
 import type { AutoSyncHistoryEntry } from "../tauri/protocol";
 import * as styles from "../settings/SettingsModal.css";
 
+const triggerLabels = {
+  manual: "Manual sync",
+  automatic: "Automatic sync",
+  command_line: "Command line / hook",
+  unknown: "Unknown sync source",
+} as const;
+
 export function SyncHistoryList({ entries }: { entries: AutoSyncHistoryEntry[] }) {
   const { t, language, errorText } = useLanguage();
   return (
@@ -25,6 +32,7 @@ export function SyncHistoryList({ entries }: { entries: AutoSyncHistoryEntry[] }
                   dateStyle: "short",
                   timeStyle: "short",
                 })}</time>
+                {" · "}<span>{t(triggerLabels[entry.trigger ?? "unknown"] ?? triggerLabels.unknown)}</span>
                 {entry.conflicts.length > 0 ? ` · ${t("{0} conflicts", entry.conflicts.length)}` : ""}
                 {entry.pending_removals ? ` · ${t("{0} remote removals pending confirmation.", entry.pending_removals)}` : ""}
               </span>

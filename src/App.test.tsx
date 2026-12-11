@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AutoSyncProgress, AutoSyncReport, ConfigurationPlan, Desktop, MenuAction, RestoreProgress, RestoreReport, SyncReport, UpdateDownloadProgress } from "./tauri/protocol";
+import type { AutoSyncHistoryEntry, AutoSyncProgress, AutoSyncReport, ConfigurationPlan, Desktop, MenuAction, RestoreProgress, RestoreReport, SyncReport, UpdateDownloadProgress } from "./tauri/protocol";
 import { DesktopApp } from "./App";
 import { desktop } from "./tauri/native";
 
@@ -2076,11 +2076,17 @@ it("opens cross-workspace pending files and sync history from the Sync footer", 
       { key: "codex/sessions/b.jsonl", agent: "codex", category: "sessions", relative_path: "sessions/b.jsonl", bytes: 90 * 1024 * 1024, status: "pending_chunked" },
     ],
   });
-  api.getAutoSyncHistory.mockResolvedValue({ pending_conflicts: [], history: [{
+  const historyEntry: AutoSyncHistoryEntry = {
     timestamp: 1700000000, direction: "both", device_id: "test-mac", pushed_added: 3,
     pushed_updated: 0, pushed_removed: 0, pushed_unchanged: 6, pulled_new: 0, pulled_updated: 0,
     pulled_skipped: 1, conflicts: [],
-  }] });
+  };
+  api.getAutoSyncHistory.mockResolvedValue({ pending_conflicts: [], history: [
+    { ...historyEntry, trigger: "manual" },
+    { ...historyEntry, timestamp: 1699999999, pushed_added: 2, trigger: "automatic" },
+    { ...historyEntry, timestamp: 1699999998, pushed_added: 1, trigger: "command_line" },
+    { ...historyEntry, timestamp: 1699999997, pushed_added: 0 },
+  ] });
   let resolveFirstPreview: (result: Awaited<ReturnType<Desktop["previewItem"]>>) => void = () => {};
   api.previewItem.mockImplementationOnce(() => new Promise(resolve => { resolveFirstPreview = resolve; }));
   api.previewItem.mockResolvedValueOnce({ kind: "text", text: "Second preview content", truncated: false });
@@ -2120,6 +2126,10 @@ it("opens cross-workspace pending files and sync history from the Sync footer", 
   await user.click(screen.getByRole("button", { name: "同步记录" }));
   const history = within(await screen.findByRole("dialog", { name: "同步记录" }));
   expect(await history.findByText(/已推送 \+3/)).toBeTruthy();
+  expect(history.getByText("手动同步")).toBeTruthy();
+  expect(history.getByText("自动同步")).toBeTruthy();
+  expect(history.getByText("命令行 / Hook")).toBeTruthy();
+  expect(history.getByText("来源未知")).toBeTruthy();
   expect(api.getAutoSyncHistory).toHaveBeenCalledWith(20);
   expect(api.runWorkbenchSync).not.toHaveBeenCalled();
 });
@@ -2165,6 +2175,7 @@ it("starts workbench sync directly, keeps progress across tabs, and preserves co
   await act(async () => progress({ stage: "pushing", completed: 1, total: 2, current_file: "AGENTS.md" }));
   expect(within(runningDialog).getByText("AGENTS.md")).toBeTruthy();
   await act(async () => progress({ stage: "uploading", completed: 1, total: 2 }));
+  expect(screen.getByText("本轮已确认推送 0 个文件")).toBeTruthy();
   expect(screen.getByRole("button", { name: "任务详情" })).toBe(runningDetails);
   expect(runningDetails.getAttribute("aria-expanded")).toBe("true");
   await user.keyboard("{Escape}");
@@ -2179,17 +2190,17 @@ it("starts workbench sync directly, keeps progress across tabs, and preserves co
   await user.click(screen.getByRole("button", { name: "同步" }));
   const task = within(screen.getByRole("region", { name: "任务状态" }));
   expect(task.getByRole("progressbar").getAttribute("aria-valuenow")).toBeNull();
-  expect(task.getByText("已确认推送 1 个文件")).toBeTruthy();
+  expect(task.getByText("本轮已确认推送 1 个文件")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "取消" }));
   expect(api.cancelAutoSync).toHaveBeenCalledWith(api.runWorkbenchSync.mock.lastCall?.[1]);
   api.getAutoSyncStatus.mockResolvedValue({ ...pending, configured: true, total: 2, synced: 1, pending_new: 1 });
   await act(async () => fail("Sync cancelled."));
   const outcome = within(screen.getByRole("region", { name: "任务状态" }));
   expect(outcome.getByText("同步已取消")).toBeTruthy();
-  expect(outcome.getByText("已确认推送 1 个文件 · 1 个本地文件待同步")).toBeTruthy();
+  expect(outcome.getByText("本轮已确认推送 1 个文件 · 1 个本地文件待同步")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "导出" }));
   await user.click(screen.getByRole("button", { name: "同步" }));
-  expect(await screen.findByText("已确认推送 1 个文件 · 1 个本地文件待同步")).toBeTruthy();
+  expect(await screen.findByText("本轮已确认推送 1 个文件 · 1 个本地文件待同步")).toBeTruthy();
 
   await act(async () => {
     progress({ run_id: "tray-2", source: "background", stage: "connecting" });
@@ -2198,7 +2209,7 @@ it("starts workbench sync directly, keeps progress across tabs, and preserves co
     progress({ run_id: "tray-2", source: "background", stage: "idle" });
   });
   const backgroundOutcome = within(screen.getByRole("region", { name: "任务状态" }));
-  expect(backgroundOutcome.getByText(/Git fetch unavailable.*已确认推送 1 个文件/)).toBeTruthy();
+  expect(backgroundOutcome.getByText(/Git fetch unavailable.*本轮已确认推送 1 个文件/)).toBeTruthy();
 });
 
 it("only reviews remote removals when the native sync requires approval", async () => {

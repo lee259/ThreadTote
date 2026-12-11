@@ -25,7 +25,7 @@ export function RemoteSyncProgress({ progress, cancelling, confirmed }: {
     : undefined;
   const file = progress?.stage === "pushing" ? progress.current_file : undefined;
   const checked = count && t("Checked {0} of {1}", count.done, count.total);
-  const pushed = confirmed !== undefined ? t("{0} files confirmed pushed", confirmed) : undefined;
+  const pushed = confirmed !== undefined ? t("{0} files confirmed pushed this run", confirmed) : undefined;
   return <WorkbenchTask
     label={cancelling ? t("Cancelling sync…") : label}
     running

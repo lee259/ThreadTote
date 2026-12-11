@@ -2,6 +2,7 @@
 
 use super::{atomic_write, sha256_hex, MAX_SOURCE_BYTES};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
@@ -39,6 +40,15 @@ impl FileStamp {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct CachedSource {
     stamp: FileStamp,
+    #[serde(default)]
+    hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    decoded_session: Option<DecodedSession>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct DecodedSession {
+    bytes: u64,
     hash: String,
 }
 
@@ -70,9 +80,72 @@ impl SourceCache {
 
     pub(super) fn matches(&self, path: &Path, metadata: &Metadata, confirmed_hash: &str) -> bool {
         self.entries.get(path).is_some_and(|cached| {
-            cached.hash == confirmed_hash
+            cached.hash.as_deref() == Some(confirmed_hash)
                 && FileStamp::from_metadata(metadata).as_ref() == Some(&cached.stamp)
         })
+    }
+
+    pub(super) fn matches_compressed_session(
+        &mut self,
+        path: &Path,
+        plain_bytes: u64,
+        plain_hash: &str,
+    ) -> bool {
+        if plain_bytes > MAX_SOURCE_BYTES {
+            return false;
+        }
+        self.match_compressed_session(path, plain_bytes, plain_hash)
+            .unwrap_or(false)
+    }
+
+    fn match_compressed_session(
+        &mut self,
+        path: &Path,
+        plain_bytes: u64,
+        plain_hash: &str,
+    ) -> io::Result<bool> {
+        let metadata = fs::metadata(path)?;
+        let before = FileStamp::from_metadata(&metadata);
+        if let Some(cached) = self.entries.get(path) {
+            if before.as_ref() == Some(&cached.stamp) {
+                if let Some(decoded) = &cached.decoded_session {
+                    return Ok(decoded.bytes == plain_bytes && decoded.hash == plain_hash);
+                }
+            }
+        }
+
+        let file = File::open(path)?;
+        let opened = FileStamp::from_metadata(&file.metadata()?);
+        let mut decoder = zstd::stream::read::Decoder::new(&file)?;
+        decoder.window_log_max(26)?;
+        let mut hash = Sha256::new();
+        let len = io::copy(&mut decoder.take(plain_bytes + 1), &mut hash)?;
+        let after = FileStamp::from_metadata(&file.metadata()?);
+        if len != plain_bytes || before != opened || opened != after {
+            return Ok(false);
+        }
+        let digest = format!("{:x}", hash.finalize());
+        let matches = digest == plain_hash;
+        if let Some(stamp) = after.filter(|_| path.to_str().is_some()) {
+            let hash = self
+                .entries
+                .get(path)
+                .filter(|cached| cached.stamp == stamp)
+                .and_then(|cached| cached.hash.clone());
+            self.entries.insert(
+                path.to_owned(),
+                CachedSource {
+                    stamp,
+                    hash,
+                    decoded_session: Some(DecodedSession {
+                        bytes: len,
+                        hash: digest,
+                    }),
+                },
+            );
+            self.dirty = true;
+        }
+        Ok(matches)
     }
 
     pub(super) fn read(
@@ -110,9 +183,15 @@ impl SourceCache {
             before.filter(|stamp| after.as_ref() == Some(stamp) && stamp.size == bytes.len() as u64)
         {
             if path.to_str().is_some() {
+                let decoded_session = self
+                    .entries
+                    .get(path)
+                    .filter(|cached| cached.stamp == stamp)
+                    .and_then(|cached| cached.decoded_session.clone());
                 let entry = CachedSource {
                     stamp,
-                    hash: hash.clone(),
+                    hash: Some(hash.clone()),
+                    decoded_session,
                 };
                 if self.entries.get(path) != Some(&entry) {
                     self.entries.insert(path.to_owned(), entry);

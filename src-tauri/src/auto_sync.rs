@@ -223,9 +223,22 @@ pub struct SyncConflict {
     pub reason: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncTrigger {
+    Manual,
+    Automatic,
+    CommandLine,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AutoSyncHistoryEntry {
     pub timestamp: u64,
+    #[serde(default)]
+    pub trigger: SyncTrigger,
     pub direction: SyncDirection,
     pub device_id: String,
     pub pushed_added: usize,
@@ -410,7 +423,33 @@ fn source_is_missing(roots: &Roots, entry: &SyncFileEntry) -> Result<bool, Strin
             .join(safe_relative_path(&entry.relative_path)?);
         return Ok(missing(&path) && missing(&legacy_path));
     }
+    if entry.agent == Agent::Codex
+        && entry.category == "sessions"
+        && entry.relative_path.ends_with(".jsonl")
+    {
+        return Ok(missing(&path) && missing(&path.with_extension("jsonl.zst")));
+    }
     Ok(missing(&path))
+}
+
+fn confirmed_plain_session<'a>(
+    previous: &'a DeviceIndex,
+    key: &str,
+    encrypted: bool,
+) -> Option<&'a SyncFileEntry> {
+    if encrypted || !key.ends_with(".jsonl.zst") {
+        return None;
+    }
+    let plain_key = key.strip_suffix(".zst")?;
+    let plain_path = plain_key.strip_prefix("codex/sessions/")?;
+    previous.files.get(plain_key).filter(|entry| {
+        entry.agent == Agent::Codex
+            && entry.category == "sessions"
+            && !entry.encrypted
+            && entry.relative_path == plain_path
+            && entry.stored_path
+                == mirror_file::stored_path(plain_key, &entry.source_sha256, entry.bytes, None)
+    })
 }
 
 fn sync_removals(
@@ -546,7 +585,7 @@ fn inspect_auto_sync_snapshot(
     let configured = config.has_destination();
     let sync_cfg_path = config_path(home);
     let state = load_state(&state_path(&sync_cfg_path));
-    let source_cache = SourceCache::load(&sync_cfg_path);
+    let mut source_cache = SourceCache::load(&sync_cfg_path);
     let device_id = sanitize_device_id(&config.device_id);
     let encrypt_recipient = config
         .recipient
@@ -601,8 +640,21 @@ fn inspect_auto_sync_snapshot(
         } else {
             match previous_index.files.get(&key) {
                 None => {
-                    pending_new += 1;
-                    pending_status(AutoSyncItemStatus::PendingNew)
+                    if confirmed_plain_session(&previous_index, &key, encrypted).is_some_and(
+                        |entry| {
+                            source_cache.matches_compressed_session(
+                                &disk_path,
+                                entry.bytes,
+                                &entry.source_sha256,
+                            )
+                        },
+                    ) {
+                        synced += 1;
+                        AutoSyncItemStatus::Synced
+                    } else {
+                        pending_new += 1;
+                        pending_status(AutoSyncItemStatus::PendingNew)
+                    }
                 }
                 Some(prev) => {
                     let mtime_secs = meta
@@ -2108,6 +2160,7 @@ pub fn push_selection_with_controls(
         &history_path(&sync_cfg_path),
         &AutoSyncHistoryEntry {
             timestamp: report.timestamp,
+            trigger: SyncTrigger::Manual,
             direction: report.direction,
             device_id: report.device_id.clone(),
             pushed_added: report.pushed_added,
@@ -2283,7 +2336,38 @@ pub fn run_auto_sync_with_controls(
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(AutoSyncProgress),
 ) -> Result<AutoSyncReport, String> {
-    run_auto_sync_with_plan(home, roots, config, direction, None, cancel, on_progress)
+    run_auto_sync_with_trigger(
+        home,
+        roots,
+        config,
+        direction,
+        SyncTrigger::CommandLine,
+        cancel,
+        on_progress,
+    )
+}
+
+pub fn run_auto_sync_with_trigger(
+    home: &Path,
+    roots: Roots,
+    config: &AutoSyncConfig,
+    direction: SyncDirection,
+    trigger: SyncTrigger,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(AutoSyncProgress),
+) -> Result<AutoSyncReport, String> {
+    run_sync(
+        home,
+        roots,
+        config,
+        SyncRun {
+            direction,
+            approval: SyncApproval::DeferRemovals,
+            trigger,
+        },
+        cancel,
+        on_progress,
+    )
 }
 
 pub fn run_auto_sync_with_plan(
@@ -2299,8 +2383,11 @@ pub fn run_auto_sync_with_plan(
         home,
         roots,
         config,
-        direction,
-        approved_plan.map_or(SyncApproval::DeferRemovals, SyncApproval::FullPlan),
+        SyncRun {
+            direction,
+            approval: approved_plan.map_or(SyncApproval::DeferRemovals, SyncApproval::FullPlan),
+            trigger: SyncTrigger::Manual,
+        },
         cancel,
         on_progress,
     )
@@ -2310,6 +2397,12 @@ enum SyncApproval<'a> {
     DeferRemovals,
     FullPlan(&'a str),
     Removals(Option<&'a str>),
+}
+
+struct SyncRun<'a> {
+    direction: SyncDirection,
+    approval: SyncApproval<'a>,
+    trigger: SyncTrigger,
 }
 
 pub fn run_workbench_sync(
@@ -2324,8 +2417,11 @@ pub fn run_workbench_sync(
         home,
         roots,
         config,
-        SyncDirection::Both,
-        SyncApproval::Removals(approved_removals),
+        SyncRun {
+            direction: SyncDirection::Both,
+            approval: SyncApproval::Removals(approved_removals),
+            trigger: SyncTrigger::Manual,
+        },
         cancel,
         on_progress,
     )
@@ -2342,8 +2438,11 @@ pub fn run_auto_sync_with_removal_plan(
         home,
         roots,
         config,
-        direction,
-        SyncApproval::Removals(Some(approved_removals)),
+        SyncRun {
+            direction,
+            approval: SyncApproval::Removals(Some(approved_removals)),
+            trigger: SyncTrigger::CommandLine,
+        },
         &AtomicBool::new(false),
         &mut |_| {},
     )
@@ -2353,11 +2452,15 @@ fn run_sync(
     home: &Path,
     roots: Roots,
     config: &AutoSyncConfig,
-    direction: SyncDirection,
-    approval: SyncApproval<'_>,
+    run: SyncRun<'_>,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(AutoSyncProgress),
 ) -> Result<AutoSyncReport, String> {
+    let SyncRun {
+        direction,
+        approval,
+        trigger,
+    } = run;
     if cancel.load(Ordering::Relaxed) {
         return Err("Sync cancelled.".into());
     }
@@ -2510,64 +2613,109 @@ fn run_sync(
             }
             let current_rel = relative_path.clone();
             let key = logical_key(agent, &category, &relative_path);
-            let existing = previous_index.files.get(&key).filter(|prev| {
-                prev.encrypted == encrypted
-                    && prev.stored_path
-                        == mirror_file::stored_path(
-                            &key,
-                            &prev.source_sha256,
-                            prev.bytes,
-                            encrypt_recipient,
+            let unchanged_compressed_copy = !previous_index.files.contains_key(&key)
+                && confirmed_plain_session(&previous_index, &key, encrypted).is_some_and(|entry| {
+                    mirror_file::exists(&self_dir, entry)
+                        && source_cache.matches_compressed_session(
+                            &disk_path,
+                            entry.bytes,
+                            &entry.source_sha256,
                         )
-            });
-            let stored_exists = existing.is_some_and(|entry| mirror_file::exists(&self_dir, entry));
-            let confirmed_hash = existing
-                .filter(|_| stored_exists && approved_hashes.is_none())
-                .map(|entry| entry.source_sha256.as_str());
-            let source = source_cache
-                .read(&disk_path, confirmed_hash)
-                .map_err(|error| {
-                    format!(
-                        "Could not read sync source {}: {error}",
-                        disk_path.display()
-                    )
-                })?;
-            let hash = source.hash;
-            let plain_len = source.len;
-            if let Some(approved) = approved_hashes.as_ref() {
-                if approved.get(&key) != Some(&hash) {
-                    return Err(STALE_SYNC_PREVIEW.into());
+                });
+            if unchanged_compressed_copy {
+                if let Some(approved) = approved_hashes.as_ref() {
+                    let source = source_cache.read(&disk_path, None).map_err(|error| {
+                        format!(
+                            "Could not read sync source {}: {error}",
+                            disk_path.display()
+                        )
+                    })?;
+                    if approved.get(&key) != Some(&source.hash) {
+                        return Err(STALE_SYNC_PREVIEW.into());
+                    }
                 }
-            }
-
-            let stored_rel = mirror_file::stored_path(&key, &hash, plain_len, encrypt_recipient);
-            let matches_index = existing.is_some_and(|entry| entry.source_sha256 == hash);
-            let unchanged = matches_index && stored_exists;
-            if approved_hashes.is_some() && matches_index && !unchanged {
-                return Err(format!(
-                    "The synced copy of {relative_path} is missing from the destination."
-                ));
-            }
-
-            if unchanged {
+                // Keep the already-confirmed plain entry in the destination index.
                 report.pushed_unchanged += 1;
             } else {
-                let plain = source
-                    .bytes
-                    .ok_or_else(|| format!("Missing sync content for {current_rel}"))?;
-                let written =
-                    mirror_file::write(&self_dir, &stored_rel, &plain, encrypt_recipient, cancel)?;
-                if previous_index.files.contains_key(&key) {
-                    report.pushed_updated += 1;
+                let existing = previous_index.files.get(&key).filter(|prev| {
+                    prev.encrypted == encrypted
+                        && prev.stored_path
+                            == mirror_file::stored_path(
+                                &key,
+                                &prev.source_sha256,
+                                prev.bytes,
+                                encrypt_recipient,
+                            )
+                });
+                let stored_exists =
+                    existing.is_some_and(|entry| mirror_file::exists(&self_dir, entry));
+                let confirmed_hash = existing
+                    .filter(|_| stored_exists && approved_hashes.is_none())
+                    .map(|entry| entry.source_sha256.as_str());
+                let source = source_cache
+                    .read(&disk_path, confirmed_hash)
+                    .map_err(|error| {
+                        format!(
+                            "Could not read sync source {}: {error}",
+                            disk_path.display()
+                        )
+                    })?;
+                let hash = source.hash;
+                let plain_len = source.len;
+                if let Some(approved) = approved_hashes.as_ref() {
+                    if approved.get(&key) != Some(&hash) {
+                        return Err(STALE_SYNC_PREVIEW.into());
+                    }
+                }
+
+                let stored_rel =
+                    mirror_file::stored_path(&key, &hash, plain_len, encrypt_recipient);
+                let matches_index = existing.is_some_and(|entry| entry.source_sha256 == hash);
+                let unchanged = matches_index && stored_exists;
+                if approved_hashes.is_some() && matches_index && !unchanged {
+                    return Err(format!(
+                        "The synced copy of {relative_path} is missing from the destination."
+                    ));
+                }
+
+                if unchanged {
+                    report.pushed_unchanged += 1;
                 } else {
-                    report.pushed_added += 1;
+                    let plain = source
+                        .bytes
+                        .ok_or_else(|| format!("Missing sync content for {current_rel}"))?;
+                    let written = mirror_file::write(
+                        &self_dir,
+                        &stored_rel,
+                        &plain,
+                        encrypt_recipient,
+                        cancel,
+                    )?;
+                    if previous_index.files.contains_key(&key) {
+                        report.pushed_updated += 1;
+                    } else {
+                        report.pushed_added += 1;
+                    }
+                    batch_files += 1;
+                    batch_bytes = batch_bytes.saturating_add(written);
+                    batch_keys.push(key.clone());
+                    if !is_git_transport {
+                        uploaded_files += 1;
+                    }
                 }
-                batch_files += 1;
-                batch_bytes = batch_bytes.saturating_add(written);
-                batch_keys.push(key.clone());
-                if !is_git_transport {
-                    uploaded_files += 1;
-                }
+
+                next_files.insert(
+                    key,
+                    SyncFileEntry {
+                        agent,
+                        category: category.clone(),
+                        relative_path,
+                        stored_path: stored_rel,
+                        source_sha256: hash,
+                        bytes: plain_len,
+                        encrypted,
+                    },
+                );
             }
 
             if index % 10 == 0 || index + 1 == total_local {
@@ -2595,19 +2743,6 @@ fn run_sync(
                     ..Default::default()
                 });
             }
-
-            next_files.insert(
-                key,
-                SyncFileEntry {
-                    agent,
-                    category: category.clone(),
-                    relative_path,
-                    stored_path: stored_rel,
-                    source_sha256: hash,
-                    bytes: plain_len,
-                    encrypted,
-                },
-            );
 
             // Progressive batch commit & push for large initial Git syncs so progress
             // appears on remote promptly and survives interruption.
@@ -2978,6 +3113,7 @@ fn run_sync(
         &history_path(&sync_cfg_path),
         &AutoSyncHistoryEntry {
             timestamp: report.timestamp,
+            trigger,
             direction: report.direction,
             device_id: report.device_id.clone(),
             pushed_added: report.pushed_added,
@@ -4516,6 +4652,84 @@ mod tests {
     }
 
     #[test]
+    fn compression_only_does_not_reupload_or_remove_a_confirmed_codex_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let mirror = dir.path().join("mirror");
+        let relative =
+            "sessions/rollout-2026-12-11T10-00-00-33333333-3333-4333-8333-333333333333.jsonl";
+        let source = home.join(".codex").join(relative);
+        let compressed = source.with_extension("jsonl.zst");
+        let content = b"{\"type\":\"session_meta\",\"payload\":{\"id\":\"33333333-3333-4333-8333-333333333333\",\"cwd\":\"/tmp/demo\"}}\n";
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, content).unwrap();
+        let config = AutoSyncConfig {
+            transport: SyncTransport::Folder {
+                path: mirror.clone(),
+            },
+            device_id: "test".into(),
+            agents: vec![Agent::Codex],
+            ..AutoSyncConfig::default_for_home(&home)
+        };
+        let sync = || {
+            run_workbench_sync(
+                &home,
+                Roots::new(&home),
+                &config,
+                None,
+                &AtomicBool::new(false),
+                &mut |_| {},
+            )
+            .unwrap()
+        };
+        assert_eq!(sync().pushed_added, 1);
+        fs::write(
+            &compressed,
+            zstd::stream::encode_all(content.as_slice(), 3).unwrap(),
+        )
+        .unwrap();
+        fs::remove_file(&source).unwrap();
+
+        let status = inspect_auto_sync_status(&home, Roots::new(&home), &config).unwrap();
+        assert_eq!(
+            (status.synced, status.pending_new, status.pending_removal),
+            (1, 0, 0)
+        );
+        let repeat = sync();
+        assert_eq!(
+            (
+                repeat.pushed_added,
+                repeat.pushed_unchanged,
+                repeat.pushed_removed
+            ),
+            (0, 1, 0)
+        );
+        let remote = mirror.join("devices/test/codex/sessions");
+        assert_eq!(fs::read(remote.join(relative)).unwrap(), content);
+        assert!(!remote.join(format!("{relative}.zst")).exists());
+
+        let extended = [content.as_slice(), b"{}\n"].concat();
+        fs::write(
+            &compressed,
+            zstd::stream::encode_all(extended.as_slice(), 3).unwrap(),
+        )
+        .unwrap();
+        let changed = inspect_auto_sync_status(&home, Roots::new(&home), &config).unwrap();
+        assert_eq!(
+            (changed.synced, changed.pending_new, changed.pending_removal),
+            (0, 1, 0)
+        );
+        assert_eq!(sync().pushed_added, 1);
+        assert_eq!(
+            zstd::stream::decode_all(
+                fs::File::open(remote.join(format!("{relative}.zst"))).unwrap()
+            )
+            .unwrap(),
+            extended
+        );
+    }
+
+    #[test]
     fn fast_forwards_and_preserves_ahead_zstd_sessions() {
         let dir = tempfile::tempdir().unwrap();
         let sync_dir = dir.path().join("shared-sync");
@@ -4876,6 +5090,51 @@ mod tests {
         let report = apply(deletion.plan_id.as_deref().unwrap()).unwrap();
         assert_eq!(report.pushed_removed, 1);
         assert!(!remote.exists());
+    }
+
+    #[test]
+    fn history_persists_the_sync_trigger_and_reads_legacy_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let codex = home.join(".codex");
+        fs::create_dir_all(&codex).unwrap();
+        fs::write(codex.join("AGENTS.md"), "local guidance\n").unwrap();
+        let config = AutoSyncConfig {
+            transport: SyncTransport::Folder {
+                path: dir.path().join("remote"),
+            },
+            device_id: "test".into(),
+            agents: vec![Agent::Codex],
+            ..AutoSyncConfig::default_for_home(&home)
+        };
+        let roots = Roots::new(&home);
+        let cancel = AtomicBool::new(false);
+        run_workbench_sync(&home, roots.clone(), &config, None, &cancel, &mut |_| {}).unwrap();
+        run_auto_sync_with_trigger(
+            &home,
+            roots.clone(),
+            &config,
+            SyncDirection::Both,
+            SyncTrigger::Automatic,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap();
+        run_auto_sync(&home, roots, &config, SyncDirection::Push).unwrap();
+
+        let history = load_history(&home, 10);
+        assert_eq!(history.len(), 3);
+        for trigger in [
+            SyncTrigger::Manual,
+            SyncTrigger::Automatic,
+            SyncTrigger::CommandLine,
+        ] {
+            assert!(history.iter().any(|entry| entry.trigger == trigger));
+        }
+        let mut legacy = serde_json::to_value(&history[0]).unwrap();
+        legacy.as_object_mut().unwrap().remove("trigger");
+        fs::write(history_path(&config_path(&home)), format!("{legacy}\n")).unwrap();
+        assert_eq!(load_history(&home, 10)[0].trigger, SyncTrigger::Unknown);
     }
 
     #[test]

@@ -419,6 +419,7 @@ export interface AutoSyncReport {
 
 export interface AutoSyncHistoryEntry {
   timestamp: number;
+  trigger?: "manual" | "automatic" | "command_line" | "unknown";
   direction: "both" | "push" | "pull";
   device_id: string;
   pushed_added: number;

@@ -5,7 +5,7 @@ use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
 use threadtote_desktop::auto_sync::{
-    self, AutoSyncConfig, SyncDirection, SyncSchedule, SyncTransport,
+    self, AutoSyncConfig, SyncDirection, SyncSchedule, SyncTransport, SyncTrigger,
 };
 use threadtote_desktop::migration::Roots;
 
@@ -458,7 +458,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_OPEN => show_main_window(app),
-            MENU_SYNC_NOW => trigger_background_sync(app.clone()),
+            MENU_SYNC_NOW => trigger_tray_sync(app.clone(), SyncTrigger::Manual),
             MENU_TOGGLE_ENABLED => toggle_auto_sync_enabled(app),
             MENU_AUTO_SYNC_SETTINGS => {
                 show_main_window(app);
@@ -590,8 +590,13 @@ pub(crate) fn try_acquire_sync_guard(
     })
 }
 
-pub fn trigger_background_sync(app: AppHandle) {
-    let Some(guard) = try_acquire_sync_guard(&app, "background", None) else {
+fn trigger_tray_sync(app: AppHandle, trigger: SyncTrigger) {
+    let source = if trigger == SyncTrigger::Manual {
+        "manual"
+    } else {
+        "background"
+    };
+    let Some(guard) = try_acquire_sync_guard(&app, source, None) else {
         return;
     };
     let cancel = app.state::<crate::AutoSyncCancel>().begin(guard.run_id());
@@ -607,11 +612,12 @@ pub fn trigger_background_sync(app: AppHandle) {
             if !config.has_destination() {
                 return Err("Auto-sync destination is not configured.".to_owned());
             }
-            auto_sync::run_auto_sync_with_controls(
+            auto_sync::run_auto_sync_with_trigger(
                 &home,
                 Roots::new(&home),
                 &config,
                 SyncDirection::Both,
+                trigger,
                 &cancel,
                 &mut |update| progress.emit(update),
             )
@@ -775,7 +781,7 @@ pub fn spawn_background_sync_loop(app: AppHandle) {
             };
 
             if due {
-                trigger_background_sync(app.clone());
+                trigger_tray_sync(app.clone(), SyncTrigger::Automatic);
             }
         }
     });

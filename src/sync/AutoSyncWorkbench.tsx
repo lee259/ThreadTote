@@ -522,7 +522,7 @@ export function AutoSyncWorkbench({
     tone="warning"
     meta={[
       outcome.kind === "failed" ? outcome.message : undefined,
-      liveSyncedKeys.size ? t(isFolder ? "Written to sync folder: {0}" : "{0} files confirmed pushed", liveSyncedKeys.size) : undefined,
+      liveSyncedKeys.size ? t(isFolder ? "Written to sync folder: {0}" : "{0} files confirmed pushed this run", liveSyncedKeys.size) : undefined,
       t("{0} local files pending", pending),
     ].filter(Boolean).join(" · ")}
   /> : undefined;
