@@ -13,13 +13,18 @@ async function waitFor(description, probe) {
   throw new Error(`Timed out waiting for ${description}`);
 }
 
+let discovery = "DevTools endpoint unavailable";
 const target = await waitFor(`the ThreadTote WebView at ${origin}`, async () => {
   const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
     signal: AbortSignal.timeout(1_000),
   }).catch(() => undefined);
   if (!response?.ok) return;
-  return (await response.json()).find(page =>
+  const targets = await response.json();
+  discovery = `DevTools targets: ${JSON.stringify(targets.map(({ type, url }) => ({ type, url })))}`;
+  return targets.find(page =>
     page.type === "page" && page.webSocketDebuggerUrl && new URL(page.url).origin === origin);
+}).catch(error => {
+  throw new Error(`${error.message} (${discovery})`, { cause: error });
 });
 
 const socket = new WebSocket(target.webSocketDebuggerUrl);

@@ -143,17 +143,23 @@ jobs:
         shell: pwsh
         run: |
           $port = 9261
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
+          # WebView2 150+ ignores browser argument environment overrides on elevated runners.
+          # Use the per-executable machine policy only while testing (tauri-apps/wry#1782).
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          $exe = 'threadtote-desktop.exe'
           $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'threadtote-layout-webview'
           $env:CODEX_HOME = Join-Path $env:RUNNER_TEMP 'threadtote-layout-codex'
           $env:CLAUDE_CONFIG_DIR = Join-Path $env:RUNNER_TEMP 'threadtote-layout-claude'
-          $app = Join-Path $env:RUNNER_TEMP 'ThreadTote/threadtote-desktop.exe'
-          $process = Start-Process -FilePath $app -PassThru
+          $app = Join-Path $env:RUNNER_TEMP "ThreadTote/$exe"
+          New-Item -Path $policy -Force | Out-Null
+          New-ItemProperty -Path $policy -Name $exe -Value "--remote-debugging-port=$port" -PropertyType String -Force | Out-Null
           try {
+            $process = Start-Process -FilePath $app -PassThru
             node scripts/verify-desktop-navigation.mjs $port
             if ($LASTEXITCODE -ne 0) { throw "Desktop navigation check failed ($LASTEXITCODE)" }
           } finally {
-            Stop-Process -Id $process.Id -ErrorAction SilentlyContinue
+            if ($process) { Stop-Process -Id $process.Id -ErrorAction SilentlyContinue }
+            Remove-ItemProperty -Path $policy -Name $exe
           }
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
