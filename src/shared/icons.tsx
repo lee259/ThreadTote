@@ -1,4 +1,5 @@
 import {
+  ArrowLeft,
   ArrowRight,
   Bot,
   Brain,
@@ -52,6 +53,7 @@ function decorativeIcon(Icon: LucideIcon) {
 }
 
 export const IconAlertTriangle = decorativeIcon(TriangleAlert);
+export const IconArrowLeft = decorativeIcon(ArrowLeft);
 export const IconArrowRight = decorativeIcon(ArrowRight);
 export const IconBot = decorativeIcon(Bot);
 export const IconBrain = decorativeIcon(Brain);

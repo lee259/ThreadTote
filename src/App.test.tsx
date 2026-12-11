@@ -2081,6 +2081,9 @@ it("opens cross-workspace pending files and sync history from the Sync footer", 
     pushed_updated: 0, pushed_removed: 0, pushed_unchanged: 6, pulled_new: 0, pulled_updated: 0,
     pulled_skipped: 1, conflicts: [],
   }] });
+  let resolveFirstPreview: (result: Awaited<ReturnType<Desktop["previewItem"]>>) => void = () => {};
+  api.previewItem.mockImplementationOnce(() => new Promise(resolve => { resolveFirstPreview = resolve; }));
+  api.previewItem.mockResolvedValueOnce({ kind: "text", text: "Second preview content", truncated: false });
 
   render(<DesktopApp />);
   await waitForExportReady();
@@ -2088,12 +2091,28 @@ it("opens cross-workspace pending files and sync history from the Sync footer", 
   const pendingButton = await screen.findByRole("button", { name: "2 项待同步" });
   expect(screen.queryByText(/3673 个已同步/)).toBeNull();
   await user.click(pendingButton);
-  const pendingDialog = within(await screen.findByRole("dialog", { name: "全部待同步" }));
+  const dialog = await screen.findByRole("dialog", { name: "全部待同步" });
+  const pendingDialog = within(dialog);
   expect(pendingDialog.getByText("First pending session")).toBeTruthy();
   expect(pendingDialog.getByText("Second pending session")).toBeTruthy();
   expect(pendingDialog.getByText("alpha-project")).toBeTruthy();
   expect(pendingDialog.getByText("beta-project")).toBeTruthy();
   expect(pendingDialog.getByText("待分片同步")).toBeTruthy();
+  const firstPreview = pendingDialog.getByRole("button", { name: "预览 sessions/a.jsonl" });
+  const secondPreview = pendingDialog.getByRole("button", { name: "预览 sessions/b.jsonl" });
+  await user.click(firstPreview);
+  const back = await screen.findByRole("button", { name: "返回待同步清单" });
+  expect(screen.getAllByRole("dialog")).toEqual([dialog]);
+  expect(pendingDialog.queryByRole("list", { name: "全部待同步" })).toBeNull();
+  expect(back).toBe(document.activeElement);
+  await user.click(back);
+  expect(pendingDialog.getByRole("list", { name: "全部待同步" })).toBeTruthy();
+  expect(firstPreview).toBe(document.activeElement);
+  await user.click(secondPreview);
+  expect(await pendingDialog.findByText("Second preview content")).toBeTruthy();
+  await act(async () => resolveFirstPreview({ kind: "text", text: "Stale preview content", truncated: false }));
+  expect(screen.queryByText("Stale preview content")).toBeNull();
+  expect(pendingDialog.getByText("Second preview content")).toBeTruthy();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.getByRole("button", { name: "2 项待同步" })).toBe(document.activeElement);

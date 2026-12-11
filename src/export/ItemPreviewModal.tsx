@@ -185,58 +185,28 @@ function copyableContent(result?: ItemPreview): string | undefined {
   return undefined;
 }
 
-export function ItemPreviewModal({
-  preview,
-  included,
-  onLoadMore,
-  onToggleInclude,
-  onClose,
-}: {
-  preview?: { item: PreviewItem; agent?: Agent; result?: ItemPreview; error?: string; loadingMore?: boolean };
+export type ItemPreviewState = {
+  item: PreviewItem;
+  agent?: Agent;
+  result?: ItemPreview;
+  error?: string;
+  loadingMore?: boolean;
+};
+
+type ItemPreviewContentProps = {
+  preview: ItemPreviewState;
   included?: boolean;
   onLoadMore?: (nextLimit: number) => void;
   onToggleInclude?: () => void;
+  onClose?: () => void;
+};
+
+export function ItemPreviewModal({ preview, onClose, ...content }: Omit<ItemPreviewContentProps, "preview" | "onClose"> & {
+  preview?: ItemPreviewState;
   onClose: () => void;
 }) {
-  const { language, t, errorText } = useLanguage();
+  const { t } = useLanguage();
   const transitionDuration = useReducedMotion() ? 0 : 120;
-  const [copiedKey, setCopiedKey] = useState<"path" | "content" | null>(null);
-
-  useEffect(() => {
-    setCopiedKey(null);
-  }, [preview?.item.path]);
-
-  useEffect(() => {
-    if (!copiedKey) return;
-    const timer = window.setTimeout(() => setCopiedKey(null), 1600);
-    return () => window.clearTimeout(timer);
-  }, [copiedKey]);
-
-  async function copyText(kind: "path" | "content", text: string) {
-    try {
-      await navigator.clipboard?.writeText(text);
-      setCopiedKey(kind);
-    } catch {
-      // Clipboard may be unavailable in restricted contexts.
-    }
-  }
-
-  const item = preview?.item;
-  const result = preview?.result;
-  const displayPath = item ? (item.displayPath ?? item.path) : "";
-  const titleText = item
-    ? item.category === "skills"
-      ? `${item.name}/SKILL.md`
-      : item.name
-    : "";
-  const sessionTime = result?.kind === "session"
-    ? formatTimestamp(result.timestamp, language)
-    : undefined;
-  const projectLabel = item && result?.kind === "session"
-    ? (item.project || result.cwd)
-    : item?.project;
-  const fileBytes = result && "bytes" in result ? result.bytes : undefined;
-  const contentText = copyableContent(result);
 
   return (
     <Modal
@@ -254,148 +224,184 @@ export function ItemPreviewModal({
         body: styles.modalShellBody,
       }}
     >
-      {preview && item && (
-        <div className={styles.modalBody}>
-          <div className={styles.headerCard}>
-            <div className={styles.headerTop}>
-              <div className={styles.headerIdentity}>
-                {preview.agent && (
-                  <img
-                    width={16}
-                    height={16}
-                    src={agentLogos[preview.agent]}
-                    alt=""
-                  />
-                )}
-                <h2 className={styles.itemTitle}>{titleText}</h2>
-              </div>
-              <div className={styles.footerGroup}>
-                {preview.agent && (
-                  <span className={pill()}>{agentName(preview.agent)}</span>
-                )}
-                <span className={pill()}>{t(categoryLabels[item.category])}</span>
-              </div>
-            </div>
+      {preview && <ItemPreviewContent preview={preview} onClose={onClose} {...content} />}
+    </Modal>
+  );
+}
 
-            {displayPath !== titleText && (
-              <div className={styles.pathRow}>
-                <span className={`${styles.pathText} mono`}>{displayPath}</span>
-              </div>
-            )}
+export function ItemPreviewContent({ preview, included, onLoadMore, onToggleInclude, onClose }: ItemPreviewContentProps) {
+  const { language, t, errorText } = useLanguage();
+  const [copiedKey, setCopiedKey] = useState<"path" | "content" | null>(null);
 
-            {(projectLabel || sessionTime || fileBytes !== undefined || (result?.kind === "session" && (result.messageCount || result.toolCount || result.model)) || (result?.kind === "text" && result.lineCount !== undefined)) && (
-              <div className={styles.metaStrip}>
-                {projectLabel && (
-                  <span className={`${styles.metaItem} mono`}>
-                    <IconFolder size={13} />
-                    <span>{projectLabel}</span>
-                  </span>
-                )}
-                {result?.kind === "session" && result.model && (
-                  <span className={`${pill()} mono`}>{result.model}</span>
-                )}
-                {sessionTime && <span className="tabular">{sessionTime}</span>}
-                {result?.kind === "session" && result.messageCount !== undefined && result.messageCount > 0 && (
-                  <span className="tabular">{t("{0} messages", result.messageCount)}</span>
-                )}
-                {result?.kind === "session" && result.toolCount !== undefined && result.toolCount > 0 && (
-                  <span className="tabular">{t("{0} tool calls", result.toolCount)}</span>
-                )}
-                {result?.kind === "text" && result.lineCount !== undefined && (
-                  <span className="tabular">{t("{0} lines", result.lineCount)}</span>
-                )}
-                {fileBytes !== undefined && (
-                  <span className="tabular">{formatSize(fileBytes)}</span>
-                )}
-              </div>
+  useEffect(() => {
+    setCopiedKey(null);
+  }, [preview.item.path]);
+
+  useEffect(() => {
+    if (!copiedKey) return;
+    const timer = window.setTimeout(() => setCopiedKey(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [copiedKey]);
+
+  async function copyText(kind: "path" | "content", text: string) {
+    try {
+      await navigator.clipboard?.writeText(text);
+      setCopiedKey(kind);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
+  }
+
+  const { item, result } = preview;
+  const displayPath = item.displayPath ?? item.path;
+  const titleText = item.category === "skills" ? `${item.name}/SKILL.md` : item.name;
+  const sessionTime = result?.kind === "session"
+    ? formatTimestamp(result.timestamp, language)
+    : undefined;
+  const projectLabel = result?.kind === "session"
+    ? (item.project || result.cwd)
+    : item.project;
+  const fileBytes = result && "bytes" in result ? result.bytes : undefined;
+  const contentText = copyableContent(result);
+
+  return (
+    <div className={styles.modalBody}>
+      <div className={styles.headerCard}>
+        <div className={styles.headerTop}>
+          <div className={styles.headerIdentity}>
+            {preview.agent && (
+              <img
+                width={16}
+                height={16}
+                src={agentLogos[preview.agent]}
+                alt=""
+              />
             )}
+            <h2 className={styles.itemTitle}>{titleText}</h2>
           </div>
-
-          {preview.error ? (
-            <div className={styles.metadataCard}>
-              <Text size="sm" c="red" role="alert">
-                {t("Preview unavailable · {0}", errorText(preview.error))}
-              </Text>
-            </div>
-          ) : result ? (
-            result.kind === "session" ? (
-              <SessionTranscriptView
-                itemPath={item.path}
-                itemName={item.name}
-                result={result}
-                loadingMore={preview.loadingMore}
-                onLoadMore={onLoadMore}
-              />
-            ) : result.kind === "text" ? (
-              <TextPreviewBody
-                item={item}
-                result={result}
-                loadingMore={preview.loadingMore}
-                onLoadMore={onLoadMore}
-              />
-            ) : result.kind === "image" ? (
-              <PreviewImage preview={result} name={item.name} />
-            ) : (
-              <div className={styles.metadataCard}>
-                <Text size="sm" fw={600}>
-                  {result.fileType ?? t("Unknown format")} · {formatSize(result.bytes)}
-                </Text>
-                <Text size="sm" c="dimmed">
-                  {result.imageTooLarge
-                    ? t("Image exceeds 8 MiB. Showing file details only.")
-                    : t("Only file details are available for this format.")}
-                </Text>
-              </div>
-            )
-          ) : (
-            <div className={styles.metadataCard}>
-              <Text size="sm" c="dimmed" role="status">{t("Reading…")}</Text>
-            </div>
-          )}
-
-          <div className={styles.footerBar}>
-            <div className={styles.footerGroup}>
-              {contentText && (
-                <Button
-                  size="xs"
-                  variant="default"
-                  leftSection={copiedKey === "content" ? <IconCheck size={13} /> : <IconCopy size={13} />}
-                  onClick={() => void copyText("content", contentText)}
-                >
-                  {copiedKey === "content"
-                    ? t("Copied")
-                    : result?.kind === "session"
-                      ? t("Copy Markdown")
-                      : t("Copy content")}
-                </Button>
-              )}
-              <Button
-                size="xs"
-                variant="subtle"
-                color="gray"
-                leftSection={copiedKey === "path" ? <IconCheck size={13} /> : <IconCopy size={13} />}
-                onClick={() => void copyText("path", displayPath)}
-              >
-                {copiedKey === "path" ? t("Copied") : t("Copy path")}
-              </Button>
-            </div>
-            <div className={styles.footerGroup}>
-              {onToggleInclude && included !== undefined && (
-                <Button
-                  size="xs"
-                  variant={included ? "default" : "filled"}
-                  onClick={onToggleInclude}
-                >
-                  {included ? t("Remove from bundle") : t("Include in bundle")}
-                </Button>
-              )}
-              <Button size="xs" variant="default" onClick={onClose}>
-                {t("Close")}
-              </Button>
-            </div>
+          <div className={styles.footerGroup}>
+            {preview.agent && (
+              <span className={pill()}>{agentName(preview.agent)}</span>
+            )}
+            <span className={pill()}>{t(categoryLabels[item.category])}</span>
           </div>
         </div>
+
+        {displayPath !== titleText && (
+          <div className={styles.pathRow}>
+            <span className={`${styles.pathText} mono`}>{displayPath}</span>
+          </div>
+        )}
+
+        {(projectLabel || sessionTime || fileBytes !== undefined || (result?.kind === "session" && (result.messageCount || result.toolCount || result.model)) || (result?.kind === "text" && result.lineCount !== undefined)) && (
+          <div className={styles.metaStrip}>
+            {projectLabel && (
+              <span className={`${styles.metaItem} mono`}>
+                <IconFolder size={13} />
+                <span>{projectLabel}</span>
+              </span>
+            )}
+            {result?.kind === "session" && result.model && (
+              <span className={`${pill()} mono`}>{result.model}</span>
+            )}
+            {sessionTime && <span className="tabular">{sessionTime}</span>}
+            {result?.kind === "session" && result.messageCount !== undefined && result.messageCount > 0 && (
+              <span className="tabular">{t("{0} messages", result.messageCount)}</span>
+            )}
+            {result?.kind === "session" && result.toolCount !== undefined && result.toolCount > 0 && (
+              <span className="tabular">{t("{0} tool calls", result.toolCount)}</span>
+            )}
+            {result?.kind === "text" && result.lineCount !== undefined && (
+              <span className="tabular">{t("{0} lines", result.lineCount)}</span>
+            )}
+            {fileBytes !== undefined && (
+              <span className="tabular">{formatSize(fileBytes)}</span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {preview.error ? (
+        <div className={styles.metadataCard}>
+          <Text size="sm" c="red" role="alert">
+            {t("Preview unavailable · {0}", errorText(preview.error))}
+          </Text>
+        </div>
+      ) : result ? (
+        result.kind === "session" ? (
+          <SessionTranscriptView
+            itemPath={item.path}
+            itemName={item.name}
+            result={result}
+            loadingMore={preview.loadingMore}
+            onLoadMore={onLoadMore}
+          />
+        ) : result.kind === "text" ? (
+          <TextPreviewBody
+            item={item}
+            result={result}
+            loadingMore={preview.loadingMore}
+            onLoadMore={onLoadMore}
+          />
+        ) : result.kind === "image" ? (
+          <PreviewImage preview={result} name={item.name} />
+        ) : (
+          <div className={styles.metadataCard}>
+            <Text size="sm" fw={600}>
+              {result.fileType ?? t("Unknown format")} · {formatSize(result.bytes)}
+            </Text>
+            <Text size="sm" c="dimmed">
+              {result.imageTooLarge
+                ? t("Image exceeds 8 MiB. Showing file details only.")
+                : t("Only file details are available for this format.")}
+            </Text>
+          </div>
+        )
+      ) : (
+        <div className={styles.metadataCard}>
+          <Text size="sm" c="dimmed" role="status">{t("Reading…")}</Text>
+        </div>
       )}
-    </Modal>
+
+      <div className={styles.footerBar}>
+        <div className={styles.footerGroup}>
+          {contentText && (
+            <Button
+              size="xs"
+              variant="default"
+              leftSection={copiedKey === "content" ? <IconCheck size={13} /> : <IconCopy size={13} />}
+              onClick={() => void copyText("content", contentText)}
+            >
+              {copiedKey === "content"
+                ? t("Copied")
+                : result?.kind === "session"
+                  ? t("Copy Markdown")
+                  : t("Copy content")}
+            </Button>
+          )}
+          <Button
+            size="xs"
+            variant="subtle"
+            color="gray"
+            leftSection={copiedKey === "path" ? <IconCheck size={13} /> : <IconCopy size={13} />}
+            onClick={() => void copyText("path", displayPath)}
+          >
+            {copiedKey === "path" ? t("Copied") : t("Copy path")}
+          </Button>
+        </div>
+        <div className={styles.footerGroup}>
+          {onToggleInclude && included !== undefined && (
+            <Button
+              size="xs"
+              variant={included ? "default" : "filled"}
+              onClick={onToggleInclude}
+            >
+              {included ? t("Remove from bundle") : t("Include in bundle")}
+            </Button>
+          )}
+          {onClose && <Button size="xs" variant="default" onClick={onClose}>{t("Close")}</Button>}
+        </div>
+      </div>
+    </div>
   );
 }

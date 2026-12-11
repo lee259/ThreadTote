@@ -660,6 +660,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Kept local copy for {0}.": "已为 {0} 保留本地版本。",
   "{0} pending sync": "{0} 项待同步",
   "All pending sync items": "全部待同步",
+  "Back to pending sync items": "返回待同步清单",
   "No files pending sync.": "没有待同步文件",
   "Sync history": "同步记录",
   "Loading sync history…": "正在读取同步记录…",

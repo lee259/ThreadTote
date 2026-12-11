@@ -15,3 +15,19 @@ export const history = style({
     "&:hover": { color: theme.text.primary, backgroundColor: theme.surface.hover },
   },
 });
+
+export const pendingContent = style({
+  height: "min(640px, calc(100vh - 48px))",
+});
+
+export const pendingList = style({
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
+});
+
+export const backButton = style({
+  alignSelf: "flex-start",
+  flexShrink: 0,
+  marginBottom: 8,
+});

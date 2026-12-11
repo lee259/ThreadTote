@@ -4,7 +4,7 @@ import { WorkbenchTask } from "../shared/WorkbenchTask";
 import { Button, Checkbox, SegmentedControl, TextInput } from "@mantine/core";
 import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { AgentScopeSummary, ScopeEditorState } from "../export/ExportView.types";
-import { ItemPreviewModal, type PreviewItem } from "../export/ItemPreviewModal";
+import { ItemPreviewModal } from "../export/ItemPreviewModal";
 import { RemoteSyncModal } from "../export/RemoteSyncModal";
 import type { CategoryKey } from "../export/selection";
 import { WorkspaceScope, type WorkspaceSyncMode } from "../export/WorkspaceScope";
@@ -21,9 +21,9 @@ import type {
   AutoSyncReport,
   AutoSyncStatusSnapshot,
   Desktop,
-  ItemPreview,
 } from "../tauri/protocol";
 import * as styles from "./AutoSyncWorkbench.css";
+import { useSyncItemPreview } from "./useSyncItemPreview";
 
 interface AutoSyncWorkbenchProps {
   active: boolean;
@@ -122,14 +122,7 @@ export function AutoSyncWorkbench({
   const [gitMemory, setGitMemory] = useState({ repo_url: "", branch: "main", local_clone: "" });
   const [folderMemory, setFolderMemory] = useState("");
 
-  // Shared ItemPreviewModal state (identical to Export)
-  const [itemPreview, setItemPreview] = useState<{
-    item: PreviewItem;
-    agent?: Agent;
-    result?: ItemPreview;
-    error?: string;
-    loadingMore?: boolean;
-  }>();
+  const { itemPreview, openItemPreview, loadMoreItemPreview, closeItemPreview } = useSyncItemPreview(onPreviewItem);
 
   async function refreshSyncStatus() {
     const request = ++snapshotRequest.current;
@@ -374,32 +367,6 @@ export function AutoSyncWorkbench({
     }
   }
 
-  async function openItemPreview(item: PreviewItem, source?: Agent) {
-    setItemPreview({ item, agent: source });
-    try {
-      const result = await onPreviewItem(item.category, item.path, source);
-      setItemPreview(curr => curr?.item === item ? { item, agent: source, result } : curr);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setItemPreview(curr => curr?.item === item ? { item, agent: source, error: message } : curr);
-    }
-  }
-
-  async function loadMoreItemPreview(nextLimit: number) {
-    const active = itemPreview;
-    if (!active || active.loadingMore) return;
-    setItemPreview(curr => curr?.item === active.item ? { ...curr, loadingMore: true } : curr);
-    try {
-      const result = await onPreviewItem(active.item.category, active.item.path, active.agent, nextLimit);
-      setItemPreview(curr => curr?.item === active.item
-        ? { item: active.item, agent: active.agent, result, loadingMore: false }
-        : curr);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setItemPreview(curr => curr?.item === active.item ? { ...curr, error: message, loadingMore: false } : curr);
-    }
-  }
-
   if (!active) return null;
 
   // First-time unconfigured setup card
@@ -565,7 +532,7 @@ export function AutoSyncWorkbench({
     destinationWebUrl: webUrl,
     backgroundEnabled: Boolean(config?.enabled),
     activity: <SyncActivity items={snapshot ? pendingItems : undefined} excluded={snapshot?.excluded_size ?? 0}
-      scopes={agentScopes} disabled={disabled} onPreview={(item, agent) => void openItemPreview(item, agent)} />,
+      scopes={agentScopes} disabled={disabled} readPreview={onPreviewItem} />,
     statusFilter,
     onStatusFilterChange: setStatusFilter,
     itemStatus: lookupItemStatus,
@@ -647,7 +614,7 @@ export function AutoSyncWorkbench({
       <ItemPreviewModal
         preview={itemPreview}
         onLoadMore={nextLimit => void loadMoreItemPreview(nextLimit)}
-        onClose={() => setItemPreview(undefined)}
+        onClose={closeItemPreview}
       />
     </>
   );

@@ -24,7 +24,7 @@ export function WorkspaceFileRow({ title, path, metadata, selection, status, onP
   metadata: ReactNode;
   selection?: { checked: boolean; disabled: boolean; onChange: (checked: boolean) => void };
   status?: FileStatus;
-  onPreview?: () => void;
+  onPreview?: (trigger: HTMLButtonElement) => void;
   disabled?: boolean;
 }) {
   const { t } = useLanguage();
@@ -52,7 +52,7 @@ export function WorkspaceFileRow({ title, path, metadata, selection, status, onP
       )}
       {onPreview && (
         <Button className={styles.previewBtn} size="compact-xs" variant="subtle" color="gray"
-          disabled={disabled} aria-label={t("Preview {0}", path)} onClick={onPreview}>
+          disabled={disabled} aria-label={t("Preview {0}", path)} onClick={event => onPreview(event.currentTarget)}>
           {t("Preview")}
         </Button>
       )}

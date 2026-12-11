@@ -12,7 +12,7 @@ export function SyncPreviewFiles({ items, disabled, onPreview, mode = "removals"
   disabled: boolean;
   mode?: "removals" | "pending";
   describeItem?: (item: AutoSyncStatusItem) => { title?: string; workspace?: string };
-  onPreview: (item: PreviewItem, agent: AutoSyncStatusItem["agent"]) => void;
+  onPreview: (item: PreviewItem, agent: AutoSyncStatusItem["agent"], trigger: HTMLButtonElement) => void;
 }) {
   const { t } = useLanguage();
   if (!items.length) return <p className={styles.syncPreviewEmpty}>
@@ -36,7 +36,9 @@ export function SyncPreviewFiles({ items, disabled, onPreview, mode = "removals"
             </>}
             status={item.status}
             disabled={disabled}
-            onPreview={category && item.status !== "pending_removal" ? () => onPreview({ category, path: item.relative_path, name: title }, item.agent) : undefined}
+            onPreview={category && item.status !== "pending_removal"
+              ? trigger => onPreview({ category, path: item.relative_path, name: title }, item.agent, trigger)
+              : undefined}
           />
         );
       })}

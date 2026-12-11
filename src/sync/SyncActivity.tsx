@@ -1,14 +1,17 @@
 import { Button, Group, Loader, Modal, Stack, Text } from "@mantine/core";
 import { useReducedMotion } from "@mantine/hooks";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentScopeSummary } from "../export/ExportView.types";
-import type { PreviewItem } from "../export/ItemPreviewModal";
+import { ItemPreviewContent } from "../export/ItemPreviewModal";
+import * as previewStyles from "../export/ItemPreviewModal.css";
 import { useLanguage } from "../i18n/i18n";
+import { IconArrowLeft } from "../shared/icons";
 import { desktop } from "../tauri/native";
-import type { Agent, AutoSyncHistoryEntry, AutoSyncStatusItem } from "../tauri/protocol";
+import type { AutoSyncHistoryEntry, AutoSyncStatusItem, Desktop } from "../tauri/protocol";
 import * as styles from "./SyncActivity.css";
 import { SyncHistoryList } from "./SyncHistoryList";
 import { SyncPreviewFiles } from "./SyncPreviewFiles";
+import { useSyncItemPreview } from "./useSyncItemPreview";
 
 function HistoryContent() {
   const { t, errorText } = useLanguage();
@@ -40,16 +43,35 @@ function HistoryContent() {
   return <SyncHistoryList entries={history} />;
 }
 
-export function SyncActivity({ items, excluded, scopes, disabled, onPreview }: {
+export function SyncActivity({ items, excluded, scopes, disabled, readPreview }: {
   items?: AutoSyncStatusItem[];
   excluded: number;
   scopes: AgentScopeSummary[];
   disabled: boolean;
-  onPreview: (item: PreviewItem, agent: Agent) => void;
+  readPreview: Desktop["previewItem"];
 }) {
   const { t } = useLanguage();
   const reducedMotion = useReducedMotion();
   const [dialog, setDialog] = useState<"pending" | "history" | null>(null);
+  const { itemPreview, openItemPreview, loadMoreItemPreview, closeItemPreview } = useSyncItemPreview(readPreview);
+  const list = useRef<HTMLDivElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  const returnTo = useRef<{ trigger: HTMLButtonElement; scrollTop: number }>(null);
+  const showingPreview = Boolean(itemPreview);
+
+  useLayoutEffect(() => {
+    if (dialog !== "pending") return;
+    if (showingPreview) {
+      backButton.current?.focus();
+    } else if (returnTo.current && list.current) {
+      const { trigger, scrollTop } = returnTo.current;
+      list.current.scrollTop = scrollTop;
+      const target = list.current.contains(trigger) && !trigger.disabled ? trigger : list.current;
+      target.focus({ preventScroll: true });
+      returnTo.current = null;
+    }
+  }, [dialog, showingPreview]);
+
   const sessionDetails = useMemo(() => {
     const details = new Map<string, { title?: string; workspace?: string }>();
     for (const { agent, inventory } of scopes) {
@@ -81,24 +103,42 @@ export function SyncActivity({ items, excluded, scopes, disabled, onPreview }: {
           {t("Sync history")}
         </Button>
       </Group>
-      <Modal opened={dialog !== null} onClose={() => setDialog(null)} size="lg" centered
-        title={t(dialog === "pending" ? "All pending sync items" : "Sync history")}
+      <Modal opened={dialog !== null} onClose={() => {
+        returnTo.current = null;
+        closeItemPreview();
+        setDialog(null);
+      }} size={dialog === "pending" ? "xl" : "lg"} centered
+        title={t(dialog === "pending" ? showingPreview ? "Content preview" : "All pending sync items" : "Sync history")}
         closeButtonProps={{ "aria-label": t("Close") }}
+        classNames={dialog === "pending" ? {
+          content: `${previewStyles.modalContent} ${styles.pendingContent}`,
+          header: previewStyles.modalHeader,
+          body: previewStyles.modalShellBody,
+        } : undefined}
         transitionProps={{ duration: reducedMotion ? 0 : 120 }}>
-        {dialog === "pending" ? (
-          <SyncPreviewFiles
-            mode="pending"
-            items={items ?? []}
-            disabled={disabled}
-            describeItem={item => item.category === "sessions"
-              ? sessionDetails.get(`${item.agent}:${item.relative_path}`) ?? {}
-              : {}}
-            onPreview={(item, agent) => {
-              setDialog(null);
-              onPreview(item, agent);
-            }}
-          />
-        ) : dialog === "history" ? <HistoryContent /> : null}
+        {dialog === "pending" ? <>
+          <div ref={list} className={styles.pendingList} hidden={showingPreview} tabIndex={-1}>
+            <SyncPreviewFiles
+              mode="pending"
+              items={items ?? []}
+              disabled={disabled}
+              describeItem={item => item.category === "sessions"
+                ? sessionDetails.get(`${item.agent}:${item.relative_path}`) ?? {}
+                : {}}
+              onPreview={(item, agent, trigger) => {
+                returnTo.current = { trigger, scrollTop: list.current?.scrollTop ?? 0 };
+                void openItemPreview(item, agent);
+              }}
+            />
+          </div>
+          {itemPreview && <>
+            <Button ref={backButton} size="compact-sm" variant="subtle" className={styles.backButton}
+              leftSection={<IconArrowLeft size={14} />} onClick={closeItemPreview}>
+              {t("Back to pending sync items")}
+            </Button>
+            <ItemPreviewContent preview={itemPreview} onLoadMore={limit => void loadMoreItemPreview(limit)} />
+          </>}
+        </> : dialog === "history" ? <HistoryContent /> : null}
       </Modal>
     </>
   );
