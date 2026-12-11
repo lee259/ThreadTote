@@ -111,6 +111,27 @@ it.each(["success", "failure"])("old pagination %s cannot appear in a pending ne
   expect(result.current.itemPreview?.result).toEqual(transcript("fresh page"));
 });
 
+it("ignores a stale pagination callback after changing the preview in the same batch", async () => {
+  const fresh = pending();
+  const nextItem = { ...item, path: "sessions/other.jsonl" };
+  const read = vi.fn().mockResolvedValueOnce(transcript("first page"))
+    .mockReturnValueOnce(fresh.promise).mockResolvedValue(transcript("stale page"));
+  const { result } = renderHook(() => useSyncItemPreview(read));
+
+  await act(async () => result.current.openItemPreview(item, "codex"));
+  const { openItemPreview, loadMoreItemPreview } = result.current;
+  await act(async () => {
+    void openItemPreview(nextItem, "claude-code");
+    await loadMoreItemPreview(40);
+  });
+  await act(async () => fresh.resolve(transcript("new file")));
+
+  expect(result.current.itemPreview).toMatchObject({
+    item: nextItem, agent: "claude-code", result: transcript("new file"),
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
 it("current pagination failure keeps content and supports retry with the same limit", async () => {
   const user = userEvent.setup();
   const read = vi.fn().mockResolvedValueOnce(transcript("Visible first page"))

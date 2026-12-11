@@ -5,7 +5,7 @@ import { zhCN } from "./zh-CN";
 export type Language = "en" | "zh-CN";
 export const LANGUAGE_KEY = "agent-move.language";
 type Argument = string | number | undefined;
-type Translate = (message: string, ...args: Argument[]) => string;
+export type Translate = (message: string, ...args: Argument[]) => string;
 
 export function currentLanguage(): Language {
   return window.localStorage.getItem(LANGUAGE_KEY) === "zh-CN" ? "zh-CN" : "en";

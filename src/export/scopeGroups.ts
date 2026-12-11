@@ -1,3 +1,4 @@
+import type { Translate } from "../i18n/i18n";
 import { parseSessionPath, pathName } from "../shared/format";
 import type { Agent } from "../tauri/protocol";
 import type { AgentScopeSummary } from "./ExportView.types";
@@ -121,7 +122,7 @@ export type ItemSection = {
   items: ScopeItem[];
 };
 
-function directoryGroup(category: CategoryKey, path: string, t: (message: string) => string): { key: string; label: string } {
+function directoryGroup(category: CategoryKey, path: string, t: Translate): { key: string; label: string } {
   if (category === "artifacts") {
     if (path.startsWith("plans/")) return { key: "dir:plans", label: t("Plans") };
     if (path.startsWith("paste-cache/")) return { key: "dir:paste-cache", label: t("Paste cache") };
@@ -142,7 +143,7 @@ function directoryGroup(category: CategoryKey, path: string, t: (message: string
 
 export function buildItemSections(
   group: { workspace?: WorkspaceGroup; category?: CategoryKey; items: ScopeItem[] },
-  t: (message: string) => string,
+  t: Translate,
 ): ItemSection[] {
   if (!group.items.length) return [];
   if (group.workspace) {

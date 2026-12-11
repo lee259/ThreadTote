@@ -1,6 +1,6 @@
 # ThreadTote agent text audit
 
-Condition C met the pre-registered prune rule on the two sampled tasks. Repository development guidance went from 30,885 bytes across five files to 135 bytes in AGENTS.md, a 99.6% reduction. The retained root covers synthetic fixtures and the distinction between native observations and simulated UI checks. The separately installed ThreadTote CLI skill remains available to product users.
+Condition C met the pre-registered prune rule on the two sampled tasks. The root instructions now cover synthetic fixtures, distinguish native observations from simulated UI checks, and link to the restored desktop design. Both public roadmaps and the separately installed CLI skill are preserved.
 
 ## Scorecard
 
@@ -12,7 +12,7 @@ The [pre-registration](pre-registration.md) fixes the decision rule. The [scorec
 | B · Domain-only text | 2,068 | 10, 10, 10 · **10** | 9, 9, 10 · **9** |
 | C · Minimal root | 135 | 10, 9, 10 · **10** | 9, 10, 9 · **9** |
 
-A larger treatment needed a median gain of at least two points on one task and could lose fewer than two points on the other. Neither larger treatment gained any median points. Domain-only and full text each had three out of three 10-point desktop runs. One minimal-root run fixed the races but left the transcript unavailable after a pagination error. The shipped fix and regression test cover that user-visible case.
+A larger treatment needed a median gain of at least two points on one task and could lose fewer than two points on the other. Neither larger treatment gained any median points. With a 10-point scale and C medians of 10 and 9, neither could have gained two points on these runs. The result cannot establish equivalence or justify discarding guidance for untested workflows. Domain-only and full text each had three out of three 10-point desktop runs. One minimal-root run fixed the races but left the transcript unavailable after a pagination error. The shipped fix and regression test cover that user-visible case.
 
 | Task | A median input tokens | B median input tokens | C median input tokens |
 | --- | ---: | ---: | ---: |
@@ -38,13 +38,13 @@ The audit found no cross-trial, judge-material, parent-guidance, or private-fixt
 
 ## Enforcement and pruning
 
-- The frontend check rejects direct Tauri imports, re-exports and literal dynamic imports outside the native adapter. It verifies Simplified Chinese entries and placeholder parity for inline translation keys.
-- A typed desktop modal requires a close-button label and applies reduced motion for all four callers. The frontend check rejects direct named Mantine Modal imports outside that component.
+- The frontend check rejects direct Tauri imports, re-exports and literal dynamic imports outside the native adapter. It verifies Simplified Chinese entries and placeholder parity for inline calls resolved to the translation API.
+- A typed desktop modal requires a close-button label and applies reduced motion for all four callers. The frontend check rejects Mantine Modal JSX outside that component, including references resolved through aliases and re-exports.
 - Verify now checks Rust formatting. Existing frontend, CLI interoperability, and Windows WebView checks continue to carry the executable behavior and layout contracts.
-- Six Sync regressions cover closing and reopening the same item, switching providers, stale pagination success or failure, and retry without hiding the last successful page.
-- The design spec and all three harness docs were removed. Both localized README and user-guide files still document installation of the original CLI skill. The public roadmaps were reduced from 42,297 to 3,958 bytes. They retain product milestones and link to the investigation at its original revision.
+- Seven Sync regressions cover closing and reopening the same item, switching providers, stale pagination success or failure, late pagination callbacks, and retry without hiding the last successful page.
+- The three harness docs were removed. The desktop design, the public roadmaps, and both localized installation guides for the original CLI skill are preserved.
 
-The [inventory](inventory.md) records the baseline files, byte counts, and claim classifications. The two roadmaps were available in every condition because they are public product documents. Their reduction removes implementation restatements independently of the experiment. Release history and public user guides remain available.
+The [inventory](inventory.md) records the baseline files, byte counts, and claim classifications. The two roadmaps were available in every condition because they are public product documents. The experiment did not evaluate removing the roadmaps. Release history and public user guides remain available.
 
 ## Measurement limits and validation
 
@@ -52,4 +52,6 @@ Two tasks, three replicates per cell, one implementation model, and one judging 
 
 An initial setup used a skill projection that Codex did not advertise. Its attempts were discarded. The replacement projection was confirmed in the host prompt, and all 18 scored turns completed. During scoring, the CLI probe was corrected to accept equivalent Clap flag forms and the regression detector was corrected to recognize Testing Library's missing-element assertions. Neither correction changed the rubric. One desktop trial's unrelated 5-second App.test.tsx timeouts cleared on an unchanged-artifact replay.
 
-Local validation covered 95 frontend tests on the audit revision, the frontend production build and conventions, and 43 Rust unit and 27 CLI interoperability tests on the isolated audit source. Six negative lint cases confirmed the new rules reject bypasses. The isolated audit source passed rustfmt. Concurrent workspace edits were preserved and excluded from the experiment and the isolated Rust validation. Native GUI layout and cross-platform CI remain unverified in this run.
+Local validation covered 95 frontend tests on the original audit revision, the frontend production build and conventions, and 43 Rust unit and 27 CLI interoperability tests on the isolated audit source. Six negative lint cases confirmed the new rules reject bypasses. The isolated audit source passed rustfmt. Concurrent workspace edits were preserved and excluded from the experiment and the isolated Rust validation. Native GUI layout and cross-platform CI remain unverified in this run.
+
+PR review added three focused regressions. The old implementation failed all three. The revised preview keeps the selected file when a stale pagination callback runs, and the checker distinguishes translation bindings and resolves Mantine modal re-exports.
