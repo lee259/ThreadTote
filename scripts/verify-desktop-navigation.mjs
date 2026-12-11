@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
+import { verifyInstalledSync } from "./verify-desktop-sync.mjs";
 
 const [port, origin = "http://tauri.localhost"] = process.argv.slice(2);
 assert.match(port ?? "", /^\d+$/, "Pass the local DevTools port");
@@ -153,6 +154,9 @@ try {
         console.log(`Navigation fits: ${scenario}`);
       }
     }
+  }
+  if (process.env.THREADTOTE_WINDOWS_SYNC_FIXTURE) {
+    await verifyInstalledSync({ call, evaluate, waitFor }, process.env.THREADTOTE_WINDOWS_SYNC_FIXTURE);
   }
 } finally {
   socket.close();
