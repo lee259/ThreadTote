@@ -1104,7 +1104,24 @@ fn run_git_cancellable(dir: &Path, args: &[&str], cancel: &AtomicBool) -> Result
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .args(["-c", "core.autocrlf=false"])
+        // Each sync batch can invoke Git maintenance. Keep those background jobs
+        // out of sync and limit the delta search used by the foreground push.
+        .args([
+            "-c",
+            "core.autocrlf=false",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "pack.threads=1",
+            "-c",
+            "pack.windowMemory=32m",
+            "-c",
+            "pack.deltaCacheSize=16m",
+            "-c",
+            "core.bigFileThreshold=16m",
+        ])
         .args(args)
         .current_dir(dir)
         .spawn()
@@ -4032,6 +4049,47 @@ mod tests {
         assert_eq!(status.pending_new, 0);
         let report = run_auto_sync(&home, Roots::new(&home), &cfg, SyncDirection::Push).unwrap();
         assert_eq!(report.pushed_added, 0);
+    }
+
+    #[test]
+    fn sync_git_overrides_expensive_mirror_pack_settings_without_persisting_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .current_dir(dir.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "--quiet"]);
+        git(&["config", "--local", "maintenance.auto", "true"]);
+        git(&["config", "--local", "pack.threads", "8"]);
+
+        for (key, expected) in [
+            ("maintenance.auto", "false"),
+            ("gc.auto", "0"),
+            ("pack.threads", "1"),
+            ("pack.windowMemory", "32m"),
+            ("pack.deltaCacheSize", "16m"),
+            ("core.bigFileThreshold", "16m"),
+        ] {
+            assert_eq!(
+                run_git(dir.path(), &["config", "--get", key]).unwrap(),
+                expected,
+                "{key}"
+            );
+        }
+        assert_eq!(
+            git(&["config", "--local", "--get", "maintenance.auto"]),
+            "true"
+        );
+        assert_eq!(git(&["config", "--local", "--get", "pack.threads"]), "8");
     }
 
     #[test]
