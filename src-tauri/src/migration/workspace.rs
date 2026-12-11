@@ -277,8 +277,7 @@ pub(super) fn snapshot_projects_cancellable(
         .into_inner()
         .map_err(|_| "Workspace snapshot interrupted")?;
     for (index, slot) in slots.into_iter().enumerate() {
-        let (project, tracked, changes, files) =
-            slot.ok_or("Export preview cancelled.")?;
+        let (project, tracked, changes, files) = slot.ok_or("Export preview cancelled.")?;
         let prefix = workspace_prefix(index);
         selected.files.extend(
             files

@@ -120,7 +120,10 @@ impl Targets {
             files,
             artifacts,
             codex: codex.into(),
-            source_os: report["reference_source_os"].as_str().unwrap_or_default().into(),
+            source_os: report["reference_source_os"]
+                .as_str()
+                .unwrap_or_default()
+                .into(),
             destination: dest.to_path_buf(),
         })
     }
@@ -208,9 +211,11 @@ impl Targets {
             if !super::is_rollout(session_path) {
                 continue;
             }
-            let mut lines =
-                super::open_session_reader_from_read(session_path, archive.by_name(&entry.member)?)?
-                    .lines();
+            let mut lines = super::open_session_reader_from_read(
+                session_path,
+                archive.by_name(&entry.member)?,
+            )?
+            .lines();
             let Some(line) = lines.next().transpose()? else {
                 continue;
             };

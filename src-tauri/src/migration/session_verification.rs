@@ -49,7 +49,8 @@ pub(super) fn verify_sessions(
     let mut failed = Vec::new();
     let mut codex_client = None;
     if !native_candidates.is_empty() {
-        let report: Value = serde_json::from_reader(fs::File::open(disk_file(dest, "restore-report.json")?)?)?;
+        let report: Value =
+            serde_json::from_reader(fs::File::open(disk_file(dest, "restore-report.json")?)?)?;
         let linked = super::linked_project::from_report(&report, dest);
         let codex = dest.join("codex");
         let mut files = BTreeMap::<_, Vec<_>>::new();

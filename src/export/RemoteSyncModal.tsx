@@ -1,5 +1,5 @@
-import { Button, Checkbox, Modal, SegmentedControl, TextInput } from "@mantine/core";
-import { useReducedMotion } from "@mantine/hooks";
+import { Button, Checkbox, SegmentedControl, TextInput } from "@mantine/core";
+import { DesktopModal } from "../shared/DesktopModal";
 import { useEffect, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import * as settingsStyles from "../settings/SettingsModal.css";
@@ -15,7 +15,6 @@ interface RemoteSyncModalProps {
 
 export function RemoteSyncModal({ opened, onClose, onSavedAndStart, preserveBackgroundSetting }: RemoteSyncModalProps) {
   const { t, errorText } = useLanguage();
-  const reducedMotion = useReducedMotion();
   const [config, setConfig] = useState<AutoSyncConfig | null>(null);
   const [icloudFolder, setIcloudFolder] = useState<string | null>(null);
   const [enableAutoBackground, setEnableAutoBackground] = useState(true);
@@ -96,7 +95,7 @@ export function RemoteSyncModal({ opened, onClose, onSavedAndStart, preserveBack
   }
 
   return (
-    <Modal
+    <DesktopModal
       opened={opened}
       onClose={saving ? () => {} : onClose}
       title={t("Configure sync destination")}
@@ -105,7 +104,6 @@ export function RemoteSyncModal({ opened, onClose, onSavedAndStart, preserveBack
       closeOnClickOutside={!saving}
       closeOnEscape={!saving}
       closeButtonProps={{ "aria-label": t("Close") }}
-      transitionProps={{ duration: reducedMotion ? 0 : 120 }}
     >
       <div style={{ display: "grid", gap: 14 }}>
         <span className={settingsStyles.desc}>
@@ -221,6 +219,6 @@ export function RemoteSyncModal({ opened, onClose, onSavedAndStart, preserveBack
           </Button>
         </div>
       </div>
-    </Modal>
+    </DesktopModal>
   );
 }

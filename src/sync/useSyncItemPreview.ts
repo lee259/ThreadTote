@@ -1,35 +1,45 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ItemPreviewState, PreviewItem } from "../export/ItemPreviewModal";
 import type { Agent, Desktop } from "../tauri/protocol";
 
 export function useSyncItemPreview(readPreview: Desktop["previewItem"]) {
   const [itemPreview, setItemPreview] = useState<ItemPreviewState>();
+  const latestRequest = useRef(0);
 
   async function openItemPreview(item: PreviewItem, source?: Agent) {
+    const request = ++latestRequest.current;
     setItemPreview({ item, agent: source });
     try {
       const result = await readPreview(item.category, item.path, source);
-      setItemPreview(curr => curr?.item === item ? { item, agent: source, result } : curr);
+      if (request === latestRequest.current) setItemPreview({ item, agent: source, result });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setItemPreview(curr => curr?.item === item ? { item, agent: source, error: message } : curr);
+      if (request === latestRequest.current) setItemPreview({ item, agent: source, error: message });
     }
   }
 
   async function loadMoreItemPreview(nextLimit: number) {
     const active = itemPreview;
-    if (!active || active.loadingMore) return;
-    setItemPreview(curr => curr?.item === active.item ? { ...curr, loadingMore: true } : curr);
+    if (!active?.result || active.loadingMore) return;
+    const request = ++latestRequest.current;
+    setItemPreview({ ...active, error: undefined, loadingMore: true });
     try {
       const result = await readPreview(active.item.category, active.item.path, active.agent, nextLimit);
-      setItemPreview(curr => curr?.item === active.item
-        ? { item: active.item, agent: active.agent, result, loadingMore: false }
-        : curr);
+      if (request === latestRequest.current) {
+        setItemPreview({ ...active, result, error: undefined, loadingMore: false });
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setItemPreview(curr => curr?.item === active.item ? { ...curr, error: message, loadingMore: false } : curr);
+      if (request === latestRequest.current) {
+        setItemPreview({ ...active, error: message, loadingMore: false });
+      }
     }
   }
 
-  return { itemPreview, openItemPreview, loadMoreItemPreview, closeItemPreview: () => setItemPreview(undefined) };
+  function closeItemPreview() {
+    latestRequest.current++;
+    setItemPreview(undefined);
+  }
+
+  return { itemPreview, openItemPreview, loadMoreItemPreview, closeItemPreview };
 }

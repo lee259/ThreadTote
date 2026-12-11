@@ -97,20 +97,6 @@ Install ThreadTote on both computers (and Git if you’re moving Git workspaces)
 
 [macOS first launch](docs/user-guide.md#install)
 
-## Use the Skill in your agent
-
-Install the CLI, then install the [ThreadTote Skill](skills/threadtote/SKILL.md) with GitHub CLI:
-
-```sh
-gh skill install lee259/ThreadTote threadtote --agent codex --scope project
-```
-
-For Claude Code, use `--agent claude-code`. Then ask your agent directly:
-
-> $threadtote Export this Git project's Codex session and workspace. Show me the preview first.
-
-[Skill and desktop handoff](docs/user-guide.md#use-the-cli-with-codex)
-
 ---
 
 [User guide](docs/user-guide.md) · [Product roadmap](docs/roadmap.md) · [MIT License](LICENSE)

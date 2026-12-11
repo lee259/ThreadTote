@@ -633,8 +633,18 @@ fn cli_can_restore_a_bundle_from_the_desktop_backend() -> migration::Result<()> 
     ]);
     assert_eq!(failed.status.code(), Some(1));
     assert!(!dest.exists());
+
+    let approved_plan = plan_id(&report);
+    assert_eq!(approved_plan.len(), 64);
+    assert!(approved_plan.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    let altered_plan = format!("{approved_plan}\n");
+    let mut stale_apply = restore.to_vec();
+    stale_apply.extend(["--apply", &altered_plan]);
+    assert_eq!(fixture.cli(&stale_apply).status.code(), Some(1));
+    assert!(!dest.exists());
+
     let mut apply = restore.to_vec();
-    apply.extend(["--apply", plan_id(&report)]);
+    apply.extend(["--apply", approved_plan]);
     fixture.ok(&apply);
     assert_eq!(fixture.cli(&apply).status.code(), Some(1));
     assert_restored(&dest)
