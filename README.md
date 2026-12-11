@@ -2,38 +2,39 @@
 
 English · [简体中文](README.zh-CN.md)
 
-[![Release](https://img.shields.io/github/v/release/lee259/ThreadTote?style=flat-square)](https://github.com/lee259/ThreadTote/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
-[![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-555?style=flat-square)](https://github.com/lee259/ThreadTote/releases/latest)
+**Move your Codex or Claude Code session to another computer, with the Git changes you still have in progress.**
 
-**Pick up your Codex or Claude Code work on another computer.**
+ThreadTote bundles the selected conversation and its workspace so you can pick up the same task on the receiving computer. If you switch computers regularly, you can also sync sessions and settings through a private Git repository or shared folder you choose.
 
-- **Changing computers?** Export a bundle with your sessions, Git workspaces and uncommitted changes, skills, and memories. Restore it on the new computer and resume the original session. [Move to a new computer](#desktop-quick-start)
-- **Switching between two computers?** Sync sessions, skills, and settings through a private Git repository or a shared folder you choose. That destination stores the synced copies. You can enable per-file `age` encryption. [Set up daily sync](docs/user-guide.md#daily-device-sync)
+**[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.4.15/ThreadTote-0.4.15-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.4.15/ThreadTote-0.4.15-windows-x64-setup.exe)** · [Linux CLI (x64)](docs/user-guide.md#install) · [All releases](https://github.com/lee259/ThreadTote/releases/latest)
 
-**[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.4.15/ThreadTote-0.4.15-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.4.15/ThreadTote-0.4.15-windows-x64-setup.exe)** · **[All releases & CLI](https://github.com/lee259/ThreadTote/releases/latest)**
+![ThreadTote desktop demo: preview a session and its Git workspace, restore the bundle, and copy the resume command](docs/brand/threadtote-session-handoff-en.gif)
 
-[Why ThreadTote](#why-threadtote) · [CLI & Auto-sync quick start](#cli--auto-sync-quick-start) · [Desktop quick start](#desktop-quick-start) · [Use the Skill in your agent](#use-the-skill-in-your-agent)
+[Try it on one computer](#desktop-quick-start) · [Set up daily sync](docs/user-guide.md#daily-device-sync) · [CLI](#cli--auto-sync-quick-start) · [Agent Skill](#use-the-skill-in-your-agent)
 
-![Export a session with its workspace, restore the bundle, and copy the resume command](docs/brand/threadtote-session-handoff-en.gif)
+## Desktop quick start
+
+With Git installed, choose a session from a small Git project with a change you haven’t committed. You can try the export and restore flow on one computer using a new destination folder.
+
+1. In **Export**, select the session and its Git workspace. Review the preview and save a ZIP bundle.
+2. In **Import**, open the bundle, choose a new folder, and confirm the preview. Open the restored workspace and run `git status --short` to see the changes that came with it.
+3. To continue the conversation, copy the session's resume command from the result. Run it with the matching agent installed and sign in when prompted.
+
+[macOS first launch](docs/user-guide.md#install) · [Desktop walkthrough](docs/user-guide.md#desktop-quick-start)
 
 ## Why ThreadTote
 
-- **Private, incremental auto-sync across devices**: Sync sessions, memories, guidance, plans, and config over your own **Private Git repository** or **Shared folder** (iCloud Drive / Syncthing / NAS). Supports optional per-file `age` encryption (unchanged files are never re-encrypted), native OS background schedulers (`launchd` / Task Scheduler / `systemd`), Agent `Stop` hook auto-push, and safe conflict preservation with one-click resolution.
-- **Full-fidelity machine migration**: Bundle active & archived sessions (including zstd-compressed Codex `.jsonl.zst`), Git branches with staged/unstaged changes, skills, memories, rules, slash commands, subagents, and MCP/plugin reconnect checklists — then resume the original session ID on the destination machine.
-- **Desktop app + CLI + TUI + Agent Skill**: One shared Rust core powers the native Tauri v2 desktop app (light/dark themes, English & 简体中文), interactive `threadtote tui`, JSON-scriptable CLI, and an installable Agent Skill.
-- **Local lifecycle hooks**: Run custom scripts on `pre_export`, `post_export`, `pre_restore`, `post_restore`, `pre_sync`, `post_sync`, `on_conflict`, and `on_error` via `~/.config/threadtote/hooks.toml`.
+| When you need to | Use |
+| --- | --- |
+| **Move an unfinished project** | Bundle the session with its Git branch, reachable history, staged and unstaged changes, and selected untracked files. Restore it into a new folder or link a compatible checkout. |
+| **Keep two computers in step** | Sync sessions, Skills, memory, rules, and supported settings incrementally through your own private Git repository or shared folder. Enable background runs, Agent Stop hooks, or per-file `age` encryption as needed. |
+| **Carry over your agent setup** | Include selected Skills, rules, memories, and portable settings in the bundle. Use the reconnect checklist to set up MCP servers, plugins, and hooks on the destination. |
 
 ## What gets synced & migrated
 
-| Asset | Codex | Claude Code |
-| --- | :---: | :---: |
-| Sessions & archived sessions (`.jsonl` & `.jsonl.zst`) | Yes | Yes |
-| Git workspaces (branch, reachable history, staged & unstaged changes) | Yes | Yes |
-| Skills, user rules (`AGENTS.md` / `CLAUDE.md`), prompts & slash commands | Yes | Yes |
-| Local memories & project auto-memory | Yes | Yes |
-| Artifacts, plans & subagents | Yes | Yes |
-| Portable config & MCP / Plugin / Hook reconnect checklist | Yes | Yes |
+The export preview shows the selected files and identifies sessions that will be kept as archives. To resume a session, include or link its working directory. For an encrypted migration bundle, use the receiving device's `age` public key.
+
+[Migration coverage](docs/user-guide.md#what-moves) · [Claude Code restore notes](docs/user-guide.md#resume-a-claude-code-session) · [Daily sync guide](docs/user-guide.md#daily-device-sync)
 
 ## CLI & Auto-sync quick start
 
@@ -64,39 +65,33 @@ Choose **Export a bundle** on the old device, then **Import a bundle** on the ne
 ### Set up automatic cross-device sync
 
 ```sh
-# 1. Point ThreadTote at a private Git repo (or --transport folder --folder ~/iCloud/threadtote)
 threadtote auto-sync init --transport git --repo git@github.com:you/my-agent-sync.git
 threadtote auto-sync test
-
-# 2. Run incremental push & pull now
 threadtote auto-sync run
-# Inspect sync files or push only the Agent files in an export-set selection
 threadtote auto-sync status --files
-threadtote auto-sync push-selection --selection selections.json
+```
 
-# Remote copies are retained until you confirm the removal preview
+For folder sync, background scheduling, or removal previews, see the [daily sync guide](docs/user-guide.md#daily-device-sync).
+
+<details>
+<summary>More sync commands</summary>
+
+Pass an export-set selection JSON to push selected files. Use the plan ID from the removal preview to confirm the listed removals. The scheduler and Stop hooks are optional.
+
+```sh
+threadtote auto-sync push-selection --selection selections.json
 threadtote auto-sync preview-removals
 threadtote auto-sync run --push-only --apply-removals PLAN_ID
-
-# 3. Optional: install native OS background schedule + Agent Stop hooks
 threadtote auto-sync scheduler install
 threadtote auto-sync install-codex-hook
 threadtote auto-sync install-claude-hook
 ```
 
+</details>
+
 Files over 64 MiB are synced in parts up to a source size of 256 MiB. Upgrade both devices to a build that supports chunked sync before receiving these files.
 
 For scripts, use `threadtote inventory`, `threadtote export` / `threadtote restore` (preview first, then `--apply PLAN_ID`), and `threadtote verify RESTORED_FOLDER`. All commands output JSON. [Copyable CLI examples](docs/user-guide.md#cli-quick-start) · [Build from source](docs/user-guide.md#build-from-source)
-
-## Desktop quick start
-
-Install ThreadTote on both computers (and Git if you’re moving Git workspaces):
-
-1. **Export on the old computer.** Select sessions, Git workspaces, skills, and memories in **Export**. Preview and save a `.zip` or an `age`-encrypted `.age` bundle.
-2. **Restore on the new computer.** Open the bundle in **Import**, preview the destination, and confirm.
-3. **Pick up your session.** Copy the generated resume command and run it in a terminal on the receiving machine.
-
-[macOS first launch](docs/user-guide.md#install)
 
 ## Use the Skill in your agent
 
