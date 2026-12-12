@@ -43,6 +43,11 @@ vi.mock("./tauri/native", () => ({
     getHookLogs: vi.fn(),
     getAutoSyncConfig: vi.fn(),
     saveAutoSyncConfig: vi.fn(),
+    configureWorkspaces: vi.fn(),
+    listSyncWorkspaces: vi.fn(),
+    previewWorkspaceChanges: vi.fn(),
+    shareWorkspaceChanges: vi.fn(),
+    restoreSyncWorkspace: vi.fn(),
     getIncomingSync: vi.fn(),
     repairGitCache: vi.fn(),
     getAutoSyncStatus: vi.fn(),
@@ -2459,4 +2464,114 @@ it("offers a copy-only GitHub proxy test from settings after a timeout", async (
   expect(await navigator.clipboard.readText()).toBe(cmd);
   expect(api.testAutoSyncConnection).toHaveBeenCalledTimes(1);
   expect(api.saveAutoSyncConfig).not.toHaveBeenCalled();
+});
+
+it("surfaces incoming Claude files independently of local inventory and the first page", async () => {
+  const user = userEvent.setup();
+  const existing = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: {
+    ...existing.config, enabled: true, transport: { kind: "folder", path: "/tmp/shared" },
+  } });
+  api.getAutoSyncStatus.mockResolvedValue({ ...await desktop.getAutoSyncStatus(), configured: true, pending_new: 1, items: [
+    { agent: "codex", category: "guidance", relative_path: "AGENTS.md", bytes: 10, key: "codex/guidance/AGENTS.md", status: "pending_new" },
+  ] });
+  const file = { device_id: "fixture", agent: "claude-code" as const, category: "sessions", bytes: 5, review: false };
+  api.getIncomingSync.mockResolvedValue({ devices: ["fixture"], items: [
+    { ...file, agent: "codex", relative_path: "sessions/other.jsonl" },
+    ...Array.from({ length: 60 }, (_, index) => ({ ...file, relative_path: `projects/test/${index}.jsonl` })),
+    { ...file, category: "skills", relative_path: "example/SKILL.md" },
+    { ...file, category: "memories", relative_path: "projects/test/memory/MEMORY.md" },
+    { ...file, category: "configuration", relative_path: "settings.json" },
+  ] });
+  render(<DesktopApp />);
+  const incoming = await screen.findByRole("button", { name: "Claude Code · 63 个文件待接收" });
+  expect(screen.getByRole("button", { name: "Claude Code 本机 0" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Codex 本机 1" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "65 项待同步" })).toBeTruthy();
+  await user.click(incoming);
+  const panel = within(await screen.findByRole("dialog", { name: "全部待同步" }));
+  expect(panel.getByRole("combobox", { name: "筛选 Agent" })).toHaveProperty("value", "claude-code");
+  expect(panel.getByRole("button", { name: "会话 60" })).toBeTruthy();
+  expect(panel.queryByText("sessions/other.jsonl")).toBeNull();
+  await user.click(panel.getByRole("button", { name: "共享 Skill 1" }));
+  expect(panel.getByText("example/SKILL.md")).toBeTruthy();
+  await user.click(panel.getByRole("button", { name: "记忆 1" }));
+  expect(panel.getByText("projects/test/memory/MEMORY.md")).toBeTruthy();
+  await user.click(panel.getByRole("button", { name: "配置 1" }));
+  expect(panel.getByText("settings.json")).toBeTruthy();
+  await user.selectOptions(panel.getByRole("combobox"), "all");
+  await user.click(panel.getByRole("button", { name: "本机待同步 1" }));
+  expect(panel.getByText("AGENTS.md", { selector: "span.mono" })).toBeTruthy();
+  expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+});
+
+describe("Git workspace sync", () => {
+  const project = { source: "/Users/example/Projects/demo", origin: "https://example.invalid/org/demo.git", branch: "feature", head: "a".repeat(40), sessions: 3 };
+  const peer = { ...project, device: "source", token: "approved-version", matched: null, local_head: null, changes: 1024 };
+  const listing = { enabled: true, remote: [peer], local: [project], legacy: [] };
+  async function open() {
+    const user = userEvent.setup();
+    const existing = await desktop.getAutoSyncConfig();
+    api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: {
+      ...existing.config, enabled: true, transport: { kind: "folder", path: "/tmp/shared" },
+    } });
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: "Git 工作区" }));
+    const modal = within(await screen.findByRole("dialog", { name: "Git 工作区" }));
+    await modal.findByText(project.origin);
+    return { user, modal };
+  }
+
+  it("requires a destination and explicit opt-in for changes before cloning", async () => {
+    api.listSyncWorkspaces.mockResolvedValue(listing);
+    api.pick.mockResolvedValue("D:\\Projects");
+    api.restoreSyncWorkspace.mockResolvedValue({ path: "D:\\Projects\\demo", sessions: 3 });
+    const { user, modal } = await open();
+    expect(api.restoreSyncWorkspace).not.toHaveBeenCalled();
+    await user.click(modal.getByRole("button", { name: "克隆到新目录" }));
+    expect(modal.getByRole("button", { name: "克隆并关联" })).toHaveProperty("disabled", true);
+    const changes = modal.getByRole("checkbox", { name: /恢复已分享/ });
+    expect(changes).toHaveProperty("checked", false);
+    await user.click(changes);
+    await user.click(modal.getByRole("button", { name: "选择上级目录" }));
+    await user.click(modal.getByRole("button", { name: "克隆并关联" }));
+    expect(api.restoreSyncWorkspace).toHaveBeenCalledWith(expect.objectContaining({
+      action: "clone", device: "source", token: "approved-version", path: "D:\\Projects\\demo", changes: true,
+    }));
+    expect(await modal.findByRole("button", { name: /拉取文件并更新/ })).toBeTruthy();
+    expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+  });
+
+  it("links a match, keeps local changes and refreshes sessions by pulling only", async () => {
+    api.listSyncWorkspaces.mockResolvedValue({ ...listing, remote: [{ ...peer, matched: "/local/demo", local_head: "b".repeat(40) }] });
+    api.restoreSyncWorkspace.mockResolvedValue({ path: "/local/demo", sessions: 3 });
+    api.runAutoSync.mockResolvedValue({ timestamp: 1, direction: "pull", device_id: "receiver", pushed_added: 0,
+      pushed_updated: 0, pushed_removed: 0, pushed_unchanged: 0, pulled_new: 1, pulled_updated: 0,
+      pulled_skipped: 0, conflicts: [], hooks_ran: [] });
+    const { user, modal } = await open();
+    expect(modal.getByText(/本机提交与来源不同/)).toBeTruthy();
+    await user.click(modal.getByRole("button", { name: "使用匹配仓库" }));
+    await user.click(modal.getByRole("button", { name: "确认关联" }));
+    expect(api.restoreSyncWorkspace).toHaveBeenCalledWith(expect.objectContaining({ action: "link", path: "/local/demo" }));
+    await user.click(await modal.findByRole("button", { name: /拉取文件并更新/ }));
+    expect(api.runAutoSync).toHaveBeenCalledWith("pull", undefined, expect.any(String));
+  });
+
+  it("previews again when the untracked selection changes and shares only on confirmation", async () => {
+    api.listSyncWorkspaces.mockResolvedValue(listing);
+    api.previewWorkspaceChanges.mockImplementation(async (_, include) => ({
+      files: ["tracked.txt"], untracked: ["chosen.txt", "private.txt"], encrypted: false,
+      head: project.head, bytes: 203, plan: include.length ? "new-plan" : "first-plan",
+    }));
+    api.shareWorkspaceChanges.mockResolvedValue({ bytes: 203 });
+    const { user, modal } = await open();
+    await user.click(modal.getByText("本机（1）"));
+    await user.click(modal.getByRole("button", { name: "预览改动" }));
+    expect((await modal.findByRole("checkbox", { name: "private.txt" }))).toHaveProperty("checked", false);
+    expect(modal.getByText(/未加密。/)).toBeTruthy();
+    await user.click(modal.getByRole("checkbox", { name: "chosen.txt" }));
+    expect(api.shareWorkspaceChanges).not.toHaveBeenCalled();
+    await user.click(modal.getByRole("button", { name: "分享选中的改动" }));
+    expect(api.shareWorkspaceChanges).toHaveBeenCalledWith(project.source, ["chosen.txt"], "new-plan");
+  });
 });

@@ -11,7 +11,7 @@ use std::{
 };
 use zip::ZipArchive;
 
-pub(super) fn git_root(cwd: &str) -> Option<PathBuf> {
+pub(crate) fn git_root(cwd: &str) -> Option<PathBuf> {
     let directory = Path::new(cwd).canonicalize().ok()?;
     // Avoid spawning Git for unrelated directories such as a user's home.
     directory

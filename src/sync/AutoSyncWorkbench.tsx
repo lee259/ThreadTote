@@ -1,5 +1,7 @@
+import { WorkspaceSyncModal } from "./WorkspaceSyncModal";
+import { SyncPullIssues } from "./SyncPullIssues";
 import { GitSyncHelp } from "./GitSyncHelp";
-import { SyncActivity } from "./SyncActivity";
+import { SyncActivity, type PendingView } from "./SyncActivity";
 import { WorkbenchLayout } from "../shared/Workbench";
 import { WorkbenchTask } from "../shared/WorkbenchTask";
 import { Button, Checkbox, SegmentedControl, TextInput } from "@mantine/core";
@@ -105,6 +107,8 @@ export function AutoSyncWorkbench({
   const observedRun = useRef(false);
   const activeRunId = useRef<string | undefined>(undefined);
   const snapshotRequest = useRef(0);
+  const [showProjects, setShowProjects] = useState(false);
+  const [pendingView, setPendingView] = useState<PendingView>();
   const [incoming, setIncoming] = useState<IncomingStatus>();
   const [remoteError, setRemoteError] = useState<string>();
   const [repair, setRepair] = useState<RepairProgress>();
@@ -346,7 +350,7 @@ export function AutoSyncWorkbench({
     await runSyncNow();
   }
 
-  async function runSyncNow() {
+  async function runSyncNow(pullOnly = false) {
     if (syncing || disabled || manualRun.current || observedRun.current) return;
     const runId = crypto.randomUUID();
     manualRun.current = true;
@@ -360,7 +364,8 @@ export function AutoSyncWorkbench({
     setProgress({ stage: "connecting" });
     let reviewRemovals = false;
     try {
-      const report = await desktop.runWorkbenchSync(previewSnapshot?.plan_id, runId);
+      const report = pullOnly ? await desktop.runAutoSync("pull", undefined, runId)
+        : await desktop.runWorkbenchSync(previewSnapshot?.plan_id, runId);
       setOutcome({ kind: "complete", report });
       if (report.pulled_new || report.pulled_updated || report.pulled_recovered) onScan();
     } catch (err) {
@@ -582,9 +587,7 @@ export function AutoSyncWorkbench({
     ].filter(Boolean).join(" · ")}
     detail={(needsAttention || conflicts.length > 0 || report.backup_directory) ? <>
       {report.recording_error?.split("\n").map(error => <div key={error}>{errorText(error)}</div>)}
-      {pullIssues.map(issue => <div key={JSON.stringify([issue.device_id, issue.relative_path, issue.reason])}>
-        <code>{issue.device_id}{issue.relative_path ? ` · ${issue.relative_path}` : ""}</code> · {errorText(issue.reason)}
-      </div>)}
+      {pullIssues.length > 0 && <SyncPullIssues issues={pullIssues} />}
       {pullIssues.length > 0 && <div>{t("Check the sync destination, then run Sync now again.")}</div>}
       {conflicts.map(item => <div key={JSON.stringify([item.device_id, item.agent, item.category, item.relative_path])}><code>{item.relative_path}</code> · {errorText(item.reason)}</div>)}
       {conflicts.length > 0 && <Button size="compact-xs" variant="subtle" onClick={onOpenSyncSettings}>
@@ -634,13 +637,25 @@ export function AutoSyncWorkbench({
         {backup && <span> {t("Cache backup: {0}", backup)}</span>}
       </>}
     /> : null;
+  const localByAgent = { codex: 0, "claude-code": 0 };
+  for (const item of snapshot?.items ?? []) {
+    if (item.status !== "pending_removal") localByAgent[item.agent]++;
+  }
+  const incomingByAgent: Partial<Record<Agent, number>> = {};
+  for (const item of incoming?.items ?? []) {
+    incomingByAgent[item.agent] = (incomingByAgent[item.agent] ?? 0) + 1;
+  }
   const syncMode: WorkspaceSyncMode = {
+    localByAgent: snapshot ? localByAgent : undefined,
+    incomingByAgent,
+    onWorkspaces: () => setShowProjects(true),
+    onShowIncoming: agent => setPendingView({ agent, direction: "incoming" }),
     repairable,
     destinationLabel: config ? destShortName(config) : "",
     destinationKind: config?.transport.kind ?? "git",
     destinationWebUrl: webUrl,
     backgroundEnabled: Boolean(config?.enabled),
-    activity: <SyncActivity incoming={incoming?.items} remoteUnknown={!incoming} items={snapshot ? pendingItems : undefined} excluded={snapshot?.excluded_size ?? 0}
+    activity: <SyncActivity view={pendingView} onViewChange={setPendingView} incoming={incoming?.items} remoteUnknown={!incoming} items={snapshot ? pendingItems : undefined} excluded={snapshot?.excluded_size ?? 0}
       scopes={agentScopes} disabled={disabled} readPreview={onPreviewItem} />,
     statusFilter,
     onStatusFilterChange: setStatusFilter,
@@ -708,6 +723,8 @@ export function AutoSyncWorkbench({
         onPreviewItem={(item, source) => void openItemPreview(item, source)}
       />
 
+      {showProjects && <WorkspaceSyncModal onClose={() => { setShowProjects(false); void refreshSyncStatus(); }}
+        onPull={() => { setShowProjects(false); void runSyncNow(true); }} disabled={disabled || syncing} />}
       <RemoteSyncModal
         opened={setupModalOpen}
         preserveBackgroundSetting

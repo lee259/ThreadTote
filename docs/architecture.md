@@ -57,6 +57,9 @@ src-tauri/
 │   │   └── history.rs         Restore operations, backups, and rollback
 │   ├── auto_sync.rs           Public sync entry points and run orchestration
 │   ├── auto_sync/
+│   │   ├── workspaces/       Repository identity, discovery, links and opt-in changes
+│   │   ├── incoming.rs         Read-only peer previews
+│   │   ├── repair.rs           Replacement of damaged default Git mirrors
 │   │   ├── receive.rs         Incoming files, conflicts, and retry decisions
 │   │   ├── state.rs           Local state, locks, and history
 │   │   ├── publish.rs         File publication and batch accounting
@@ -93,6 +96,12 @@ Host code depends on the relevant workflow entry points. The workflows depend on
 2. The caller chooses the files and checks removal approval. [Publication](../src-tauri/src/auto_sync/publish.rs) overlays updates on the previous device index. Git checkpoints retain unprocessed entries. Only the final index can drop approved removals, after rechecking the source. A selected push has no removal set.
 3. [Transport](../src-tauri/src/auto_sync/transport.rs) prepares the locked destination and handles Git commits and pushes. A preview reads the confirmed remote index because a working tree can contain unpushed changes.
 4. [Receipt](../src-tauri/src/auto_sync/receive.rs) checks pending writes against local files. [State](../src-tauri/src/auto_sync/state.rs) coordinates locks, persists those decisions and appends history. [Desktop sync events](../src/sync/useAutoSyncEvents.ts) handle startup configuration and background completion. Application navigation stays in `App.tsx`.
+
+### Daily sync workspaces
+
+The optional device index fields `workspaces` and `changes` leave the file map and bundle formats intact. [Workspace discovery](../src-tauri/src/auto_sync/workspaces/mod.rs) reads session working directories and sanitizes origins. Remote metadata can suggest a local link. It never authorizes a clone or a write into an existing project. Manual links are local to a transport, peer and repository identity. The incoming preview and receiver resolve the same mappings. On a changed binding the receiver checks prior writable state before rebasing session paths.
+
+[Sharing](../src-tauri/src/auto_sync/workspaces/changes.rs) binds a one-time approval to the current config, workspace version and selected bytes. [Restoration](../src-tauri/src/auto_sync/workspaces/restore.rs) verifies the reviewed version, creates an isolated checkout, checks optional content digests and applies staged and unstaged diffs before publishing the new directory. Old readers ignore the extra fields. An older writer can drop them, so refresh from an updated source.
 
 ## Write and completion contracts
 
@@ -132,4 +141,4 @@ An operating-system file lock coordinates ThreadTote runs that share the same lo
 
 - Run `cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli` with synthetic fixtures. The publication test cancels the second Git batch and resumes through daily sync. The [CLI interoperability tests](../src-tauri/tests/cli_interop.rs) cover interrupted receipt, local edits, missing copies, preview validity and rollback.
 - Run `pnpm check:frontend`, `pnpm build` and `pnpm test` to check the adapter and simulated UI. A recovered write must be visible separately from new writes, pending issues and recording failures.
-- Report native app observations separately. The [Windows installed-app checks](../.github/workflows/verify.yml) exercise the packaged desktop build.
+- Report native app observations separately. The [Windows installed-app checks](../.github/workflows/release.yml) exercise the packaged desktop build.

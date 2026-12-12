@@ -2908,3 +2908,120 @@ fn file_sync_checks_changes_without_building_workspace_inventory() -> migration:
     );
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn workspace_cli_clones_reviewed_origin_then_restores_selected_changes() -> migration::Result<()> {
+    // A local Git upload-pack fixture exercises the SSH clone path without a network or credentials.
+    use std::os::unix::fs::PermissionsExt;
+    let a = Fixture::new()?;
+    let b = Fixture::new()?;
+    let repo = a.home.join("demo");
+    let store = a.home.join("sync.git");
+    fs::create_dir(&repo)?;
+    fs::write(repo.join("tracked"), "initial\n")?;
+    git_fixture(
+        &repo,
+        &[
+            &["init", "-q", "-b", "work"],
+            &["add", "tracked"],
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "seed",
+                "--no-gpg-sign",
+            ],
+            &[
+                "remote",
+                "add",
+                "origin",
+                "git@example.invalid:org/demo.git",
+            ],
+            &[
+                "init",
+                "-q",
+                "--bare",
+                "-b",
+                "main",
+                store.to_str().unwrap(),
+            ],
+        ],
+    )?;
+    fs::write(repo.join("tracked"), "edits\n")?;
+    fs::write(repo.join("extra"), "untracked")?;
+    let session = "sessions/rollout-2026-01-01T00-00-00-00000000-0000-4000-8000-000000000001.jsonl";
+    fs::create_dir_all(a.codex.join("sessions"))?;
+    fs::write(a.codex.join(session),json!({"type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000001","cwd":repo}}).to_string())?;
+    let ssh = b.home.join("fixture-ssh");
+    fs::write(
+        &ssh,
+        "#!/bin/sh\nexec git upload-pack \"$FIXTURE_REPOSITORY\"\n",
+    )?;
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755))?;
+    let run = |fixture: &Fixture, args: &[&str]| -> migration::Result<Value> {
+        let result = fixture
+            .sync_cli()
+            .env("GIT_SSH", &ssh)
+            .env("GIT_SSH_VARIANT", "ssh")
+            .env_remove("GIT_SSH_COMMAND")
+            .env("FIXTURE_REPOSITORY", &repo)
+            .env("GIT_CONFIG_GLOBAL", b.home.join("empty"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(args)
+            .output()?;
+        assert!(
+            result.status.success(),
+            "{args:?} {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        Ok(serde_json::from_slice(&result.stdout)?)
+    };
+    for (f, id) in [(&a, "mac"), (&b, "receiver")] {
+        run(
+            f,
+            &["init", "--repo", store.to_str().unwrap(), "--device", id],
+        )?;
+    }
+    run(&a, &["run", "--push-only"])?;
+    let path = repo.to_str().unwrap();
+    let preview = run(&a, &["workspace", "preview", path, "--include", "extra"])?;
+    run(
+        &a,
+        &[
+            "workspace",
+            "share",
+            path,
+            "--include",
+            "extra",
+            "--plan",
+            preview["plan"].as_str().unwrap(),
+        ],
+    )?;
+    let list = run(&b, &["workspace", "list"])?;
+    let item = &list["remote"][0];
+    assert_eq!(item["origin"], "git@example.invalid:org/demo.git");
+    assert_eq!(item["branch"], "work");
+    assert!(item["matched"].is_null());
+    let dest = b.home.join("restored");
+    run(
+        &b,
+        &[
+            "workspace",
+            "clone",
+            "mac",
+            item["token"].as_str().unwrap(),
+            dest.to_str().unwrap(),
+            "--changes",
+        ],
+    )?;
+    assert_eq!(fs::read_to_string(dest.join("tracked"))?, "edits\n");
+    assert_eq!(fs::read_to_string(dest.join("extra"))?, "untracked");
+    run(&b, &["run", "--pull-only"])?;
+    let received: Value = serde_json::from_slice(&fs::read(b.codex.join(session))?)?;
+    assert_eq!(received["payload"]["cwd"], json!(dest));
+    Ok(())
+}

@@ -6,36 +6,47 @@ on:
       - 'v*'
   workflow_dispatch:
     inputs:
+      publish:
+        description: 'Publish after full verification (leave off for a dry run)'
+        type: boolean
+        default: false
       tag:
         description: 'Release tag to publish (e.g. v0.4.4). Defaults to v<package.json version>.'
         required: false
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  checks:
+    uses: ./.github/workflows/verify.yml
+
   build-macos:
+    needs: checks
     name: Build macOS (arm64)
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
-      - uses: pnpm/action-setup@v4
+          cache: pnpm
 
       - name: Install Rust
         run: rustup update stable && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -46,18 +57,27 @@ jobs:
           VERSION=$(node -p "require('./package.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: Run macOS frontend and core tests
+        run: |
+          pnpm test
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli
+
       - name: Build macOS desktop package
         env:
-          TAURI_UPDATER_PUBLIC_KEY: ${{ secrets.TAURI_UPDATER_PUBLIC_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ (github.event_name == 'push' || inputs.publish) && secrets.TAURI_UPDATER_PUBLIC_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ (github.event_name == 'push' || inputs.publish) && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (github.event_name == 'push' || inputs.publish) && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          APPLE_CERTIFICATE: ${{ (github.event_name == 'push' || inputs.publish) && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ (github.event_name == 'push' || inputs.publish) && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ (github.event_name == 'push' || inputs.publish) && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ (github.event_name == 'push' || inputs.publish) && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ (github.event_name == 'push' || inputs.publish) && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ (github.event_name == 'push' || inputs.publish) && secrets.APPLE_TEAM_ID || '' }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "${{ inputs.publish }}" != true ]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            export APPLE_SIGNING_IDENTITY=-
+          fi
           if [ -n "$APPLE_CERTIFICATE" ] && [ -z "$APPLE_ID" ]; then
             KEYCHAIN_PATH="$RUNNER_TEMP/threadtote-signing.keychain-db"
             KEYCHAIN_PASS="$(uuidgen)"
@@ -91,8 +111,8 @@ jobs:
           if [ -n "$TAURI_UPDATER_PUBLIC_KEY" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             pnpm build:desktop:release
           else
-            echo "::notice::TAURI_UPDATER_PUBLIC_KEY / TAURI_SIGNING_PRIVATE_KEY not set; building unsigned macOS DMG without updater artifacts."
-            pnpm exec tauri build --bundles dmg --ci -- --locked
+            echo "::notice::Building a macOS verification package without updater artifacts."
+            pnpm exec tauri build --bundles app,dmg --ci -- --locked
             mkdir -p src-tauri/target/release/bundle/release-assets
             cp "src-tauri/target/release/bundle/dmg/ThreadTote_${{ steps.meta.outputs.version }}_aarch64.dmg" \
                "src-tauri/target/release/bundle/release-assets/ThreadTote-${{ steps.meta.outputs.version }}-macos-arm64.dmg"
@@ -105,6 +125,19 @@ jobs:
           tar -czf "src-tauri/target/release/bundle/release-assets/threadtote-${{ steps.meta.outputs.version }}-macos-arm64.tar.gz" \
             -C src-tauri/target/release threadtote
 
+      - name: Verify packaged macOS app, DMG and CLI
+        run: |
+          bundles=src-tauri/target/release/bundle
+          app="$bundles/macos/ThreadTote.app"
+          version="$(node -p "require('./package.json').version")"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
+          test "$(lipo -archs "$app/Contents/MacOS/threadtote-desktop")" = arm64
+          codesign --verify --deep --strict "$app"
+          hdiutil verify "$bundles/release-assets/ThreadTote-$version-macos-arm64.dmg"
+          cli=src-tauri/target/release/threadtote
+          test "$("$cli" --version)" = "threadtote $version"
+          test "$(lipo -archs "$cli")" = arm64
+
       - uses: actions/upload-artifact@v4
         with:
           name: release-assets-macos
@@ -112,22 +145,26 @@ jobs:
           if-no-files-found: error
 
   build-windows:
+    needs: checks
     name: Build Windows (x64)
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
-      - uses: pnpm/action-setup@v4
+          cache: pnpm
 
       - name: Install Rust
         run: rustup update stable && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -139,30 +176,90 @@ jobs:
           $version = node -p "require('./package.json').version"
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
+      - name: Run Windows frontend tests
+        run: pnpm test
+      - name: Run Windows core and CLI tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli
+
       - name: Build Windows desktop installer
         shell: pwsh
         env:
-          TAURI_UPDATER_PUBLIC_KEY: ${{ secrets.TAURI_UPDATER_PUBLIC_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ (github.event_name == 'push' || inputs.publish) && secrets.TAURI_UPDATER_PUBLIC_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ (github.event_name == 'push' || inputs.publish) && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (github.event_name == 'push' || inputs.publish) && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
           if ($env:TAURI_UPDATER_PUBLIC_KEY -and $env:TAURI_SIGNING_PRIVATE_KEY) {
             pnpm build:desktop:release
           } else {
-            Write-Host "::notice::TAURI_UPDATER_PUBLIC_KEY / TAURI_SIGNING_PRIVATE_KEY not set; building unsigned Windows NSIS installer without updater artifacts."
-            pnpm exec tauri build --bundles nsis --ci -- --locked
+            Write-Host "::notice::Building a Windows verification package without updater artifacts."
+            $pubkey = (Get-Content -Raw src-tauri/updater.pub).Trim()
+            $config = Join-Path $env:RUNNER_TEMP 'threadtote-updater.json'
+            @{ plugins = @{ updater = @{ pubkey = $pubkey } } } | ConvertTo-Json -Depth 5 |
+              Set-Content -Path $config -Encoding utf8NoBOM
+            pnpm exec tauri build --bundles nsis --ci --config $config -- --locked
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $out = "src-tauri/target/release/bundle/release-assets"
             New-Item -ItemType Directory -Force -Path $out | Out-Null
             Copy-Item "src-tauri/target/release/bundle/nsis/ThreadTote_${{ steps.meta.outputs.version }}_x64-setup.exe" `
               "$out/ThreadTote-${{ steps.meta.outputs.version }}-windows-x64-setup.exe"
           }
 
+      - name: Smoke-test the NSIS installation
+        env:
+          CHECK_PRODUCTION_KEY: ${{ github.event_name == 'push' || inputs.publish }}
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $assets = Join-Path $PWD 'src-tauri/target/release/bundle/release-assets'
+          $setup = Join-Path $assets "ThreadTote-${version}-windows-x64-setup.exe"
+          $destination = Join-Path $env:RUNNER_TEMP 'ThreadTote'
+          $result = Start-Process -FilePath $setup -ArgumentList '/S', "/D=$destination" -PassThru -Wait
+          if ($result.ExitCode -ne 0) { throw "NSIS exited with code $($result.ExitCode)" }
+          $app = Get-Item (Join-Path $destination 'threadtote-desktop.exe')
+          if ($app.VersionInfo.ProductVersion -ne $version) { throw 'Wrong installed app version' }
+          if ($env:CHECK_PRODUCTION_KEY -eq 'true') {
+            $pubkey = (Get-Content -Raw src-tauri/updater.pub).Trim()
+            $binary = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($app.FullName))
+            if (!$binary.Contains($pubkey)) { throw 'Missing production updater public key' }
+          }
+      - name: Verify navigation and incremental sync in the installed Windows app
+        shell: pwsh
+        run: |
+          $port = 9261
+          # WebView2 150+ ignores browser argument environment overrides on elevated runners.
+          # Use the per-executable machine policy only while testing (tauri-apps/wry#1782).
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          $exe = 'threadtote-desktop.exe'
+          $fixture = Join-Path $env:RUNNER_TEMP 'threadtote-installed-app'
+          node scripts/verify-desktop-sync.mjs --prepare $fixture
+          if ($LASTEXITCODE -ne 0) { throw "Could not prepare the installed sync fixture" }
+          $env:THREADTOTE_WINDOWS_SYNC_FIXTURE = $fixture
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $fixture 'webview'
+          $env:CODEX_HOME = Join-Path $fixture 'codex'
+          $env:CLAUDE_CONFIG_DIR = Join-Path $fixture 'claude'
+          $env:THREADTOTE_SYNC_CONFIG = Join-Path $fixture 'sync.toml'
+          $env:THREADTOTE_HOOKS_CONFIG = Join-Path $fixture 'hooks.toml'
+          $env:GIT_CONFIG_GLOBAL = Join-Path $fixture 'gitconfig'
+          $env:GIT_CONFIG_NOSYSTEM = '1'
+          $app = Join-Path $env:RUNNER_TEMP "ThreadTote/$exe"
+          New-Item -Path $policy -Force | Out-Null
+          New-ItemProperty -Path $policy -Name $exe -Value "--remote-debugging-port=$port" -PropertyType String -Force | Out-Null
+          try {
+            $process = Start-Process -FilePath $app -PassThru
+            node scripts/verify-desktop-navigation.mjs $port
+            if ($LASTEXITCODE -ne 0) { throw "Installed app check failed ($LASTEXITCODE)" }
+          } finally {
+            if ($process) { Stop-Process -Id $process.Id -ErrorAction SilentlyContinue }
+            Remove-ItemProperty -Path $policy -Name $exe
+          }
       - name: Build Windows standalone CLI
         shell: pwsh
         run: |
           cargo build --release --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli --bin threadtote
           $out = "src-tauri/target/release/bundle/release-assets"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((& ./src-tauri/target/release/threadtote.exe --version) -ne "threadtote ${{ steps.meta.outputs.version }}") { throw 'Wrong CLI version' }
           Compress-Archive -Path "src-tauri/target/release/threadtote.exe" `
             -DestinationPath "$out/threadtote-${{ steps.meta.outputs.version }}-windows-x64.zip" -Force
 
@@ -173,6 +270,7 @@ jobs:
           if-no-files-found: error
 
   build-linux-cli:
+    needs: checks
     name: Build Linux CLI (x64)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -187,6 +285,9 @@ jobs:
 
       - name: Install Rust
         run: rustup update stable && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
 
       - name: Read version
         id: meta
@@ -198,6 +299,7 @@ jobs:
         run: |
           cargo build --release --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli --bin threadtote
           mkdir -p src-tauri/target/release/bundle/release-assets
+          test "$(src-tauri/target/release/threadtote --version)" = "threadtote ${{ steps.meta.outputs.version }}"
           tar -czf "src-tauri/target/release/bundle/release-assets/threadtote-${{ steps.meta.outputs.version }}-linux-x64.tar.gz" \
             -C src-tauri/target/release threadtote
 
@@ -208,6 +310,11 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: github.event_name == 'push' || inputs.publish
+    permissions:
+      contents: write
+    outputs:
+      stable: ${{ steps.publish.outputs.stable }}
     name: Publish GitHub Release
     runs-on: ubuntu-latest
     needs: [build-macos, build-windows, build-linux-cli]
@@ -217,11 +324,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
-      - uses: pnpm/action-setup@v4
+          cache: pnpm
 
       - uses: actions/download-artifact@v4
         with:
@@ -231,10 +338,12 @@ jobs:
 
       - name: Resolve version and tag
         id: meta
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; then
-            TAG="${{ inputs.tag }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "$REQUESTED_TAG" ]; then
+            TAG="$REQUESTED_TAG"
           elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF_NAME}"
           else
@@ -260,6 +369,7 @@ jobs:
           ls -la release-assets
 
       - name: Create or update GitHub Release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -273,7 +383,15 @@ jobs:
             echo "::warning::Publishing as draft because latest.json is missing. Configure TAURI_UPDATER_PUBLIC_KEY and TAURI_SIGNING_PRIVATE_KEY secrets to publish a signed Latest release."
           fi
 
+          echo "stable=$HAS_UPDATER" >> "$GITHUB_OUTPUT"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$HAS_UPDATER" != true ] && [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != true ]; then
+              echo "::error::Refusing to replace a published release without updater signatures."
+              exit 1
+            fi
             gh release upload "$TAG" release-assets/* --clobber
             EDIT_ARGS=(--title "ThreadTote ${VERSION}")
             if [ -f "$NOTES_FILE" ]; then
@@ -284,7 +402,7 @@ jobs:
             fi
             gh release edit "$TAG" "${EDIT_ARGS[@]}"
           else
-            CREATE_ARGS=(--title "ThreadTote ${VERSION}")
+            CREATE_ARGS=(--title "ThreadTote ${VERSION}" --target "$GITHUB_SHA")
             if [ -f "$NOTES_FILE" ]; then
               CREATE_ARGS+=(--notes-file "$NOTES_FILE")
             else
@@ -295,3 +413,8 @@ jobs:
             fi
             gh release create "$TAG" release-assets/* "${CREATE_ARGS[@]}"
           fi
+
+  verify-update:
+    needs: publish
+    if: needs.publish.outputs.stable == 'true'
+    uses: ./.github/workflows/verify-windows-update.yml

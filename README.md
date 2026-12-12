@@ -30,6 +30,8 @@ With Git installed, choose a session from a small Git project with a change you 
 | **Keep two computers in step** | Sync sessions, Skills, memory, rules, and supported settings incrementally through your own private Git repository or shared folder. Enable background runs, Agent Stop hooks, or per-file `age` encryption as needed. |
 | **Carry over your agent setup** | Include selected Skills, rules, memories, and portable settings in the bundle. Use the reconnect checklist to set up MCP servers, plugins, and hooks on the destination. |
 
+Use [workspace sync and recovery](docs/user-guide.md#workspace-sync-and-recovery) to match local repositories, choose missing projects to clone and optionally share uncommitted changes.
+
 ## What gets synced & migrated
 
 The export preview shows the selected files and identifies sessions that will be kept as archives. To resume a session, include or link its working directory. For an encrypted migration bundle, use the receiving device's `age` public key.

@@ -697,6 +697,24 @@ async fn get_auto_sync_status(
 }
 
 #[tauri::command]
+async fn sync_workspaces(
+    app: AppHandle,
+    request: auto_sync::workspaces::Request,
+) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        auto_sync::workspaces::execute(
+            &home,
+            &Roots::new(&home),
+            &auto_sync::load_config(&home)?,
+            request,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn get_incoming_sync(app: AppHandle) -> Result<auto_sync::IncomingStatus, String> {
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -851,6 +869,7 @@ fn main() {
             save_auto_sync_config,
             get_auto_sync_status,
             get_incoming_sync,
+            sync_workspaces,
             repair_git_cache,
             run_auto_sync,
             run_workbench_sync,

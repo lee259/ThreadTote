@@ -326,6 +326,7 @@ export interface AutoSyncPathMapping {
 }
 
 export interface AutoSyncConfig {
+  share_workspaces?: boolean;
   enabled: boolean;
   transport: SyncTransport;
   device_id: string;
@@ -397,6 +398,39 @@ export interface AutoSyncStatusItem {
 export type RepairProgress =
   | { stage: "checking" | "downloading" | "verifying" | "replacing" }
   | { stage: "receiving" | "resolving" | "checking_out"; percent: number };
+
+export interface SyncProject {
+  source: string;
+  origin: string | null;
+  branch: string;
+  head: string;
+  sessions: number;
+}
+
+export interface PeerProject extends SyncProject {
+  device: string;
+  token: string;
+  matched: string | null;
+  local_head: string | null;
+  changes: number | null;
+}
+
+export interface WorkspaceList {
+  remote_error?: string | null;
+  enabled: boolean;
+  local: SyncProject[];
+  remote: PeerProject[];
+  legacy: string[];
+}
+
+export interface WorkspacePreview {
+  plan: string;
+  files: string[];
+  untracked: string[];
+  bytes: number;
+  head: string;
+  encrypted: boolean;
+}
 
 export interface IncomingStatus {
   devices: string[];
@@ -548,6 +582,11 @@ export interface Desktop {
   getHookLogs(limit?: number): Promise<HookLogsResponse>;
   getAutoSyncConfig(): Promise<AutoSyncConfigResponse>;
   saveAutoSyncConfig(config: AutoSyncConfig): Promise<AutoSyncConfigResponse>;
+  configureWorkspaces(enabled: boolean): Promise<{ enabled: boolean }>;
+  listSyncWorkspaces(search?: string): Promise<WorkspaceList>;
+  previewWorkspaceChanges(root: string, include: string[]): Promise<WorkspacePreview>;
+  shareWorkspaceChanges(root: string, include: string[], plan: string): Promise<{ bytes: number }>;
+  restoreSyncWorkspace(request: { action: "link" | "clone"; token: string; device: string; path: string; from?: string; changes?: boolean }): Promise<{ path: string; sessions: number }>;
   getIncomingSync(): Promise<IncomingStatus>;
   repairGitCache(onProgress?: (progress: RepairProgress) => void): Promise<string>;
   getAutoSyncStatus(preview?: boolean, removalsOnly?: boolean): Promise<AutoSyncStatusSnapshot>;

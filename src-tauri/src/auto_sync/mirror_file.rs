@@ -1,5 +1,6 @@
 use super::{
-    atomic_write, decrypt_bytes, encrypt_bytes, safe_relative_path, sha256_hex, SyncFileEntry,
+    atomic_write, decrypt_bytes, encrypt_bytes, safe_relative_path, sha256_hex, AutoSyncConfig,
+    SyncFileEntry, SyncTransport,
 };
 use std::{
     fs::{self, File},
@@ -119,18 +120,19 @@ fn write_part(path: &Path, plain: &[u8], recipient: Option<&str>) -> Result<u64,
 pub(super) fn read(
     root: &Path,
     entry: &SyncFileEntry,
-    identity: Option<&Path>,
+    config: &AutoSyncConfig,
     cancel: &AtomicBool,
 ) -> Result<Option<Vec<u8>>, String> {
-    let decryption_key = || {
-        if entry.encrypted {
-            identity
-                .map(Some)
-                .ok_or("Remote sync files are encrypted. Configure your private key path first.")
-        } else {
-            Ok(None)
-        }
-    };
+    let decryption_key =
+        || {
+            if entry.encrypted {
+                config.identity.as_deref().map(Some).ok_or(
+                    "Remote sync files are encrypted. Configure your private key path first.",
+                )
+            } else {
+                Ok(None)
+            }
+        };
     if !is_chunked(&entry.stored_path) {
         let path = root.join(safe_relative_path(&entry.stored_path)?);
         let raw = match read_limited(&path, SINGLE_FILE_BYTES + 1024 * 1024) {
@@ -138,10 +140,27 @@ pub(super) fn read(
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("Could not read remote sync file: {error}")),
         };
-        let plain = match decryption_key()? {
+        let mut plain = match decryption_key()? {
             Some(identity) => decrypt_bytes(&raw, identity)?,
             None => raw,
         };
+        // Older repair clones could check out LF text as CRLF. Git may consider
+        // these files clean even after changing autocrlf. Recover in memory only.
+        if !entry.encrypted
+            && matches!(config.transport, SyncTransport::Git { .. })
+            && plain.len() as u64 > entry.bytes
+            && plain.contains(&b'\r')
+        {
+            let mut written = 0;
+            for i in 0..plain.len() {
+                if plain[i] == b'\r' && plain.get(i + 1) == Some(&b'\n') {
+                    continue;
+                }
+                plain[written] = plain[i];
+                written += 1;
+            }
+            plain.truncate(written);
+        }
         if plain.len() as u64 != entry.bytes || sha256_hex(&plain) != entry.source_sha256 {
             return Err("The remote copy differs from its sync index. Try syncing again.".into());
         }

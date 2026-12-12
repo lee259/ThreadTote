@@ -2,16 +2,19 @@ name: Verify
 
 on:
   pull_request:
+    paths-ignore: ['**/*.md', 'docs/**', 'LICENSE']
   push:
-    branches: [main]
+    branches: ["**"]
+    paths-ignore: ['**/*.md', 'docs/**', 'LICENSE']
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: quick-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref_type == 'branch' }}
 
 jobs:
   tests:
@@ -22,12 +25,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: pnpm/action-setup@v4
+          cache: pnpm
       - name: Install Rust
         run: rustup update stable && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
       - name: Check Rust formatting
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: pnpm install --frozen-lockfile
@@ -39,142 +46,3 @@ jobs:
         run: pnpm test
       - name: Test the Rust core and CLI interoperability
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli
-
-  macos:
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - uses: pnpm/action-setup@v4
-      - name: Install Rust
-        run: rustup update stable && rustup default stable
-      - run: pnpm install --frozen-lockfile
-      - name: Check frontend conventions
-        run: pnpm check:frontend
-      - run: pnpm test
-      - name: Test the Rust core and CLI interoperability
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli
-      - name: Build and verify the macOS app and disk image
-        env:
-          APPLE_SIGNING_IDENTITY: '-'
-        run: |
-          pnpm build:desktop --bundles app,dmg --ci -- --locked
-          bundles=src-tauri/target/release/bundle
-          app="$bundles/macos/ThreadTote.app"
-          version="$(node -p "require('./package.json').version")"
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
-          test "$(lipo -archs "$app/Contents/MacOS/threadtote-desktop")" = arm64
-          codesign --verify --deep --strict "$app"
-          hdiutil verify "$bundles"/dmg/ThreadTote_*.dmg
-      - name: Smoke-test the standalone CLI
-        run: |
-          cargo build --release --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli --bin threadtote
-          cli=src-tauri/target/release/threadtote
-          version="$(node -p "require('./package.json').version")"
-          test "$("$cli" --version)" = "threadtote $version"
-          test "$(lipo -archs "$cli")" = arm64
-  windows:
-    runs-on: windows-2025
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          architecture: x64
-      - uses: pnpm/action-setup@v4
-      - name: Install Rust
-        run: |
-          rustup update stable-x86_64-pc-windows-msvc
-          rustup default stable-x86_64-pc-windows-msvc
-      - run: pnpm install --frozen-lockfile
-      - name: Run frontend unit and UI tests
-        run: pnpm test
-      - name: Test the Rust core and CLI interoperability
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli
-      - name: Build the signed Windows x64 installer
-        if: github.event_name != 'push'
-        shell: pwsh
-        run: |
-          $key = Join-Path $env:RUNNER_TEMP 'threadtote-verify.key'
-          pnpm exec tauri signer generate --ci --write-keys $key *> $null
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:TAURI_UPDATER_PUBLIC_KEY = Get-Content -Raw "$key.pub"
-          $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw $key
-          $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
-          pnpm build:desktop:release
-      - name: Build the Windows release installer with the public update key
-        if: github.event_name == 'push'
-        shell: pwsh
-        run: |
-          $version = node -p "require('./package.json').version"
-          $pubkey = (Get-Content -Raw src-tauri/updater.pub).Trim()
-          $config = Join-Path $env:RUNNER_TEMP 'threadtote-updater.json'
-          @{ plugins = @{ updater = @{ pubkey = $pubkey } } } | ConvertTo-Json -Depth 5 |
-            Set-Content -Path $config -Encoding utf8NoBOM
-          pnpm build:desktop --bundles nsis --ci --config $config -- --locked
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $bundles = Join-Path $PWD 'src-tauri/target/release/bundle'
-          $assets = New-Item -ItemType Directory -Force (Join-Path $bundles 'release-assets')
-          $source = Join-Path $bundles "nsis/ThreadTote_${version}_x64-setup.exe"
-          Copy-Item $source (Join-Path $assets.FullName "ThreadTote-${version}-windows-x64-setup.exe")
-      - name: Smoke-test the NSIS installation
-        shell: pwsh
-        run: |
-          $version = node -p "require('./package.json').version"
-          $assets = Join-Path $PWD 'src-tauri/target/release/bundle/release-assets'
-          $setup = Join-Path $assets "ThreadTote-${version}-windows-x64-setup.exe"
-          $destination = Join-Path $env:RUNNER_TEMP 'ThreadTote'
-          $result = Start-Process -FilePath $setup -ArgumentList '/S', "/D=$destination" -PassThru -Wait
-          if ($result.ExitCode -ne 0) { throw "NSIS exited with code $($result.ExitCode)" }
-          $app = Get-Item (Join-Path $destination 'threadtote-desktop.exe')
-          if ($app.VersionInfo.ProductVersion -ne $version) { throw 'Wrong installed app version' }
-          if ($env:GITHUB_EVENT_NAME -eq 'push') {
-            $pubkey = (Get-Content -Raw src-tauri/updater.pub).Trim()
-            $binary = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($app.FullName))
-            if (!$binary.Contains($pubkey)) { throw 'Missing production updater public key' }
-          }
-      - name: Verify navigation and incremental sync in the installed Windows app
-        shell: pwsh
-        run: |
-          $port = 9261
-          # WebView2 150+ ignores browser argument environment overrides on elevated runners.
-          # Use the per-executable machine policy only while testing (tauri-apps/wry#1782).
-          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
-          $exe = 'threadtote-desktop.exe'
-          $fixture = Join-Path $env:RUNNER_TEMP 'threadtote-installed-app'
-          node scripts/verify-desktop-sync.mjs --prepare $fixture
-          if ($LASTEXITCODE -ne 0) { throw "Could not prepare the installed sync fixture" }
-          $env:THREADTOTE_WINDOWS_SYNC_FIXTURE = $fixture
-          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $fixture 'webview'
-          $env:CODEX_HOME = Join-Path $fixture 'codex'
-          $env:CLAUDE_CONFIG_DIR = Join-Path $fixture 'claude'
-          $env:THREADTOTE_SYNC_CONFIG = Join-Path $fixture 'sync.toml'
-          $env:THREADTOTE_HOOKS_CONFIG = Join-Path $fixture 'hooks.toml'
-          $env:GIT_CONFIG_GLOBAL = Join-Path $fixture 'gitconfig'
-          $env:GIT_CONFIG_NOSYSTEM = '1'
-          $app = Join-Path $env:RUNNER_TEMP "ThreadTote/$exe"
-          New-Item -Path $policy -Force | Out-Null
-          New-ItemProperty -Path $policy -Name $exe -Value "--remote-debugging-port=$port" -PropertyType String -Force | Out-Null
-          try {
-            $process = Start-Process -FilePath $app -PassThru
-            node scripts/verify-desktop-navigation.mjs $port
-            if ($LASTEXITCODE -ne 0) { throw "Installed app check failed ($LASTEXITCODE)" }
-          } finally {
-            if ($process) { Stop-Process -Id $process.Id -ErrorAction SilentlyContinue }
-            Remove-ItemProperty -Path $policy -Name $exe
-          }
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push'
-        with:
-          name: windows-x64-release-installer
-          path: src-tauri/target/release/bundle/release-assets/*-windows-x64-setup.exe
-          if-no-files-found: error
-          retention-days: 7

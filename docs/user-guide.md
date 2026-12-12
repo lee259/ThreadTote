@@ -225,6 +225,8 @@ On both devices, open **Settings → Auto-sync**, select the same private Git re
 
 Open **Sync** or refresh its status to check other devices on the configured branch or in the shared folder. **Pending sync** lists incoming items by source device and path separately from local work. The preview reads indexes without applying incoming files. Sync checks the actual content and handles conflicts. Each device needs a distinct device ID.
 
+The agent sidebar counts local inventory separately from incoming files. Click an incoming count to see that agent’s files, or open **Pending sync** to filter by agent, transfer direction and category. Each skill can contain many files. Use **Global** for local settings and skills. **Sync history** retains incoming errors after the task banner closes.
+
 Choose **Troubleshoot** beside a Git error in Sync or Auto-sync settings for steps specific to the failure. For a GitHub HTTPS timeout, enter your local proxy port to generate a one-time connection test. Review each command before running it. Saving a proxy applies to all GitHub HTTPS repositories for your user account.
 
 On Windows, ThreadTote enables long paths for its Git sync commands. Your global Git configuration and proxy settings stay unchanged.
@@ -239,6 +241,29 @@ When a file that was previously received is missing locally, open **Settings →
 
 `threadtote auto-sync run` returns a JSON report and exits with code 3 when incoming items need attention, a previous local copy is missing, or a sync record could not be saved. Check `pull_issues`, `conflicts[].local_missing`, and `recording_error` alongside the counts of files already written. Use `auto-sync resolve --use-remote` or `--keep-local` with the device, agent, category, and path from the report.
 
+### Workspace sync and recovery
+
+1. **Source device.** Open **Sync → Git workspaces → This device**, review sharing and run **Sync now**. Private Git sync includes the workspace path, credential-stripped HTTPS or SSH origin, branch and commit for linked sessions by default. Shared folders default to file-only sync. You can change this setting for either transport. Older senders must update and push once. Normal sync does not bundle project code.
+2. **Receiver.** Open **Sync → Git workspaces → Other devices**. ThreadTote matches origins against mapped paths, local session repositories and common project folders. Choose a checkout if several match. **Find repositories in a folder** searches up to five levels beneath your chosen folder. Confirm the link to remember your choice. Linking leaves the current branch, index and edits intact.
+3. **Missing repository.** Review the origin, choose **Clone into a new folder** and pick a parent and a new folder name. ThreadTote clones the original remote and checks out the recorded commit. Push unpublished commits first or transfer a bundle with the Git workspace. If there is no portable origin, link a local checkout at the same commit. Automatic runs never clone project repositories.
+4. **Session paths.** Choose **Pull files and refresh session links** or run another sync. Review conflicts if a local session changed. When a Claude Code project path moves, a new mapped copy can coexist with the old file.
+
+**Optional changes.** Sync the current commit and sessions first. Under **This device → Preview changes**, review all tracked changes and select individual untracked files. Ignored files are excluded. Confirming shares one snapshot. Later edits need a new preview. On the receiver, opt in while cloning into a new folder, optionally from the matched local checkout. Staged and unstaged edits are restored separately. Existing checkouts are never patched. Encoded snapshots are limited to 32 MiB and submodule changes are unsupported. Workspace catalogs and change snapshots use the configured sync recipient key. Check for sensitive data before sharing without encryption. Disabling sharing cannot erase published Git history.
+
+**CLI.** Substitute real paths, device ID, preview plan ID and list token. Use either link or clone for a workspace. Repeat the same untracked selection when sharing.
+
+```sh
+threadtote auto-sync workspace configure --enabled true
+threadtote auto-sync run --push-only
+threadtote auto-sync workspace preview /source/project --include notes.txt
+threadtote auto-sync workspace share /source/project --include notes.txt --plan PLAN_ID
+
+threadtote auto-sync workspace list --search /local/projects
+threadtote auto-sync workspace link DEVICE TOKEN /local/projects/existing
+threadtote auto-sync workspace clone DEVICE TOKEN /local/projects/new --changes
+threadtote auto-sync run --pull-only
+```
+
 ## Update ThreadTote
 
 - **Desktop:** ThreadTote checks for updates at launch. Use **Check for updates** in the lower-left sidebar to check again. When a new version appears, choose **Update**. ThreadTote downloads it, verifies the signature, installs it, and restarts. If your installed version still downloads a DMG, install the first release with in-app updates from its DMG once.
@@ -250,7 +275,11 @@ In-app desktop updates support Apple Silicon Macs and Windows x64 and follow the
 
 Use the public updater key in `src-tauri/updater.pub` for both platforms and future releases. Run `pnpm build:desktop:release` with its contents in `TAURI_UPDATER_PUBLIC_KEY` and the matching private key or key file in `TAURI_SIGNING_PRIVATE_KEY`. Use `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` when the key is password-protected.
 
-On pushes to `main`, Verify also builds and smoke-tests a Windows installer with the production public key and uploads it as `windows-x64-release-installer`. The maintainer can download that artifact and create its Tauri `.sig` locally with `pnpm exec tauri signer sign --app-version <version> <installer>`, using `TAURI_SIGNING_PRIVATE_KEY_PATH` for the local private key file.
+### CI and release
+
+- Branch pushes and pull requests run Verify for formatting, frontend build, unit tests and Rust CLI interoperability. Documentation-only changes skip this workflow. New checks supersede older runs on the same branch or pull request.
+- Run Release manually with `publish` off for full cross-platform builds and installation checks. The artifacts are downloadable from the run without creating a release.
+- Push a version tag or run Release manually with `publish` on to test, build, verify and publish the same commit. Publication consumes the tested artifacts. Windows in-app upgrade verification follows a stable release and can also run manually.
 
 Collect both hosts' `release/bundle/release-assets` outputs in one folder. From the repository root, run `pnpm build:desktop:manifest <asset-directory>`. The resulting `latest.json` lists both platforms. Upload it with the DMG, the macOS updater archive, the Windows `ThreadTote-<version>-windows-x64-setup.exe`, and both updater `.sig` files to the matching `v<version>` release. Publish the release once all assets are present because the updater reads them from GitHub's latest stable release.
 

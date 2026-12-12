@@ -253,6 +253,8 @@ Codex 迁移包会恢复到新的隔离目录。受支持的本地图片和 Mark
 
 打开「同步」或刷新同步状态时，应用会检查当前 Git 分支或共享目录中的其他设备。点击「待同步」可分别查看本机条目和待接收条目，后者会列出来源设备和路径。预览根据索引判断，不会写入本机会话。实际同步时会核对内容并处理冲突。两端应使用不同的设备 ID。
 
+左侧 Agent 分别显示本机清单数量和待接收文件数。点击「待接收」查看该 Agent 的远端文件，或点击底部「待同步」，按 Agent、传输方向和类别筛选。一个 Skill 目录可能包含多个文件。本机的配置和 Skill 可在「全局与选项」中查看。任务提示消失后，可在「同步记录」中查看接收错误。
+
 在「同步」或「自动同步」设置中，点击 Git 错误旁的「排查建议」，查看对应的处理步骤。GitHub HTTPS 连接超时时，可手动填写本地代理端口，生成一次性测试命令。复制不会执行命令，请逐条核对。保存代理的命令会影响当前用户的所有 GitHub HTTPS 仓库。
 
 在 Windows 上，ThreadTote 仅为同步所用的 Git 命令启用长路径支持。全局 Git 配置和代理设置保持不变。
@@ -267,6 +269,29 @@ Codex 迁移包会恢复到新的隔离目录。受支持的本地图片和 Mark
 
 `threadtote auto-sync run` 遇到接收条目待处理、本机副本缺失或同步记录保存失败时，仍会输出 JSON 报告，退出码为 3。结合已写入文件的数量查看 `pull_issues`、`conflicts[].local_missing` 和 `recording_error`。CLI 也可以用报告中的设备、Agent、类别和路径运行 `auto-sync resolve --use-remote` 或 `--keep-local`。
 
+### 工作区同步与恢复
+
+1. **来源设备**。在「同步 → Git 工作区 → 本机」核对分享范围，再执行「立即同步」。私有 Git 同步默认分享关联会话的工作区路径、去掉账号凭据的 HTTPS 或 SSH 远端、分支及提交号。共享目录默认关闭此项，两种方式都可以切换。旧版设备需更新并重新推送一次。普通同步不会打包项目代码。
+2. **接收设备**。打开「同步 → Git 工作区 → 其他设备」。应用根据仓库远端匹配已有项目，会检查路径映射、本机会话关联目录和常用项目目录。多个候选时请手动选择。也可点「在目录中查找仓库」，搜索指定目录下最多五层。只有确认关联才会保存手动选择。关联保留现有分支、暂存区和本机编辑。
+3. **缺少仓库**。核对来源地址后，选择「克隆到新目录」，指定上级目录和新的文件夹名称。应用将从原始 Git 远端取得源码，检出记录的提交。若该提交未推送，请先在来源端推送，或用含 Git 工作区的迁移包。没有可用远端时，可关联相同提交的本地仓库。不会自动克隆。
+4. **会话关联**。点击「拉取文件并更新会话关联」，或在下次同步时更新。本机会话若已有不同改动，需核对冲突。Claude Code 项目路径变化时，会在映射后的路径创建副本并保留旧文件。
+
+**可选改动**。先同步当前提交和会话，再到「本机 → 预览改动」核对全部已跟踪改动，另行勾选需要的未跟踪文件。忽略文件不会列出。确认后只分享本次快照，之后的编辑不会自动上传。接收端在克隆时勾选恢复改动，可从匹配仓库复制到新目录。已暂存和未暂存的修改分开恢复。现有检出目录不会被打补丁。快照编码后上限为 32 MiB，不支持子模块改动。使用同步加密时，工作区清单和改动使用相同的接收公钥。未加密时，请先核查敏感信息。关闭分享不会擦除 Git 历史中已发布的内容。
+
+**命令行**。用实际路径、设备 ID、预览返回的计划 ID 和列表返回的 token 替换示例参数。关联和克隆二选一。分享前后须使用相同的未跟踪文件选择。
+
+```sh
+threadtote auto-sync workspace configure --enabled true
+threadtote auto-sync run --push-only
+threadtote auto-sync workspace preview /source/project --include notes.txt
+threadtote auto-sync workspace share /source/project --include notes.txt --plan PLAN_ID
+
+threadtote auto-sync workspace list --search /local/projects
+threadtote auto-sync workspace link DEVICE TOKEN /local/projects/existing
+threadtote auto-sync workspace clone DEVICE TOKEN /local/projects/new --changes
+threadtote auto-sync run --pull-only
+```
+
 ## 更新 ThreadTote
 
 - **桌面端**启动时会自动检查更新，也可以在侧栏左下角手动检查。发现新版后点「更新」，ThreadTote 会下载、验签、安装并重启。如果已安装的旧版仍通过 DMG 更新，先用 DMG 手动装一次支持应用内更新的版本。
@@ -278,7 +303,11 @@ Codex 迁移包会恢复到新的隔离目录。受支持的本地图片和 Mark
 
 两个平台和后续发行版都使用 `src-tauri/updater.pub` 里的公钥。运行 `pnpm build:desktop:release` 时，将公钥内容放入 `TAURI_UPDATER_PUBLIC_KEY`，将配对的私钥内容或文件路径放入 `TAURI_SIGNING_PRIVATE_KEY`。私钥设有密码时再设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
 
-推送到 `main` 时，Verify 会使用正式公钥构建并测试 Windows 安装器，产物名为 `windows-x64-release-installer`。下载产物后，可在本机通过 `pnpm exec tauri signer sign --app-version <版本> <安装器>` 生成 Tauri 的 `.sig`，并用 `TAURI_SIGNING_PRIVATE_KEY_PATH` 指定本地私钥文件。
+### CI 与发布
+
+- 分支推送和 PR 运行 Verify，覆盖格式、前端构建、单测和 Rust CLI 集成测试。纯文档改动跳过此流程，同一分支或 PR 的新检查会取消旧检查。
+- 手动运行 Release，保持 `publish` 关闭，可进行完整的跨平台打包和安装验证。验证产物可从该次运行下载，不创建发行版。
+- 推送版本标签或手动运行 Release 并开启 `publish`，会对同一提交执行检查、构建、安装验证和发布。发布直接使用已验证的构建产物。正式发布后验证 Windows 应用内升级，也可手动运行该检查。
 
 把两个平台的 `release/bundle/release-assets` 产物放到同一个目录，从仓库根目录运行 `pnpm build:desktop:manifest <产物目录>`，生成同时包含两个平台的 `latest.json`。将清单、DMG、macOS 更新包、Windows 的 `ThreadTote-<version>-windows-x64-setup.exe` 以及两份更新签名 `.sig` 上传到对应的 `v<version>` 发行版。资产齐全后再发布，应用会从 GitHub 的最新稳定发行版读取清单。
 

@@ -26,6 +26,10 @@ pub(super) struct LocalSyncState {
     pub(super) kept_local_deletions: BTreeMap<String, String>,
     #[serde(default)]
     pub(super) pending_receives: BTreeMap<String, PendingReceive>,
+    #[serde(default)]
+    pub(super) workspace_links: BTreeMap<String, PathBuf>,
+    #[serde(default)]
+    pub(super) applied_workspaces: BTreeMap<String, String>,
     pub(super) last_sync_at: Option<u64>,
     last_error: Option<String>,
 }

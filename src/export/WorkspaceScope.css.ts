@@ -105,6 +105,12 @@ export const agentFilterBtn = style({
   textAlign: "left",
   cursor: "pointer",
   selectors: {
+    '&[data-incoming="true"]': {
+      display: "grid",
+      gridTemplateColumns: "16px minmax(0, 1fr)",
+      rowGap: 0,
+      height: "auto",
+    },
     "&:focus-visible": {
       outline: `2px solid ${theme.accent.base}`,
       outlineOffset: 2,
@@ -119,6 +125,9 @@ export const agentLogo = style({
 });
 
 export const agentCount = style({
+  selectors: {
+    [`${agentFilterBtn}[data-incoming="true"] &`]: { gridColumn: 2, marginInlineStart: 0 },
+  },
   marginInlineStart: "auto",
   fontSize: 11,
   fontVariantNumeric: "tabular-nums",

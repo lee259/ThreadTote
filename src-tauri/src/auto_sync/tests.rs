@@ -36,6 +36,7 @@ fn incremental_folder_sync_encrypts_fast_forwards_and_preserves_conflicts() {
         schedule: None,
         auto_merge: true,
         path_mappings: Vec::new(),
+        share_workspaces: None,
         keep_running_in_background: true,
     };
     let cfg_b = AutoSyncConfig {
@@ -232,9 +233,7 @@ fn large_encrypted_sync_file_round_trips_through_git_parts() {
     );
 
     fs::write(parts_dir.join("0000.part"), b"corrupted").unwrap();
-    assert!(
-        mirror_file::read(&remote_dir, entry, Some(&key_path), &AtomicBool::new(false)).is_err()
-    );
+    assert!(mirror_file::read(&remote_dir, entry, &cfg_b, &AtomicBool::new(false)).is_err());
     // The next Git run restores the committed mirror and replaces the old parts with the short file.
     fs::write(&source, "short update").unwrap();
     let report = run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Push).unwrap();
@@ -300,6 +299,7 @@ fn incremental_git_sync_pushes_and_pulls_between_two_devices() {
         schedule: None,
         auto_merge: true,
         path_mappings: Vec::new(),
+        share_workspaces: None,
         keep_running_in_background: true,
     };
     // Seed git identity in clone after first init if global git config is absent.
@@ -407,6 +407,7 @@ fn tests_connection_records_history_and_resolves_conflicts() {
         schedule: None,
         auto_merge: true,
         path_mappings: Vec::new(),
+        share_workspaces: None,
         keep_running_in_background: true,
     };
     let cfg_b = AutoSyncConfig {
@@ -514,6 +515,7 @@ fn syncs_codex_and_claude_skills_incrementally() {
         schedule: None,
         auto_merge: true,
         path_mappings: Vec::new(),
+        share_workspaces: None,
         keep_running_in_background: true,
     };
     let cfg_b = AutoSyncConfig {
@@ -619,6 +621,7 @@ fn remaps_paths_across_devices_without_ping_pong() {
         schedule: None,
         auto_merge: true,
         path_mappings: Vec::new(),
+        share_workspaces: None,
         keep_running_in_background: true,
     };
     let cfg_b = AutoSyncConfig {
@@ -793,6 +796,7 @@ fn fast_forwards_and_preserves_ahead_zstd_sessions() {
         schedule: None,
         auto_merge: true,
         path_mappings: Vec::new(),
+        share_workspaces: None,
         keep_running_in_background: true,
     };
     let cfg_b = AutoSyncConfig {
@@ -889,6 +893,7 @@ fn custom_path_mapping_overrides_home_dir_mapping() {
         schedule: None,
         auto_merge: true,
         path_mappings: Vec::new(),
+        share_workspaces: None,
         keep_running_in_background: true,
     };
     let cfg_b = AutoSyncConfig {
@@ -939,6 +944,7 @@ fn cancels_auto_sync_cleanly_when_cancel_token_is_set() {
         schedule: None,
         auto_merge: true,
         path_mappings: Vec::new(),
+        share_workspaces: None,
         keep_running_in_background: true,
     };
     let cancel = AtomicBool::new(true);
@@ -988,6 +994,7 @@ fn pushes_selected_items_without_deleting_existing_remote_files() {
         schedule: None,
         auto_merge: true,
         path_mappings: Vec::new(),
+        share_workspaces: None,
         keep_running_in_background: true,
     };
     let cfg_b = AutoSyncConfig {
@@ -1390,4 +1397,115 @@ fn remote_pending_before_first_sync_and_cache_repair() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&remote_count.stdout).trim(), "4");
+}
+
+#[test]
+fn git_checkout_with_converted_lines_recovers_only_verified_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let source = tmp.path().join("source");
+    let device = source.join("devices/sender");
+    let mut index = DeviceIndex {
+        device_id: "sender".into(),
+        format_version: 1,
+        ..Default::default()
+    };
+    let session = "projects/fixture/00000000-0000-4000-8000-000000000001.jsonl";
+    for (category, relative, body) in [
+        ("sessions", session, "{\"cwd\":\"/project\"}\n"),
+        ("skills", "sample/SKILL.md", "skill\n"),
+        ("guidance", "CLAUDE.md", "changed\n"),
+    ] {
+        let key = logical_key(Agent::ClaudeCode, category, relative);
+        let file = device.join(&key);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, body).unwrap();
+        let expected = if category == "guidance" {
+            "original\n"
+        } else {
+            body
+        };
+        index.files.insert(
+            key.clone(),
+            SyncFileEntry {
+                agent: Agent::ClaudeCode,
+                category: category.into(),
+                relative_path: relative.into(),
+                stored_path: key,
+                source_sha256: sha256_hex(expected.as_bytes()),
+                bytes: expected.len() as u64,
+                encrypted: false,
+            },
+        );
+    }
+    fs::write(
+        device.join("index.json"),
+        serde_json::to_vec(&index).unwrap(),
+    )
+    .unwrap();
+    let git = |args: &[&str]| {
+        let result = Command::new("git")
+            .current_dir(&source)
+            .args([
+                "-c",
+                "core.autocrlf=false",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "devices"]);
+    git(&["commit", "-qm", "fixture"]);
+    let cache = tmp.path().join("mirror");
+    git(&[
+        "-c",
+        "core.autocrlf=true",
+        "clone",
+        "-q",
+        ".",
+        cache.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        fs::read(cache.join("devices/sender/claude/skills/sample/SKILL.md")).unwrap(),
+        b"skill\r\n"
+    );
+    // A newer index timestamp lets Git consider converted files stat-clean across reset.
+    fs::File::options()
+        .write(true)
+        .open(cache.join(".git/index"))
+        .unwrap()
+        .set_modified(SystemTime::now() + std::time::Duration::from_secs(5))
+        .unwrap();
+    let cfg = AutoSyncConfig {
+        transport: SyncTransport::Git {
+            repo_url: source.to_string_lossy().into_owned(),
+            branch: "main".into(),
+            local_clone: cache,
+        },
+        agents: vec![Agent::ClaudeCode],
+        device_id: "receiver".into(),
+        ..AutoSyncConfig::default_for_home(&home)
+    };
+    let roots = Roots::new(&home).with_claude_home(Some(home.join(".claude")));
+    let report = run_auto_sync(&home, roots, &cfg, SyncDirection::Pull).unwrap();
+    assert_eq!(report.pulled_new, 2, "{:?}", report.pull_issues);
+    assert_eq!(report.pull_issues.len(), 1);
+    assert_eq!(
+        fs::read(home.join(".claude/skills/sample/SKILL.md")).unwrap(),
+        b"skill\n"
+    );
+    assert!(home.join(".claude").join(session).exists());
+    assert!(!home.join(".claude/CLAUDE.md").exists());
 }

@@ -36,6 +36,8 @@ ThreadTote 把选中的对话和项目工作区一起打包，到另一台电脑
 
 [恢复范围](docs/user-guide.zh-CN.md#codex-恢复范围) · [Claude Code 续接说明](docs/user-guide.zh-CN.md#续接-claude-code-会话) · [日常同步说明](docs/user-guide.zh-CN.md#日常双机同步)
 
+使用[工作区同步与恢复](docs/user-guide.zh-CN.md#工作区同步与恢复)匹配本机仓库、选择克隆缺失的项目，或单独分享未提交改动。
+
 ## CLI 与自动同步快速上手
 
 一行命令安装独立 CLI（自动校验 `SHA256SUMS` 并配置路径）：

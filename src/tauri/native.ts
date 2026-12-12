@@ -88,6 +88,11 @@ export const desktop: Desktop = {
   getHookLogs: limit => invoke<HookLogsResponse>("get_hook_logs", { limit }),
   getAutoSyncConfig: () => invoke<AutoSyncConfigResponse>("get_auto_sync_config"),
   saveAutoSyncConfig: config => invoke<AutoSyncConfigResponse>("save_auto_sync_config", { config }),
+  configureWorkspaces: enabled => invoke("sync_workspaces", { request: { action: "configure", enabled } }),
+  listSyncWorkspaces: search => invoke("sync_workspaces", { request: { action: "list", search } }),
+  previewWorkspaceChanges: (root, include) => invoke("sync_workspaces", { request: { action: "preview", root, include } }),
+  shareWorkspaceChanges: (root, include, plan) => invoke("sync_workspaces", { request: { action: "share", root, include, plan } }),
+  restoreSyncWorkspace: request => invoke("sync_workspaces", { request }),
   getIncomingSync: () => invoke("get_incoming_sync"),
   repairGitCache: onProgress => invoke("repair_git_cache", {
     progress: onProgress && new Channel(onProgress),

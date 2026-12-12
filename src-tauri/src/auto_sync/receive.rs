@@ -1,11 +1,11 @@
 use super::paths::{
-    build_path_mappings, decode_session_bytes, encode_session_bytes, local_destination_path,
-    remap_session_jsonl,
+    decode_session_bytes, encode_session_bytes, local_destination_path, remap_session_jsonl,
 };
 use super::state::{
     lock_state, read_state, save_state, state_path, LocalSyncState, PendingReceive,
 };
 use super::transport::open_sync_transport;
+use super::workspaces;
 use super::{
     atomic_write, config_path, default_backup_root, logical_key, mirror_file, safe_relative_path,
     sanitize_device_id, sha256_hex, unix_now, AutoSyncConfig, AutoSyncReport, ConflictResolution,
@@ -39,6 +39,7 @@ pub(super) fn pull_from_devices(
         sha256_hex(&serde_json::to_vec(&config.transport).map_err(|error| error.to_string())?);
     let unseen = state.pending_receives.keys().cloned().collect();
     let mut receiver = Receiver {
+        locals: None,
         roots,
         config,
         cancel,
@@ -76,6 +77,7 @@ pub(super) fn pull_from_devices(
 }
 
 struct Receiver<'a> {
+    locals: Option<Vec<workspaces::Project>>,
     roots: &'a Roots,
     config: &'a AutoSyncConfig,
     cancel: &'a AtomicBool,
@@ -106,7 +108,25 @@ impl Receiver<'_> {
                 return Ok(());
             }
         };
-        let mappings = build_path_mappings(self.config, index.home_dir.as_deref(), home);
+        let bindings = match workspaces::mappings(
+            home,
+            self.roots,
+            device,
+            &index,
+            self.config,
+            self.state,
+            &mut self.locals,
+        ) {
+            Ok(mapping) => mapping,
+            Err(reason) => {
+                self.report.pull_issues.push(SyncPullIssue {
+                    device_id: device.into(),
+                    relative_path: None,
+                    reason,
+                });
+                return Ok(());
+            }
+        };
 
         for (key, file) in index.files {
             if self.cancel.load(Ordering::Relaxed) {
@@ -115,7 +135,12 @@ impl Receiver<'_> {
             if !self.config.agents.contains(&file.agent) {
                 continue;
             }
-            if let Err(reason) = self.pull_file(directory, device, &key, &file, &mappings) {
+            let target = bindings.targets.get(&key);
+            let state_key = format!("{device}:{key}");
+            let rebind =
+                target.is_some() && self.state.applied_workspaces.get(&state_key) != target;
+            let before = (self.report.conflicts.len(), self.report.pulled_skipped);
+            if let Err(reason) = self.pull_file(directory, device, &key, &file, &bindings, rebind) {
                 if self.cancel.load(Ordering::Relaxed) {
                     return Err(reason);
                 }
@@ -124,6 +149,15 @@ impl Receiver<'_> {
                     relative_path: Some(file.relative_path),
                     reason,
                 });
+            } else if let Some(target) = target {
+                if self.report.conflicts.len() == before.0
+                    && (self.config.auto_merge || self.report.pulled_skipped == before.1)
+                    && self.state.applied.get(&state_key) == Some(&file.source_sha256)
+                {
+                    self.state
+                        .applied_workspaces
+                        .insert(state_key, target.clone());
+                }
             }
         }
         Ok(())
@@ -135,8 +169,10 @@ impl Receiver<'_> {
         device: &str,
         key: &str,
         file: &SyncFileEntry,
-        mappings: &[(String, String)],
+        bindings: &workspaces::Bindings,
+        rebind: bool,
     ) -> Result<(), String> {
+        let mappings = &bindings.paths;
         let state_key = format!("{device}:{key}");
         let destination = local_destination_path(
             self.roots,
@@ -199,7 +235,12 @@ impl Receiver<'_> {
             return Err("An interrupted receive for this destination is still pending.".into());
         }
 
-        if !exists && self.state.applied.contains_key(&state_key) {
+        // Claude encodes the project in its directory name. A newly linked project
+        // gets a separate copy, while the old profile and explicit deletions survive.
+        let relocating = rebind
+            && file.agent == Agent::ClaudeCode
+            && !self.state.kept_local_deletions.contains_key(&state_key);
+        if !exists && !relocating && self.state.applied.contains_key(&state_key) {
             if self.state.kept_local_deletions.get(&state_key) == Some(&file.source_sha256) {
                 self.report.pulled_skipped += 1;
             } else {
@@ -208,18 +249,25 @@ impl Receiver<'_> {
             return Ok(());
         }
         self.state.kept_local_deletions.remove(&state_key);
-        if self.state.applied.get(&state_key) == Some(&file.source_sha256) {
+        if !rebind && self.state.applied.get(&state_key) == Some(&file.source_sha256) {
             self.report.pulled_skipped += 1;
             return Ok(());
         }
 
-        let bytes = mirror_file::read(
-            directory,
-            file,
-            self.config.identity.as_deref(),
-            self.cancel,
-        )?
-        .ok_or("The remote copy has not arrived. Try syncing again.")?;
+        let bytes = mirror_file::read(directory, file, self.config, self.cancel)?
+            .ok_or("The remote copy has not arrived. Try syncing again.")?;
+        // A recorded local hash may refer to a longer session that was kept
+        // during an earlier pull. Only rebase an unchanged peer transcript.
+        let previous_session = if rebind
+            && exists
+            && file.category == "sessions"
+            && self.state.applied.get(&state_key) == Some(&file.source_sha256)
+        {
+            decode_session_bytes(&file.relative_path, &bytes)
+                .map(|raw| remap_session_jsonl(&raw, &bindings.previous_paths).0)
+        } else {
+            None
+        };
         let incoming =
             ReceivedContents::prepare(bytes, &file.category, &file.relative_path, mappings)?;
 
@@ -271,6 +319,13 @@ impl Receiver<'_> {
             return Ok(());
         }
 
+        if rebind
+            && self.state.applied.get(&state_key) == Some(&file.source_sha256)
+            && self.state.applied_local_hashes.get(&state_key) != Some(&local_hash)
+        {
+            self.report_conflict(device, file, false);
+            return Ok(());
+        }
         let local_session = incoming
             .session
             .as_ref()
@@ -283,6 +338,13 @@ impl Receiver<'_> {
             return Ok(());
         }
 
+        if previous_session
+            .as_ref()
+            .is_some_and(|old| Some(old) != local_session.as_ref())
+        {
+            self.report_conflict(device, file, false);
+            return Ok(());
+        }
         let fast_forward = sessions.is_some_and(|(local, remote)| remote.starts_with(local));
         let clean_base = self.state.applied.get(&state_key) == Some(&local_hash)
             || self.state.applied_local_hashes.get(&state_key) == Some(&local_hash);
@@ -512,20 +574,25 @@ pub fn resolve_conflict(
     let entry = remote_index.files.get(&key).ok_or_else(|| {
         format!("Remote file '{key}' is no longer present in device '{remote_device_id}'.")
     })?;
-    let mappings = build_path_mappings(config, remote_index.home_dir.as_deref(), home);
+    let bindings = workspaces::mappings(
+        home,
+        &roots,
+        remote_device_id,
+        &remote_index,
+        config,
+        &state,
+        &mut None,
+    )?;
+    let mappings = bindings.paths;
     let dest_path = local_destination_path(&roots, agent, category, relative_path, &mappings)?;
     let state_key = format!("{remote_device_id}:{key}");
 
     let mut backup_path = None;
     let mut written_hash = None;
     if resolution == ConflictResolution::UseRemote {
-        let plain_bytes = mirror_file::read(
-            &remote_device_dir,
-            entry,
-            config.identity.as_deref(),
-            &AtomicBool::new(false),
-        )?
-        .ok_or_else(|| format!("Could not read remote file {}.", entry.relative_path))?;
+        let plain_bytes =
+            mirror_file::read(&remote_device_dir, entry, config, &AtomicBool::new(false))?
+                .ok_or_else(|| format!("Could not read remote file {}.", entry.relative_path))?;
         let bytes_to_write =
             ReceivedContents::prepare(plain_bytes, category, relative_path, &mappings)?.local_bytes;
         if dest_path.is_file() {
@@ -561,6 +628,11 @@ pub fn resolve_conflict(
                 ))
             }
         }
+    }
+    if let Some(target) = bindings.targets.get(&key) {
+        state
+            .applied_workspaces
+            .insert(state_key.clone(), target.clone());
     }
     state.pending_receives.remove(&state_key);
     state.applied.insert(state_key, entry.source_sha256.clone());

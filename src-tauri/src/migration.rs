@@ -78,7 +78,7 @@ pub struct Selection {
     pub project_files: Vec<String>,
 }
 
-fn validate_names<'a>(items: impl IntoIterator<Item = &'a str>) -> Result<()> {
+pub(crate) fn validate_names<'a>(items: impl IntoIterator<Item = &'a str>) -> Result<()> {
     let mut prefixes = BTreeMap::new();
     let mut files = BTreeSet::new();
     for item in items {
@@ -309,6 +309,18 @@ pub(super) fn open_session_reader_from_read<'a, R: Read + 'a>(
         Ok(Box::new(BufReader::new(reader)))
     }
 }
+
+pub(crate) fn sync_session_cwd(agent: Agent, file: &Path, relative: &str) -> Option<String> {
+    match agent {
+        Agent::Codex => session_meta(file),
+        Agent::ClaudeCode => claude::session_meta(file, relative),
+    }
+    .ok()
+    .map(|(_, cwd)| cwd)
+}
+
+pub(crate) use continuation::git_root as sync_git_root;
+pub(crate) use workspace::{git as workspace_git, git_path_name};
 
 fn session_meta(file: &Path) -> Result<(String, String)> {
     let mut line = String::new();

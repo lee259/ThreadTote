@@ -66,6 +66,10 @@ const CATEGORY_ICONS: Record<Exclude<CategoryKey, "sessions">, typeof IconFolder
 
 export interface WorkspaceSyncMode {
   repairable?: boolean;
+  localByAgent?: Partial<Record<Agent, number>>;
+  incomingByAgent?: Partial<Record<Agent, number>>;
+  onWorkspaces?: () => void;
+  onShowIncoming?: (agent: Agent) => void;
   destinationLabel: string;
   destinationKind: "git" | "folder";
   destinationWebUrl?: string | null;
@@ -372,6 +376,10 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
             <div className={styles.agentPanelHead}>
               <span>{syncMode ? t("Sync scope") : t("Bundle scope")}</span>
               <div className={styles.agentPanelActions}>
+                {syncMode?.onWorkspaces && <Button size="compact-xs" variant="subtle"
+                  disabled={disabled || effectiveSyncing || isSyncPreview} onClick={syncMode.onWorkspaces}>
+                  {t("Git workspaces")}
+                </Button>}
                 {!syncMode && filteredActiveAgents.length > 0 && (
                   <Button size="compact-xs" variant="subtle" color="gray" disabled={disabled}
                     onClick={() => filteredSelectedTotal > 0 ? onClearAgents(filteredActiveAgents) : onSelectAllAgents(filteredActiveAgents)}>
@@ -388,6 +396,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
               const name = agentName(scope.agent);
               const included = includedAgents.includes(scope.agent);
               const focused = filter === scope.agent;
+              const incomingCount = syncMode?.incomingByAgent?.[scope.agent] ?? 0;
               return (
                 <div key={scope.agent} className={styles.agentRow} data-active={focused || undefined}>
                   {!syncMode && (
@@ -402,6 +411,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                   <button
                     type="button"
                     className={styles.agentFilterBtn}
+                    data-incoming={!isSyncPreview && incomingCount > 0 || undefined}
                     aria-pressed={focused}
                     title={focused ? t("All agents") : t("Filter by agent")}
                     onClick={() => onScopeEditorChange(previous => ({
@@ -438,6 +448,12 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                           </span>
                         );
                       }
+                      if (syncMode) {
+                        const local = syncMode.localByAgent?.[scope.agent];
+                        return <span className={styles.agentCount} title={t("Local files in the sync scope")}>
+                          {local === undefined ? "…" : t("Local {0}", local)}
+                        </span>;
+                      }
                       return (
                         <span
                           className={styles.agentCount}
@@ -455,6 +471,13 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                       );
                     })()}
                   </button>
+                  {syncMode && !isSyncPreview && incomingCount > 0 && (
+                    <Button size="compact-xs" variant="light" px={5}
+                      aria-label={t("{0} · {1} incoming files", name, incomingCount)}
+                      onClick={() => syncMode.onShowIncoming?.(scope.agent)}>
+                      {t("{0} incoming", incomingCount)}
+                    </Button>
+                  )}
                 </div>
               );
             })}

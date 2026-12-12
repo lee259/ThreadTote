@@ -61,7 +61,9 @@ pub(super) fn sync_git_command() -> Command {
     // Pass this before the subcommand so clone's initial checkout also sees it.
     #[cfg(windows)]
     git.args(["-c", "core.longpaths=true"]);
-    git.env("GIT_TERMINAL_PROMPT", "0")
+    // Manifests hash exact bytes, including during the initial repair checkout.
+    git.args(["-c", "core.autocrlf=false"])
+        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null());
     git
 }
@@ -76,8 +78,6 @@ fn run_git_cancellable(dir: &Path, args: &[&str], cancel: &AtomicBool) -> Result
         // Each sync batch can invoke Git maintenance. Keep those background jobs
         // out of sync and limit the delta search used by the foreground push.
         .args([
-            "-c",
-            "core.autocrlf=false",
             "-c",
             "maintenance.auto=false",
             "-c",

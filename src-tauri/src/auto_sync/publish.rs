@@ -67,7 +67,7 @@ pub(super) struct Publication<'a> {
     pub scope: Scope<'a>,
 }
 
-fn save_index(path: &Path, index: &DeviceIndex) -> Result<(), String> {
+pub(super) fn save_index(path: &Path, index: &DeviceIndex) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(index)
         .map_err(|error| format!("Could not serialize device index: {error}"))?;
     atomic_write(path, &bytes)
@@ -153,6 +153,13 @@ impl Publication<'_> {
             home_dir: Some(home.to_string_lossy().into_owned()),
             updated_at: report.timestamp,
             files: previous_index.files.clone(),
+            workspaces: previous_index.workspaces.clone(),
+            changes: previous_index.changes.clone(),
+        };
+        let projects = if config.shares_workspaces() {
+            super::workspaces::discover(&local_files, cancel)?
+        } else {
+            Vec::new()
         };
         for (index, (agent, category, relative_path, disk_path)) in
             local_files.into_iter().enumerate()
@@ -319,7 +326,15 @@ impl Publication<'_> {
         {
             report.pushed_removed = apply_removals(roots, removals, &self_dir, &mut next, cancel)?;
         }
-        let changed = report.pushed_added + report.pushed_updated + report.pushed_removed > 0;
+        if config.shares_workspaces() {
+            super::workspaces::update_catalog(&mut next, projects, config, selected)?;
+        } else {
+            next.workspaces = None;
+            next.changes.clear();
+        }
+        let changed = next.changes.len() != previous_index.changes.len()
+            || next.workspaces != previous_index.workspaces
+            || report.pushed_added + report.pushed_updated + report.pushed_removed > 0;
         if changed || !index_path.exists() || previous_index.home_dir != next.home_dir {
             save_index(&index_path, &next)?;
             remove_superseded_storage(&self_dir, &previous_index, &next)?;

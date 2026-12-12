@@ -57,7 +57,7 @@ pub(super) fn build_path_mappings(
     mappings
 }
 
-fn remap_path_string(value: &str, mappings: &[(String, String)]) -> Option<String> {
+pub(super) fn remap_path_string(value: &str, mappings: &[(String, String)]) -> Option<String> {
     for (remote_prefix, local_prefix) in mappings {
         if value == remote_prefix {
             return Some(local_prefix.clone());

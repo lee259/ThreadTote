@@ -1,8 +1,7 @@
 //! Read remote manifests without applying files, invoking hooks or publishing local changes.
 use super::{
-    config_path, local_destination_path, paths::build_path_mappings, read_state,
-    receive::destination_hash, sanitize_device_id, state_path, transport, Agent, AutoSyncConfig,
-    DeviceIndex, Roots, SyncTransport,
+    config_path, local_destination_path, read_state, receive::destination_hash, sanitize_device_id,
+    state_path, transport, workspaces, Agent, AutoSyncConfig, DeviceIndex, Roots, SyncTransport,
 };
 use serde::Serialize;
 use std::{fs, path::Path};
@@ -32,10 +31,12 @@ pub fn inspect_incoming(
     if !config.has_destination() {
         return Ok(result);
     }
-    let own = sanitize_device_id(&config.device_id);
+
     let state = read_state(&state_path(&config_path(home)))?;
-    let mut inspect = |device: String, index: DeviceIndex| -> Result<(), String> {
-        let mappings = build_path_mappings(config, index.home_dir.as_deref(), home);
+    let mut locals = None;
+    let inspect = |device: String, index: DeviceIndex| -> Result<(), String> {
+        let bindings =
+            workspaces::mappings(home, roots, &device, &index, config, &state, &mut locals)?;
         for (key, file) in index.files {
             if !config.agents.contains(&file.agent) {
                 continue;
@@ -46,11 +47,16 @@ pub fn inspect_incoming(
                 file.agent,
                 &file.category,
                 &file.relative_path,
-                &mappings,
+                &bindings.paths,
             )?;
             let exists = path.try_exists().map_err(|e| e.to_string())?;
             let applied = state.applied.get(&state_key);
-            let pending = state.pending_receives.contains_key(&state_key);
+            let pending = state.pending_receives.contains_key(&state_key)
+                || (applied.is_some()
+                    && bindings.targets.get(&key).is_some_and(|target| {
+                        state.applied_workspaces.get(&state_key) != Some(target)
+                    })
+                    && !state.kept_local_deletions.contains_key(&state_key));
             if !pending {
                 if !exists
                     && state.kept_local_deletions.get(&state_key) == Some(&file.source_sha256)
@@ -80,6 +86,16 @@ pub fn inspect_incoming(
         result.devices.push(device);
         Ok(())
     };
+    visit_peers(home, config, inspect)?;
+    Ok(result)
+}
+
+pub(super) fn visit_peers(
+    home: &Path,
+    config: &AutoSyncConfig,
+    mut inspect: impl FnMut(String, DeviceIndex) -> Result<(), String>,
+) -> Result<(), String> {
+    let own = sanitize_device_id(&config.device_id);
     match &config.transport {
         SyncTransport::Git {
             repo_url,
@@ -116,5 +132,5 @@ pub fn inspect_incoming(
             }
         }
     }
-    Ok(result)
+    Ok(())
 }

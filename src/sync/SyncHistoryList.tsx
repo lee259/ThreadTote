@@ -1,3 +1,4 @@
+import { SyncPullIssues } from "./SyncPullIssues";
 import { useLanguage } from "../i18n/i18n";
 import type { AutoSyncHistoryEntry } from "../tauri/protocol";
 import * as styles from "../settings/SettingsModal.css";
@@ -39,10 +40,7 @@ export function SyncHistoryList({ entries }: { entries: AutoSyncHistoryEntry[] }
                 {entry.conflicts.length > 0 ? ` · ${t("{0} conflicts", entry.conflicts.length)}` : ""}
                 {entry.pending_removals ? ` · ${t("{0} remote removals pending confirmation.", entry.pending_removals)}` : ""}
               </span>
-              {entry.pull_issues?.map(issue => <span className={styles.desc}
-                key={JSON.stringify([issue.device_id, issue.relative_path, issue.reason])}>
-                {issue.device_id}{issue.relative_path ? ` · ${issue.relative_path}` : ""} · {errorText(issue.reason)}
-              </span>)}
+              {entry.pull_issues?.length ? <div className={styles.desc}><SyncPullIssues issues={entry.pull_issues} /></div> : null}
             </div>
           </div>
         );

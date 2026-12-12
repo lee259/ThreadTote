@@ -42,6 +42,9 @@ function prepareFixture(root) {
   mkdirSync(join(root, "codex"));
   mkdirSync(join(root, "workspace"));
   writeFileSync(join(root, "gitconfig"), "[user]\n  name = ThreadTote CI\n  email = ci@example.invalid\n");
+  git(root, "-C", "workspace", "init", "-q", "-b", "fixture");
+  git(root, "-C", "workspace", "commit", "-qm", "Synthetic workspace", "--allow-empty", "--no-gpg-sign");
+  git(root, "-C", "workspace", "remote", "add", "origin", "https://example.invalid/demo/fixture.git");
   git(root, "init", "--bare", "--quiet", "--initial-branch=main", "remote.git");
   const remoteUrl = pathToFileURL(join(root, "remote.git")).href;
   writeFileSync(join(root, "sync.toml"), `enabled = false
@@ -154,6 +157,18 @@ export async function verifyInstalledSync({ call, evaluate, waitFor }, root) {
   }
   assert.deepEqual(paths.sort(), expected.sort(), "The push must include only the modified and newly added sessions");
   assert.match(git(root, ...remote, "show", `main:${destination}/claude/sessions/${relativeSession(2)}`), /This turn is new/);
+
+  const manifest = JSON.parse(git(root, ...remote, "show", `main:${destination}/index.json`));
+  const projects = JSON.parse(Buffer.from(manifest.workspaces.data, "base64").toString("utf8"));
+  assert.equal(projects.length, 1);
+  assert.equal(projects[0].sessions.length, lastSession);
+  assert.equal(projects[0].origin, "https://example.invalid/demo/fixture.git");
+  assert.equal(projects[0].head, git(root, "-C", "workspace", "rev-parse", "HEAD"));
+  assert.equal(manifest.changes, undefined, "Normal sync must not include uncommitted changes");
+  await click("Git workspaces");
+  await waitForText("This device (1)", dialog);
+  await click("Close", dialog);
+  await waitFor("the workspace dialog to close", () => evaluate(dialog => !document.querySelector(dialog), dialog));
 
   await click("Sync history");
   await waitFor("the incremental push to appear in history as manual", () =>

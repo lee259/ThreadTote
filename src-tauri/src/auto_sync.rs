@@ -10,6 +10,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 mod transport;
+pub mod workspaces;
 
 pub use incoming::{inspect_incoming, IncomingStatus};
 use paths::{local_destination_path, trim_trailing_separator};
@@ -146,6 +147,8 @@ pub struct PathMapping {
 pub struct AutoSyncConfig {
     #[serde(default)]
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share_workspaces: Option<bool>,
     pub transport: SyncTransport,
     pub device_id: String,
     #[serde(default = "default_agents")]
@@ -185,8 +188,14 @@ impl AutoSyncConfig {
             }),
             auto_merge: true,
             path_mappings: Vec::new(),
+            share_workspaces: None,
             keep_running_in_background: true,
         }
+    }
+
+    pub fn shares_workspaces(&self) -> bool {
+        self.share_workspaces
+            .unwrap_or(matches!(self.transport, SyncTransport::Git { .. }))
     }
 
     pub fn has_destination(&self) -> bool {
@@ -224,6 +233,10 @@ struct DeviceIndex {
     home_dir: Option<String>,
     updated_at: u64,
     files: BTreeMap<String, SyncFileEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspaces: Option<workspaces::Catalog>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    changes: BTreeMap<String, workspaces::ChangeRef>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

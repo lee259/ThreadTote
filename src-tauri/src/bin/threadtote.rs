@@ -186,6 +186,11 @@ enum HooksCommand {
 
 #[derive(Subcommand)]
 enum AutoSyncCommand {
+    /// Discover, link, clone or share workspace changes.
+    Workspace {
+        #[command(subcommand)]
+        command: auto_sync::workspaces::Request,
+    },
     /// Show the current auto-sync configuration and paths.
     Status {
         /// Include the file-level sync snapshot.
@@ -539,6 +544,9 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
         Action::AutoSync { command } => {
             let home = home_dir()?;
             match command {
+                AutoSyncCommand::Workspace {command} => {
+                    Ok(auto_sync::workspaces::execute(&home,&roots()?,&auto_sync::load_config(&home)?,command)?)
+                }
                 AutoSyncCommand::Status { files } => {
                     let config = auto_sync::load_config(&home)?;
                     let mut report = json!({
@@ -617,7 +625,8 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
                         }),
                         auto_merge: true,
                         path_mappings,
-                        keep_running_in_background: true,
+                        share_workspaces: None,
+            keep_running_in_background: true,
                     };
                     auto_sync::save_config(&home, &config)?;
                     Ok(json!({

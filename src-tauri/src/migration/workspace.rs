@@ -73,7 +73,7 @@ fn git_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-fn git_path_name(path: &Path) -> Result<String> {
+pub(crate) fn git_path_name(path: &Path) -> Result<String> {
     let raw = path_name(path)?;
     #[cfg(windows)]
     {
@@ -85,12 +85,13 @@ fn git_path_name(path: &Path) -> Result<String> {
     }
 }
 
-pub(super) fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
+pub(crate) fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let mut git = Command::new("git");
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
         git.creation_flags(0x08000000);
+        git.args(["-c", "core.longpaths=true"]);
     }
     for (key, _) in env::vars_os() {
         if key.to_string_lossy().starts_with("GIT_") {
