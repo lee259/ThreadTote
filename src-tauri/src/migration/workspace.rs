@@ -52,8 +52,7 @@ fn object_size_from_stats(stats: &str) -> Option<u64> {
     kibibytes.checked_mul(1024)
 }
 
-#[cfg(any(windows, test))]
-fn strip_windows_verbatim(raw: &str) -> String {
+pub(crate) fn strip_windows_verbatim(raw: &str) -> String {
     if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{unc}")
     } else if let Some(rest) = raw.strip_prefix(r"\\?\") {

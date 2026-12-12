@@ -5,7 +5,10 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 pub(super) fn trim_trailing_separator(raw: &str) -> String {
-    let trimmed = raw.trim();
+    // Canonical Windows homes may use the verbatim prefix even when the
+    // agent and Git both recorded ordinary drive paths.
+    let portable = crate::migration::strip_windows_verbatim(raw.trim());
+    let trimmed = portable.as_str();
     if trimmed.is_empty() {
         return String::new();
     }
@@ -58,6 +61,13 @@ pub(super) fn build_path_mappings(
 }
 
 pub(super) fn remap_path_string(value: &str, mappings: &[(String, String)]) -> Option<String> {
+    let portable;
+    let value = if value.starts_with(r"\\?\") {
+        portable = crate::migration::strip_windows_verbatim(value);
+        portable.as_str()
+    } else {
+        value
+    };
     for (remote_prefix, local_prefix) in mappings {
         if value == remote_prefix {
             return Some(local_prefix.clone());
@@ -246,4 +256,31 @@ pub(super) fn local_destination_path(
         return Ok(roots.claude_user_config.clone());
     }
     Ok(roots.profile(agent).join(clean))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_home_and_session_paths_can_use_different_prefixes() {
+        let home = Path::new(r"\\?\C:\Users\receiver");
+        let config = AutoSyncConfig::default_for_home(home);
+        let mappings = build_path_mappings(&config, Some(r"\\?\C:\Users\sender"), home);
+        for cwd in [
+            r"C:\Users\sender\repos\demo",
+            r"\\?\C:\Users\sender\repos\demo",
+        ] {
+            assert_eq!(
+                remap_path_string(cwd, &mappings).as_deref(),
+                Some(r"C:\Users\receiver\repos\demo")
+            );
+        }
+        let remote = claude_project_key(r"C:\Users\sender\repos\demo");
+        let local = claude_project_key(r"C:\Users\receiver\repos\demo");
+        assert_eq!(
+            remap_claude_relative_path(&format!("projects/{remote}/session.jsonl"), &mappings),
+            format!("projects/{local}/session.jsonl")
+        );
+    }
 }

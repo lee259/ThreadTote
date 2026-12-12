@@ -351,11 +351,11 @@ fn matching(
             && !path
                 .components()
                 .any(|c| matches!(c, std::path::Component::ParentDir))
-            && (path.starts_with(home)
-                || config
-                    .path_mappings
-                    .iter()
-                    .any(|m| path.starts_with(&m.local_prefix)))
+            && (path.starts_with(paths::trim_trailing_separator(&home.to_string_lossy()))
+                || config.path_mappings.iter().any(|m| {
+                    !m.local_prefix.trim().is_empty()
+                        && path.starts_with(paths::trim_trailing_separator(&m.local_prefix))
+                }))
         {
             if let Some(repo) = candidate(path).filter(|l| matches(p, l)) {
                 return Some(repo);
