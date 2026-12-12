@@ -49,15 +49,15 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-Download the desktop app or the standalone CLI from the [v0.4.24 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.24). The desktop app and CLI use the same bundle format.
+Download the desktop app or the standalone CLI from the [v0.4.25 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.25). The desktop app and CLI use the same bundle format.
 
 | Download | Install |
 | --- | --- |
-| `ThreadTote-0.4.24-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
-| `ThreadTote-0.4.24-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
-| `threadtote-0.4.24-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
-| `threadtote-0.4.24-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
-| `threadtote-0.4.24-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `ThreadTote-0.4.25-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
+| `ThreadTote-0.4.25-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
+| `threadtote-0.4.25-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `threadtote-0.4.25-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
+| `threadtote-0.4.25-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
 
 ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**.
 
@@ -223,31 +223,35 @@ If a sync partially succeeds, preview again before retrying. In the app, open **
 
 On both devices, open **Settings → Auto-sync**, select the same private Git repository or shared folder, and run **Test connection** followed by **Save settings**. Saving alone does not transfer files. Run **Sync now** on the source, then on the receiving device. Check the received count and open a known session on the receiver before enabling the background schedule or Agent Stop hook. The [CLI setup](../README.md#set-up-automatic-cross-device-sync) covers the same workflow.
 
-The desktop checks local files and other devices in parallel. Returning to Sync within 30 seconds can reuse a successful remote check. Use **Refresh sync status** for a fresh check. If Git cannot fetch the device lists, the overview labels any previous results. **Retry** checks the remote again without starting a sync. Cleanup and storage upgrades require a fresh list.
+The desktop checks local files and other devices in parallel. Returning to Sync within 30 seconds can reuse successful local and remote checks. After a successful transfer, the overview reads the confirmed Git snapshot when available. Use **Refresh sync status** for a fresh check. If Git cannot fetch the device lists, the overview labels any previous results. **Retry** checks the remote again without starting a sync. Cleanup and storage upgrades require a fresh list.
 
 Open **Sync** or refresh its status to check other devices on the configured branch or in the shared folder. **Pending sync** lists incoming items by source device and path separately from local work. The preview reads indexes without applying incoming files. Sync checks the actual content and handles conflicts. Each device needs a distinct device ID.
 
 Daily sync skips uploading unchanged files received from another device. Remapping paths or recompressing a session alone does not trigger an upload. Local edits are uploaded on the next sync. Existing copies are preserved. Git downloads the latest snapshot of the selected branch. Progress counts refer to the current Git step. Download size and speed appear when Git reports them.
 
-**Sync overview** shows incoming files, uploads and any pending removals separately. Click an agent name to expand its file types or a count to open the matching files. The footer opens the full pending list. When removals are listed, **Review removals** opens a fresh preview. Only **Confirm removals and sync** starts that transfer. Search by device, path or local session title. Search covers the entire list, including files beyond the first page. Press Escape to clear a search or use **Reset filters** to see all pending items. Click the last sync time to open history. Filters change only the view. **Sync now** checks all enabled agents and requires confirmation for remote removals.
+If a Git download stops, retry **Sync now** or **Repair and sync** with the same destination. On servers supporting partial fetch, ThreadTote keeps completed Git objects and downloads missing ones in batches of up to 64. The progress count measures objects still needed at the start of this attempt. An interrupted batch may be downloaded again. Servers without filtering can send the whole snapshot in one transfer.
+
+**Sync overview** shows incoming files, uploads and any pending removals separately. Click an agent name to expand its file types or a count to open the matching files. Use the pending count below the list to see all changes. When removals are listed, **Review removals** opens a fresh preview. Only **Confirm removals and sync** starts that transfer. Search by device, path or local session title. Search covers the entire list, including files beyond the first page. Press Escape to clear a search or use **Reset filters** to see all pending items. Click the last sync time to open history. Filters change only the view. **Sync now** checks all enabled agents and requires confirmation for remote removals.
 
 **Shared Git storage (CAS).** New Git sync branches use content-addressed storage. Each device keeps its own file index and workspace links. Identical bytes can share a SHA-256 object across paths and devices. Session objects can also share content across compression levels and reversible home-directory mappings. ThreadTote verifies the decoded transcript before restoring its local representation. Encrypted objects are shared only for the same recipient. Shared folders and migration bundles keep their existing formats.
 
-**Upgrade a legacy branch.** Update every desktop and CLI that uses this branch first. Older clients cannot read shared objects. A branch with only legacy data continues using its original layout until you choose **Sync overview → Preview storage upgrade**. Check the destination, branch and device counts. The preview covers files of the enabled agents on all devices. For encrypted files, configure the original matching key pair. Confirm to convert the verified files in a new commit. A changed branch requires a fresh preview. Any remaining legacy entries stay readable. Later Git writes use shared objects.
+**Upgrade a legacy branch.** Update every desktop and CLI that uses this branch first. Older clients cannot read shared objects. A branch with only legacy data continues using its original layout until you choose **Settings → Auto-sync → Git storage → Preview storage upgrade**. Check the destination, branch and device counts. The preview covers files of the enabled agents on all devices. For encrypted files, configure the original matching key pair. Confirm to convert the verified files in a new commit. A changed branch requires a fresh preview. Any remaining legacy entries stay readable. Later Git writes use shared objects.
 
 Conversion keeps logical references and local files. The size shown is the sum of source files, not disk space saved. Removing one reference keeps objects still used by other files. To undo, choose **Undo upgrade** on the initiating device before the branch receives another commit. Undo creates a new commit. Neither operation rewrites or shrinks Git history.
 
-**Clean up older duplicates.** Update all devices first. Sync overview compares device indexes for enabled agents on the selected Git branch. Choose **Preview cleanup** to verify file contents and review which device and path to keep or remove. The checks account for mapped paths, compression, and complete prefixes of the same transcript. Divergent edits, copies needed for workspace links, and unverifiable groups stay intact.
+**Clean up older duplicates.** Update all devices first. Choose **Settings → Auto-sync → Git storage → Preview cleanup** to verify file contents and review which device and path to keep or remove. The checks account for mapped paths, compression, and complete prefixes of the same transcript. Divergent edits, copies needed for workspace links, and unverifiable groups stay intact.
 
-Clear the search and confirm to recheck the list and remove the listed copies in a new commit. Preview again if the branch changed. Choose **Undo cleanup** on this device before the next commit on the branch. You can reopen the dialog from the overview. Daily sync skips unchanged copies after cleanup. Local files and Git history stay intact. The displayed size measures files in the snapshot, not space reclaimed from Git history. Shared folders are excluded.
+Clear the search and confirm to recheck the list and remove the listed copies in a new commit. Preview again if the branch changed. Choose **Undo cleanup** on this device before the next commit on the branch. You can reopen the dialog from Git storage. Daily sync skips unchanged copies after cleanup. Local files and Git history stay intact. The displayed size measures files in the snapshot, not space reclaimed from Git history. Shared folders are excluded.
 
-Use **Local files** to browse workspaces or global files. A skill can contain multiple files. **Git workspaces** handles linking and cloning. **Sync history** retains error details. The footer background switch leaves login settings alone. **Enable & start syncing** in Settings also attempts to enable launch at login and install Stop hooks.
+Use **Local files** to browse workspaces or global files. A skill can contain multiple files. **Git workspaces** handles linking and cloning. **Sync history** retains error details. The background switch in Local files leaves login settings alone. **Enable & start syncing** in Settings also attempts to enable launch at login and install Stop hooks.
 
 **Push selected files** in Export sends the selected agent files. Open **Sync settings** in the export preview to edit the same destination as daily sync. If no destination is saved, choose **Save and push files** to send just the selection, or **Save settings** to configure it without uploading. Save a bundle to include Git history and working changes.
 
 Choose **Troubleshoot** beside a Git error in Sync or Auto-sync settings for steps specific to the failure. For a GitHub HTTPS timeout, enter your local proxy port to generate a one-time connection test. Review each command before running it. Saving a proxy applies to all GitHub HTTPS repositories for your user account.
 
 On Windows, ThreadTote enables long paths for its Git sync commands. Your global Git configuration and proxy settings stay unchanged.
+
+If the Git cache is locked, wait for the previous transfer to finish before retrying. Leave the lock file in place. Finish or cancel the sync before installing an update.
 
 If the default Git cache is damaged, choose **Repair and sync**. ThreadTote downloads the latest snapshot of the selected branch and shows progress for each stage when Git reports it. The repository keeps its full history. ThreadTote verifies the new cache before moving the old cache to a sibling backup folder, then retries sync. It leaves custom cache folders alone. If Git authentication fails, fix access in **Settings → Auto-sync** and retry.
 

@@ -96,7 +96,7 @@ export const desktop: Desktop = {
   previewWorkspaceChanges: (root, include) => invoke("sync_workspaces", { request: { action: "preview", root, include } }),
   shareWorkspaceChanges: (root, include, plan) => invoke("sync_workspaces", { request: { action: "share", root, include, plan } }),
   restoreSyncWorkspace: request => invoke("sync_workspaces", { request }),
-  getIncomingSync: () => invoke("get_incoming_sync"),
+  getIncomingSync: afterSync => invoke("get_incoming_sync", { afterSync }),
   repairGitCache: onProgress => invoke("repair_git_cache", {
     progress: onProgress && new Channel(onProgress),
   }),

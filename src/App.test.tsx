@@ -2120,6 +2120,7 @@ it("shows synced and pending items in the Sync workbench tab", async () => {
   render(<DesktopApp />);
   await screen.findByRole("region", { name: "自动同步" });
 
+  await user.click(await screen.findByRole("button", { name: "本机文件" }));
   await user.click(await screen.findByRole("tab", { name: "全局文件" }));
   await user.click(await screen.findByRole("button", { name: /共享 Skill/ }));
   await screen.findByText("keep-skill");
@@ -2156,6 +2157,7 @@ it("shows completed writes and incoming issues together in the sync result", asy
   const syncButton = await screen.findByRole("button", { name: "立即同步" });
   await user.click(syncButton);
   await screen.findByText("同步需要处理");
+  await waitFor(() => expect(api.getIncomingSync).toHaveBeenLastCalledWith(true));
   expect(screen.getByText(/已拉取 1.*已恢复 1 项中断的接收记录.*1 个接收条目待处理.*同步记录保存失败/)).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "任务详情" }));
   expect(await screen.findByText(/远端副本尚未到达/)).toBeTruthy();
@@ -2283,6 +2285,8 @@ it("starts workbench sync directly, keeps progress across tabs, and preserves co
   expect(screen.getByRole("progressbar", { name: "正在接收 Git 对象…" }).getAttribute("aria-valuenow")).toBe("12");
   expect(screen.getByText("3/25 · 1.23 MiB · 90.00 KiB/s")).toBeTruthy();
   expect(screen.queryByText("本轮已确认推送 0 个文件")).toBeNull();
+  await act(async () => progress({ stage: "git_download", completed: 64, total: 128 }));
+  expect(screen.getByRole("progressbar", { name: "正在下载缺少的内容…" }).getAttribute("aria-valuenow")).toBe("50");
   await act(async () => progress({ stage: "pushing", completed: 1, total: 2 }));
   expect(screen.getByRole("progressbar", { name: "正在检查本机改动…" }).getAttribute("aria-valuenow")).toBe("50");
   const runningDetails = screen.getByRole("button", { name: "任务详情" });
@@ -2463,6 +2467,22 @@ it("does not show an empty remote queue or start sync after failed SSH repair", 
   expect(help.getByText(/先验证新缓存/)).toBeTruthy();
 });
 
+it("keeps the current overview without repeating the remote check when Git is locked", async () => {
+  const user = userEvent.setup();
+  const existing = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: {
+    ...existing.config, enabled: true,
+    transport: { kind: "git", repo_url: "https://example.invalid/fixture.git", branch: "main", local_clone: "/tmp/mirror" },
+  } });
+  api.getAutoSyncStatus.mockResolvedValue({ ...await desktop.getAutoSyncStatus(), configured: true, can_repair_cache: false });
+  api.runWorkbenchSync.mockRejectedValueOnce("The Git sync cache is locked. Wait for the previous transfer to finish and retry.");
+  render(<DesktopApp />);
+  await user.click(await screen.findByRole("button", { name: "立即同步" }));
+  await screen.findByText(/Git 同步缓存被锁定/);
+  expect(api.getIncomingSync).toHaveBeenCalledTimes(1);
+  expect(api.repairGitCache).not.toHaveBeenCalled();
+});
+
 it("explains a Git HTTPS connection failure without another automatic remote request", async () => {
   const user = userEvent.setup();
   const existing = await desktop.getAutoSyncConfig();
@@ -2574,8 +2594,8 @@ it("surfaces incoming Claude files independently of local inventory and the firs
   ] });
   render(<DesktopApp />);
   const incoming = await screen.findByRole("button", { name: "Claude Code · 63 个文件待接收" });
-  expect(screen.getByRole("button", { name: "Claude Code 本机 0" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Codex 本机 1" })).toBeTruthy();
+  expect(screen.queryByRole("tab", { name: "全局文件" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "有 65 项更改" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "65 项待同步" })).toBeTruthy();
   await user.click(incoming);
   const panel = within(await screen.findByRole("dialog", { name: "全部待同步" }));
@@ -2591,6 +2611,10 @@ it("surfaces incoming Claude files independently of local inventory and the firs
   await user.selectOptions(panel.getByRole("combobox"), "all");
   await user.click(panel.getByRole("button", { name: "本机待同步 1" }));
   expect(panel.getByText("AGENTS.md", { selector: "span.mono" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "本机文件" }));
+  expect(screen.getByRole("button", { name: "Claude Code 本机 0" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Codex 本机 1" })).toBeTruthy();
   expect(api.runWorkbenchSync).not.toHaveBeenCalled();
 });
 
@@ -2737,9 +2761,9 @@ it("drills into a remote category, searches beyond the first page and keeps loca
   expect(pending.getByRole("combobox")).toHaveProperty("value", "all");
   expect(pending.getByRole("button", { name: "记忆 65" }).getAttribute("aria-pressed")).toBe("false");
   await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "本机文件" }));
   await user.click(screen.getByRole("tab", { name: "全局文件" }));
   expect(screen.queryByRole("heading", { name: "同步概览" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "同步概览" }));
   await user.click(screen.getByRole("switch", { name: "后台自动同步" }));
   await waitFor(() => expect(api.saveAutoSyncConfig).toHaveBeenCalledWith(expect.objectContaining({ enabled: false })));
   await user.click(screen.getByRole("switch", { name: "后台自动同步" }));
@@ -2764,6 +2788,7 @@ describe("Git duplicate cleanup", () => {
     } });
     api.getIncomingSync.mockResolvedValue({ devices: ["mac"], items: [], duplicate_candidates: 2 });
     render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: "同步设置" }));
     const trigger = await screen.findByRole("button", { name: /预览去重/ });
     expect(api.syncCleanup).not.toHaveBeenCalled();
     await user.click(trigger);
@@ -2817,6 +2842,8 @@ it("requires a verified storage preview and device compatibility confirmation be
     .mockResolvedValueOnce({ migrated: 4, undo: { revision: "after", count: 4 } })
     .mockResolvedValueOnce({ restored: 4 });
   render(<DesktopApp />);
+  expect(screen.queryByRole("button", { name: /预览存储升级/ })).toBeNull();
+  await user.click(await screen.findByRole("button", { name: "同步设置" }));
   await user.click(await screen.findByRole("button", { name: /预览存储升级/ }));
   const modal = within(await screen.findByRole("dialog", { name: "升级 Git 存储" }));
   const confirm = await modal.findByRole("button", { name: "确认升级存储" });
@@ -2847,12 +2874,39 @@ it("starts the remote check before the local inventory completes and reuses fres
   render(<DesktopApp />);
   await screen.findByRole("button", { name: "Codex · 1 个文件待接收" });
   await act(async () => finish());
+  const localChecks = api.getAutoSyncStatus.mock.calls.length;
   await user.click(screen.getByRole("button", { name: "导出" }));
   await user.click(screen.getByRole("button", { name: "同步" }));
   await screen.findByRole("button", { name: "Codex · 1 个文件待接收" });
+  expect(api.getAutoSyncStatus).toHaveBeenCalledTimes(localChecks);
   expect(api.getIncomingSync).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole("button", { name: "刷新同步状态" }));
   await waitFor(() => expect(api.getIncomingSync).toHaveBeenCalledTimes(2));
+});
+
+it("reuses the new confirmed snapshot when a background sync finishes on another tab", async () => {
+  const user = userEvent.setup();
+  let progress!: (value: AutoSyncProgress) => void;
+  api.onAutoSyncProgress.mockImplementation(async fn => { progress = fn; return () => {}; });
+  const existing = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: { ...existing.config, enabled: true,
+    transport: { kind: "git", repo_url: "file:///tmp/overview.git", branch: "main", local_clone: "/tmp/cache" } } });
+  api.getIncomingSync.mockResolvedValueOnce({ devices: ["studio"], items: [
+    { device_id: "studio", category: "sessions", relative_path: "demo.jsonl", bytes: 20, review: false, agent: "codex" },
+  ] }).mockResolvedValue({ devices: ["studio"], items: [] });
+  render(<DesktopApp />);
+  await screen.findByRole("button", { name: "待接收 1" });
+  await user.click(screen.getByRole("button", { name: "导出" }));
+  await act(async () => {
+    progress({ run_id: "background", source: "background", stage: "connecting" });
+    progress({ run_id: "background", source: "background", stage: "completed" });
+    progress({ run_id: "background", source: "background", stage: "idle" });
+  });
+  expect(api.getIncomingSync).toHaveBeenLastCalledWith(true);
+  await user.click(screen.getByRole("button", { name: "同步" }));
+  await screen.findByText("没有待同步文件");
+  expect(api.getIncomingSync).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("button", { name: "待接收 1" })).toBeNull();
 });
 
 it("marks stale manifests, hides promisor internals and retries only the failed remote check", async () => {
@@ -2867,7 +2921,7 @@ it("marks stale manifests, hides promisor internals and retries only the failed 
   render(<DesktopApp />);
   await screen.findByText("上次检查结果");
   expect(screen.queryByText(/promisor remote/)).toBeNull();
-  expect(screen.getByRole("button", { name: /预览存储升级/ })).toHaveProperty("disabled",true);
+  expect(screen.queryByRole("button", { name: /预览存储升级/ })).toBeNull();
   expect(screen.getByRole("button", { name: /1 项待同步 · 含缓存/ })).toBeTruthy();
   const scans = api.getAutoSyncStatus.mock.calls.length;
   await user.click(screen.getByRole("button", { name: "重试" }));

@@ -1,15 +1,13 @@
 //! Build a replacement beside the old mirror. Never clean the old checkout.
 use super::{
     can_repair_git_cache, config_path, default_clone_dir, lock_state, state, state_path,
-    transport::{branch_tip, run_git, sync_git_command, verify_worktree},
+    transport::{branch_tip, prepare_with_progress, run_git, verify_worktree},
     AutoSyncConfig, SyncTransport,
 };
 use serde::Serialize;
 use std::{
     fs,
-    io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    process::Stdio,
     sync::atomic::AtomicBool,
 };
 
@@ -25,84 +23,18 @@ pub enum RepairProgress {
     Replacing,
 }
 
-fn git_progress(line: &str) -> Option<RepairProgress> {
-    let (label, detail) = line.trim().split_once(':')?;
-    let percent = detail
-        .split_once('%')?
-        .0
-        .trim()
-        .parse::<u8>()
-        .ok()
-        .filter(|n| *n <= 100)?;
-    match label {
-        "Receiving objects" => Some(RepairProgress::Receiving(percent)),
-        "Resolving deltas" => Some(RepairProgress::Resolving(percent)),
-        "Updating files" | "Checking out files" => Some(RepairProgress::CheckingOut(percent)),
+fn git_progress(progress: &super::AutoSyncProgress) -> Option<RepairProgress> {
+    let (done, total) = (progress.completed?, progress.total?);
+    if total == 0 || done > total {
+        return None;
+    }
+    let percent = (done.saturating_mul(100) / total) as u8;
+    match progress.stage.as_str() {
+        "git_download" | "git_receiving" => Some(RepairProgress::Receiving(percent)),
+        "git_resolving" => Some(RepairProgress::Resolving(percent)),
+        "git_checkout" => Some(RepairProgress::CheckingOut(percent)),
         _ => None,
     }
-}
-
-fn clone_snapshot(
-    parent: &Path,
-    url: &str,
-    branch: &str,
-    emit: &mut impl FnMut(RepairProgress),
-) -> Result<(), String> {
-    let mut child = sync_git_command()
-        .current_dir(parent)
-        .env("LC_ALL", "C")
-        .args([
-            "clone",
-            "--progress",
-            "--depth=1",
-            "--single-branch",
-            "--no-tags",
-            "--no-local",
-            "--branch",
-            branch,
-            "--",
-            url,
-            "mirror",
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let stream = BufReader::new(child.stderr.take().unwrap());
-    let mut diagnostic = String::new();
-    let mut last = None;
-    // Git refreshes terminal progress using carriage returns, including on Windows.
-    for chunk in stream.split(b'\r') {
-        let chunk = match chunk {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error.to_string());
-            }
-        };
-        for line in String::from_utf8_lossy(&chunk).lines() {
-            if let Some(progress) = git_progress(line) {
-                if last != Some(progress) {
-                    emit(progress);
-                    last = Some(progress);
-                }
-            } else if !line.trim().is_empty() {
-                if diagnostic.len() > 8192 {
-                    diagnostic.clear();
-                }
-                diagnostic.push_str(line.trim());
-                diagnostic.push('\n');
-            }
-        }
-    }
-    if !child.wait().map_err(|e| e.to_string())?.success() {
-        return Err(format!(
-            "Could not clone sync repository: {}",
-            diagnostic.trim()
-        ));
-    }
-    Ok(())
 }
 
 pub fn repair_git_cache(home: &Path, config: &AutoSyncConfig) -> Result<PathBuf, String> {
@@ -133,16 +65,34 @@ pub fn repair_git_cache_with_progress(
     }
     emit(RepairProgress::Checking);
     let branch_exists = branch_tip(repo_url, branch)?.is_some();
-    let temp = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
-    let fresh = temp.path().join("mirror");
-    if branch_exists {
+    // A failed repair keeps its completed objects outside the damaged mirror.
+    // Each destination gets a separate staging directory, never a user checkout.
+    let key =
+        super::sha256_hex(&serde_json::to_vec(&(repo_url, branch)).map_err(|e| e.to_string())?);
+    let fresh = parent.join(format!("repair-{}", &key[..24]));
+    if fs::symlink_metadata(&fresh).is_ok_and(|m| !m.is_dir())
+        || fs::symlink_metadata(fresh.join(".git")).is_ok_and(|m| !m.is_dir())
+    {
+        return Err("Invalid Git repair directory.".into());
+    }
+    {
+        let _stage = state::DirLock::acquire(&fresh)?;
         emit(RepairProgress::Downloading);
-        clone_snapshot(temp.path(), repo_url, branch, &mut emit)?;
-    } else {
-        // Do not download another branch when the configured branch is new.
-        fs::create_dir(&fresh).map_err(|e| e.to_string())?;
-        run_git(&fresh, &["init", "-q", "-b", branch])?;
-        run_git(&fresh, &["remote", "add", "origin", repo_url])?;
+        let mut last = None;
+        prepare_with_progress(
+            &mut |p| {
+                if let Some(stage) = git_progress(&p) {
+                    if last != Some(stage) {
+                        emit(stage);
+                        last = Some(stage);
+                    }
+                }
+            },
+            repo_url,
+            branch,
+            &fresh,
+            &AtomicBool::new(false),
+        )?;
     }
     emit(RepairProgress::Verifying);
     verify_worktree(&fresh, &AtomicBool::new(false))?;
@@ -183,19 +133,27 @@ mod tests {
     use super::*;
     #[test]
     fn parses_only_measured_clone_phases() {
+        let event = |stage: &str, done| {
+            git_progress(&super::super::AutoSyncProgress {
+                stage: stage.into(),
+                completed: Some(done),
+                total: Some(25),
+                ..Default::default()
+            })
+        };
         assert_eq!(
-            git_progress("Receiving objects:  12% (3/25), 2 MiB | 1 MiB/s"),
+            event("git_download", 3),
             Some(RepairProgress::Receiving(12))
         );
         assert_eq!(
-            git_progress("Resolving deltas: 100% (1/1), done."),
+            event("git_resolving", 25),
             Some(RepairProgress::Resolving(100))
         );
         assert_eq!(
-            git_progress("Updating files: 35% (35/100)"),
-            Some(RepairProgress::CheckingOut(35))
+            event("git_checkout", 5),
+            Some(RepairProgress::CheckingOut(20))
         );
-        assert_eq!(git_progress("remote: Counting objects: 100%"), None);
-        assert_eq!(git_progress("Receiving objects: 150%"), None);
+        assert_eq!(event("git_checkout", 30), None);
+        assert_eq!(event("scanning", 1), None);
     }
 }

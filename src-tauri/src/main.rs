@@ -26,9 +26,13 @@ struct ExportPreviewCancel(Mutex<Option<Arc<AtomicBool>>>);
 pub(crate) struct AutoSyncCancel(Mutex<Option<(String, Arc<AtomicBool>)>>);
 
 impl AutoSyncCancel {
-    pub(crate) fn begin(&self, run_id: &str) -> Arc<AtomicBool> {
+    pub(crate) fn begin(&self, run_id: &str, tray: &desktop_tray::TrayState) -> Arc<AtomicBool> {
         let token = Arc::new(AtomicBool::new(false));
         if let Ok(mut guard) = self.0.lock() {
+            // Quit can arrive between reserving a sync and registering this token.
+            if tray.is_quitting() {
+                token.store(true, Ordering::Relaxed);
+            }
             *guard = Some((run_id.to_owned(), Arc::clone(&token)));
         }
         token
@@ -455,7 +459,7 @@ async fn push_selection_to_remote(
     };
     let home = app.path().home_dir().map_err(|error| error.to_string())?;
     let roots = Roots::new(&home);
-    let cancel = cancel_state.begin(guard.run_id());
+    let cancel = cancel_state.begin(guard.run_id(), &app.state::<desktop_tray::TrayState>());
     let events = guard.events();
     let progress = events.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -529,7 +533,7 @@ async fn execute_auto_sync(
     let home = app.path().home_dir().map_err(|error| error.to_string())?;
     let roots = Roots::new(&home);
     let dir = direction.unwrap_or(auto_sync::SyncDirection::Both);
-    let cancel = cancel_state.begin(guard.run_id());
+    let cancel = cancel_state.begin(guard.run_id(), &app.state::<desktop_tray::TrayState>());
     let events = guard.events();
     let progress = events.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -740,10 +744,18 @@ async fn sync_workspaces(
 }
 
 #[tauri::command]
-async fn get_incoming_sync(app: AppHandle) -> Result<auto_sync::IncomingStatus, String> {
+async fn get_incoming_sync(
+    app: AppHandle,
+    after_sync: Option<bool>,
+) -> Result<auto_sync::IncomingStatus, String> {
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
-        auto_sync::inspect_overview(&home, &Roots::new(&home), &auto_sync::load_config(&home)?)
+        let inspect = if after_sync == Some(true) {
+            auto_sync::inspect_after_sync
+        } else {
+            auto_sync::inspect_overview
+        };
+        inspect(&home, &Roots::new(&home), &auto_sync::load_config(&home)?)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -916,6 +928,16 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("Could not start ThreadTote");
     app.run(|_app, _event| {
+        if let tauri::RunEvent::ExitRequested { api, .. } = &_event {
+            let tray = _app.state::<desktop_tray::TrayState>();
+            tray.mark_quitting();
+            if tray.syncing.load(Ordering::SeqCst) {
+                // Keep the event loop alive while Git handles TERM. SyncGuard
+                // requests exit again after the worker and its locks are gone.
+                api.prevent_exit();
+                let _ = _app.state::<AutoSyncCancel>().cancel(None);
+            }
+        }
         #[cfg(target_os = "macos")]
         match _event {
             tauri::RunEvent::Reopen { .. } => {
@@ -939,4 +961,22 @@ fn main() {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quitting_cancels_transfers_on_either_side_of_token_registration() {
+        let tray = desktop_tray::TrayState::default();
+        let state = AutoSyncCancel::default();
+        let active = state.begin("active", &tray);
+        assert!(!active.load(Ordering::Relaxed));
+        tray.mark_quitting();
+        state.cancel(None).unwrap();
+        assert!(active.load(Ordering::Relaxed));
+        state.end("active");
+        assert!(state.begin("late", &tray).load(Ordering::Relaxed));
+    }
 }

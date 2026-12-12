@@ -212,6 +212,17 @@ pub(in crate::auto_sync) fn last_known(
             return Some(tree.clone());
         }
     }
+    confirmed_tree(home, url, branch, mirror)
+}
+
+// Immediately after a successful transfer the tracking ref is newer than
+// any in-memory preview. Read that commit without probing the remote again.
+pub(in crate::auto_sync) fn confirmed_tree(
+    home: &Path,
+    url: &str,
+    branch: &str,
+    mirror: &Path,
+) -> Option<RemoteTree> {
     let root = if mirror.as_os_str().is_empty() {
         default_clone_dir(home)
     } else {
@@ -233,7 +244,11 @@ pub(in crate::auto_sync) fn last_known(
         end,
     )
     .ok()?;
-    read(&root, tip, false, false, end).ok()
+    let tree = read(&root, tip, false, false, end).ok()?;
+    if let (Ok(key), Ok(mut cache)) = (cache_key(home, url, branch), LAST.lock()) {
+        *cache = Some((key, tree.clone()));
+    }
+    Some(tree)
 }
 
 #[cfg(test)]

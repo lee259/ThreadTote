@@ -1,4 +1,5 @@
-import { CleanupDialog } from "./CleanupDialog";
+import { DailySync } from "./DailySync";
+import { agentName } from "../shared/agents";
 import { SyncOverview } from "./SyncOverview";
 import { WorkspaceSyncPanel } from "./WorkspaceSyncPanel";
 import { SyncPullIssues } from "./SyncPullIssues";
@@ -61,6 +62,7 @@ const fileStatusPriority: Record<AutoSyncItemStatus, number> = {
   excluded_size: 5,
 };
 
+const isCacheLocked = (message?: string) => message?.startsWith("The Git sync cache is locked.");
 const noop = () => {};
 
 export function AutoSyncWorkbench({
@@ -85,7 +87,6 @@ export function AutoSyncWorkbench({
   const observedRun = useRef(false);
   const activeRunId = useRef<string | undefined>(undefined);
   const snapshotRequest = useRef(0);
-  const [cleanup, setCleanup] = useState<"duplicates" | "storage">();
   const [pendingView, setPendingView] = useState<PendingView>();
   const [incoming, setIncoming] = useState<IncomingStatus>();
   const lastCheck = useRef<{ key: string; at: number } | undefined>(undefined);
@@ -117,7 +118,7 @@ export function AutoSyncWorkbench({
 
   const { itemPreview, openItemPreview, loadMoreItemPreview, closeItemPreview } = useSyncItemPreview(onPreviewItem);
 
-  async function refreshSyncStatus(mode: "refresh" | "resume" | "retry" = "refresh") {
+  async function refreshSyncStatus(mode: "refresh" | "resume" | "retry" | "completed" = "refresh") {
     const request = ++snapshotRequest.current;
     try {
       const { config: next } = await desktop.getAutoSyncConfig();
@@ -137,13 +138,17 @@ export function AutoSyncWorkbench({
       setConfig(next);
       setLoadingConfig(false);
 
+      // Switching tabs should not re-hash a recently checked inventory.
+      if (mode === "resume" && same && previous.at && !pendingCheck.current && !pendingLocal.current
+        && cachedSyncState.snapshot && !localError && Date.now() - previous.at < 30_000) return;
+
       // Start both scans independently. A slow inventory must not delay the
       // network request, and a failed preview must not hide local changes.
       if (mode !== "retry" || checkingLocal || !snapshot || key !== JSON.stringify(config)) {
         setCheckingLocal(true);
         setLocalError(undefined);
         const local = pendingLocal.current;
-        const promise = mode !== "refresh" && local?.key === key ? local.promise : desktop.getAutoSyncStatus();
+        const promise = (mode === "resume" || mode === "retry") && local?.key === key ? local.promise : desktop.getAutoSyncStatus();
         pendingLocal.current = { key, promise };
         void promise.then(data => {
           if (request !== snapshotRequest.current) return;
@@ -162,7 +167,9 @@ export function AutoSyncWorkbench({
 
       const target = next.transport;
       const configured = target.kind === "git" ? target.repo_url.trim() : target.path.trim();
-      if (!active || !configured) {
+      // A background transfer can finish on another tab. Consume its
+      // confirmed snapshot now so returning to Sync reuses the new counts.
+      if ((!active && mode !== "completed") || !configured) {
         lastCheck.current = undefined;
         setCheckingRemote(false);
         return;
@@ -171,7 +178,7 @@ export function AutoSyncWorkbench({
       setCheckingRemote(true);
       setRemoteError(undefined);
       const pending = pendingCheck.current;
-      const promise = mode === "resume" && pending?.key === key ? pending.promise : desktop.getIncomingSync();
+      const promise = mode === "resume" && pending?.key === key ? pending.promise : desktop.getIncomingSync(mode === "completed" && same);
       pendingCheck.current = { key, promise };
       try {
         const data = await promise;
@@ -228,7 +235,7 @@ export function AutoSyncWorkbench({
         } else if (p.stage !== "completed") {
           setOutcome({ kind: p.stage, message: p.error ?? "" });
         }
-        void refreshAfterEvent();
+        if (!isCacheLocked(p.error)) void refreshAfterEvent(p.stage === "completed" ? "completed" : "refresh");
         return;
       }
 
@@ -256,6 +263,8 @@ export function AutoSyncWorkbench({
       disposeProgress?.();
     };
   }, []);
+
+  useEffect(() => { lastCheck.current = undefined; }, [configVersion]);
 
   useEffect(() => {
     if (active && !manualRun.current && !observedRun.current && !previewing) void refreshSyncStatus("resume");
@@ -394,13 +403,17 @@ export function AutoSyncWorkbench({
     setCancelling(false);
     setProgress({ stage: "connecting" });
     let reviewRemovals = false;
+    let cacheLocked = false;
+    let completed = false;
     try {
       const report = pullOnly ? await desktop.runAutoSync("pull", undefined, runId)
         : await desktop.runWorkbenchSync(previewSnapshot?.plan_id, runId);
+      completed = true;
       setOutcome({ kind: "complete", report });
       if (report.pulled_new || report.pulled_updated || report.pulled_recovered) onScan();
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
+      cacheLocked = !!isCacheLocked(raw);
       reviewRemovals = raw === "Review remote removals before syncing.";
       if (!reviewRemovals) {
         setOutcome({ kind: raw === "Sync cancelled." ? "cancelled" : "failed", message: raw });
@@ -413,7 +426,7 @@ export function AutoSyncWorkbench({
       setCancelling(false);
       setProgress(null);
       if (reviewRemovals) await prepareSyncPreview();
-      else await refreshSyncStatus();
+      else if (!cacheLocked) await refreshSyncStatus(completed ? "completed" : "refresh");
     }
   }
 
@@ -515,7 +528,7 @@ export function AutoSyncWorkbench({
       {repo && failure && !remoteError && <GitSyncHelp repo={repo} raw={failure} repairable={repairable} />}
     </>}
   /> : undefined;
-  const noPeers = !cached && incoming?.devices.length === 0 && !isFolder;
+  const noPeers = !cached && incoming?.devices.length === 0 && !isFolder && !pending && !snapshot?.last_sync_at;
   const repairLabels: Record<RepairProgress["stage"], string> = {
     checking: t("Checking the sync branch…"),
     downloading: t("Downloading the latest sync snapshot…"),
@@ -551,11 +564,13 @@ export function AutoSyncWorkbench({
     if (item.status !== "pending_removal") localByAgent[item.agent]++;
   }
   const localBusy = checkingLocal || scanning;
+  const remaining = agentScopes.filter(scope => scope.scanning);
   const checkLabel = repair || page === "projects" || page === "history" ? undefined
     : loadingConfig ? t("Reading sync settings…")
     : localBusy && checkingRemote ? t("Checking local and remote files…")
     : checkingLocal ? t("Scanning local files…")
-    : checkingRemote ? t("Checking other devices…") : undefined;
+    : checkingRemote ? t("Checking other devices…")
+    : scanning ? remaining.length === 1 ? t("Scanning {0} files…", agentName(remaining[0]!.agent)) : t("Scanning local files…") : undefined;
   const reviewRemovals = Boolean(snapshot?.pending_removal) && !previewSnapshot && !repairable;
   const syncMode: WorkspaceSyncMode = {
     checkLabel,
@@ -568,7 +583,6 @@ export function AutoSyncWorkbench({
       onChanged={() => void refreshSyncStatus()} />
       : page === "history" ? <HistoryContent key={snapshot?.last_sync_at} />
       : <SyncOverview showEmpty={!localBusy && !checkingRemote && !syncing && !repairable && !failure && !needsAttention && !conflicts.length && !snapshot?.excluded_size}
-        cleanupDisabled={disabled || syncing || repairing || previewing || checkingRemote || Boolean(remoteError)} onCleanup={setCleanup}
         lastSync={snapshot?.last_sync_at} onHistory={() => setPage("history")} agents={config?.agents ?? []} incoming={incoming} cached={cached} failed={Boolean(remoteError)} localFailed={Boolean(localError)}
         local={snapshot ? pendingItems : undefined} onOpen={setPendingView} />,
     onNavigate: setPage,
@@ -608,6 +622,10 @@ export function AutoSyncWorkbench({
     onOpenRepo: webUrl ? () => void desktop.openExternalUrl(webUrl).catch(() => {}) : undefined,
   };
 
+  const refresh = () => { setPreviewSnapshot(undefined); onScan(); void refreshSyncStatus(); };
+  if (page === "overview" && !previewSnapshot) {
+    return <DailySync mode={syncMode} nav={modeNav} disabled={disabled || repairing || savingBackground} refresh={refresh} />;
+  }
   return (
     <>
       <WorkspaceScope
@@ -644,18 +662,11 @@ export function AutoSyncWorkbench({
         onPickKnowledge={noop}
         onRemoveKnowledge={noop}
         onExtrasChange={noop}
-        onScan={() => { setPreviewSnapshot(undefined); onScan(); void refreshSyncStatus(); }}
+        onScan={refresh}
         onPreview={noop}
         onPreviewItem={(item, source) => void openItemPreview(item, source)}
       />
 
-      {cleanup && <CleanupDialog storage={cleanup === "storage"} destination={syncMode.destinationLabel} disabled={disabled || syncing || repairing} onClose={changed => {
-        setCleanup(undefined);
-        if (changed) {
-          setOutcome(undefined);
-          void refreshSyncStatus();
-        }
-      }} />}
       <ItemPreviewModal
         preview={itemPreview}
         onLoadMore={nextLimit => void loadMoreItemPreview(nextLimit)}

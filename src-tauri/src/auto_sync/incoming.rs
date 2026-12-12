@@ -33,7 +33,7 @@ pub fn inspect_incoming(
     roots: &Roots,
     config: &AutoSyncConfig,
 ) -> Result<IncomingStatus, String> {
-    inspect(home, roots, config, false)
+    inspect(home, roots, config, Check::Fresh)
 }
 
 pub fn inspect_overview(
@@ -41,14 +41,29 @@ pub fn inspect_overview(
     roots: &Roots,
     config: &AutoSyncConfig,
 ) -> Result<IncomingStatus, String> {
-    inspect(home, roots, config, true)
+    inspect(home, roots, config, Check::Overview)
+}
+
+pub fn inspect_after_sync(
+    home: &Path,
+    roots: &Roots,
+    config: &AutoSyncConfig,
+) -> Result<IncomingStatus, String> {
+    inspect(home, roots, config, Check::AfterSync)
+}
+
+#[derive(PartialEq)]
+enum Check {
+    Fresh,
+    Overview,
+    AfterSync,
 }
 
 fn inspect(
     home: &Path,
     roots: &Roots,
     config: &AutoSyncConfig,
-    allow_cached: bool,
+    check: Check,
 ) -> Result<IncomingStatus, String> {
     let mut result = IncomingStatus::default();
     if !config.has_destination() {
@@ -139,8 +154,14 @@ fn inspect(
         local_clone,
     } = &config.transport
     {
-        let tree = match transport::remote_tree(home, repo_url, branch, local_clone) {
-            Err(error) if allow_cached => {
+        let confirmed = if check == Check::AfterSync {
+            transport::confirmed_tree(home, repo_url, branch, local_clone)
+        } else {
+            None
+        };
+        let load = || transport::remote_tree(home, repo_url, branch, local_clone);
+        let tree = match confirmed.map_or_else(load, |tree| Ok(Some(tree))) {
+            Err(error) if check != Check::Fresh => {
                 let Some(previous) = transport::last_known(home, repo_url, branch, local_clone)
                 else {
                     return Err(error);
@@ -155,14 +176,18 @@ fn inspect(
             let mut seen = std::collections::BTreeMap::new();
             let mut indexes = tree.indexes;
             let mut aliases = std::collections::BTreeMap::new();
-            for index in indexes.values() {
-                result.legacy_files += index
-                    .files
-                    .values()
-                    .filter(|file| file.cas.is_none() && config.agents.contains(&file.agent))
-                    .count();
-                result.duplicate_candidates +=
-                    super::dedup::count_candidates(index, config, &mut seen);
+            // Storage diagnostics are now requested explicitly in settings.
+            // Daily previews need only the transfer list.
+            if check == Check::Fresh {
+                for index in indexes.values() {
+                    result.legacy_files += index
+                        .files
+                        .values()
+                        .filter(|file| file.cas.is_none() && config.agents.contains(&file.agent))
+                        .count();
+                    result.duplicate_candidates +=
+                        super::dedup::count_candidates(index, config, &mut seen);
+                }
             }
             if let Some(index) = indexes.remove(&own) {
                 for alias in index.deduplicated.into_values() {
@@ -172,10 +197,12 @@ fn inspect(
             for (device, index) in indexes {
                 inspect(device, index, &aliases)?;
             }
-            match super::dedup::undo_kind(home, config, &tree.revision) {
-                Some(true) => result.storage_undo = true,
-                Some(false) => result.cleanup_undo = true,
-                None => (),
+            if check == Check::Fresh {
+                match super::dedup::undo_kind(home, config, &tree.revision) {
+                    Some(true) => result.storage_undo = true,
+                    Some(false) => result.cleanup_undo = true,
+                    None => (),
+                }
             }
         }
     } else {

@@ -96,6 +96,40 @@ fn run_git_progress(
 
 const CHECK_TIMEOUT: &str = "Remote sync index check timed out.";
 
+const MIRROR_LOCKED: &str =
+    "The Git sync cache is locked. Wait for the previous transfer to finish and retry.";
+
+// Each Git invocation owns its process group. TERM lets Git unlink the
+// shallow lock and lets index-pack discard its temporary pack on cancellation.
+fn stop_git(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        let group = format!("-{}", child.id());
+        let signal = |kind: &str| {
+            background_command("/bin/kill")
+                .args([kind, "--", &group])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        signal("-TERM");
+        let end = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < end {
+            if matches!(child.try_wait(), Ok(Some(_))) && !signal("-0") {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        signal("-KILL");
+    }
+    #[cfg(windows)]
+    let _ = background_command("taskkill")
+        .args(["/T", "/F", "/PID", &child.id().to_string()])
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 fn run_git_until(
     dir: &Path,
     args: &[&str],
@@ -114,11 +148,11 @@ fn run_git_until(
         command
             .env("GIT_NO_LAZY_FETCH", "1")
             .env("GCM_INTERACTIVE", "never");
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            command.process_group(0);
-        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
     }
     let mut child = command
         .env("LC_ALL", "C")
@@ -166,44 +200,28 @@ fn run_git_until(
             }
         }
     };
+    // Most local Git commands finish in a few milliseconds. Only back off
+    // to the normal cancellation interval for longer transfers.
+    let mut poll_ms = 2;
+    let max_poll_ms = if deadline.is_some() { 10 } else { 50 };
     let status = loop {
         drain();
         if deadline.is_some_and(|end| Instant::now() >= end) {
-            // Stop the preview's Git transport helpers, too. Never wait on
-            // inherited stderr pipes after the preview deadline.
-            #[cfg(unix)]
-            let _ = background_command("/bin/kill")
-                .args(["-KILL", "--", &format!("-{}", child.id())])
-                .status();
-            #[cfg(windows)]
-            let _ = background_command("taskkill")
-                .args(["/T", "/F", "/PID", &child.id().to_string()])
-                .status();
-            let _ = child.kill();
-            let _ = child.wait();
+            stop_git(&mut child);
             return Err(CHECK_TIMEOUT.into());
         }
         if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            let _ = child.wait();
-            if let Some(h) = stdout_handle {
-                let _ = h.join();
-            }
-            if let Some(h) = stderr_handle {
-                let _ = h.join();
-            }
+            stop_git(&mut child);
             return Err("Sync cancelled.".into());
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) => std::thread::sleep(Duration::from_millis(if deadline.is_some() {
-                10
-            } else {
-                50
-            })),
+            Ok(None) => {
+                std::thread::sleep(Duration::from_millis(poll_ms));
+                poll_ms = (poll_ms * 2).min(max_poll_ms);
+            }
             Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                stop_git(&mut child);
                 return Err(format!(
                     "Failed while waiting for git {}: {error}",
                     args.join(" ")
@@ -224,7 +242,12 @@ fn run_git_until(
         let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_owned();
         let stdout = String::from_utf8_lossy(&stdout_bytes).trim().to_owned();
         let detail = if !stderr.is_empty() { stderr } else { stdout };
-        return Err(format!("git {} failed: {detail}", args.join(" ")));
+        let operation = if args.starts_with(&["-c"]) && args.contains(&"fetch") {
+            "fetch".to_string()
+        } else {
+            args.join(" ")
+        };
+        return Err(format!("git {operation} failed: {detail}"));
     }
     Ok(String::from_utf8_lossy(&stdout_bytes).trim().to_owned())
 }
@@ -268,7 +291,7 @@ fn prepare_git_workspace(
     prepare_with_progress(&mut |_| {}, repo_url, branch, local_clone, cancel)
 }
 
-fn prepare_with_progress(
+pub(super) fn prepare_with_progress(
     emit: &mut dyn FnMut(AutoSyncProgress),
     repo_url: &str,
     branch: &str,
@@ -285,56 +308,29 @@ fn prepare_with_progress(
         return Err("Invalid Git sync repository or branch.".into());
     }
     if !local_clone.join(".git").exists() {
-        let tip = branch_tip_cancellable(repo_url, branch, cancel)?;
-        if let Some(parent) = local_clone.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|error| format!("Could not create clone parent directory: {error}"))?;
-        }
-        let parent = local_clone.parent().unwrap_or_else(|| Path::new("."));
-        if tip.is_some() {
-            emit(AutoSyncProgress {
-                stage: "git_fetching".into(),
-                ..Default::default()
-            });
-            run_git_progress(
-                parent,
-                &[
-                    "clone",
-                    "--progress",
-                    "--depth=1",
-                    "--single-branch",
-                    "--no-tags",
-                    "--no-local",
-                    "--branch",
-                    branch,
-                    "--",
-                    repo_url,
-                    &local_clone.to_string_lossy(),
-                ],
-                cancel,
-                emit,
-            )
-            .map_err(|error| format!("Could not clone sync repository: {error}"))?;
-        } else {
-            // An unborn sync branch must not inherit another branch's data.
-            fs::create_dir_all(local_clone).map_err(|e| e.to_string())?;
-            if fs::read_dir(local_clone)
-                .map_err(|e| e.to_string())?
-                .next()
-                .is_some()
-            {
+        fs::create_dir_all(local_clone).map_err(|e| e.to_string())?;
+        for entry in fs::read_dir(local_clone).map_err(|e| e.to_string())? {
+            if entry.map_err(|e| e.to_string())?.file_name() != ".threadtote.lock" {
                 return Err("The Git sync cache directory is not empty.".into());
             }
-            run_git_cancellable(local_clone, &["init", "-q", "-b", branch], cancel)?;
-            run_git(
-                local_clone,
-                &["remote", "add", "-t", branch, "origin", repo_url],
-            )?;
         }
-        return Ok(());
+        run_git_cancellable(local_clone, &["init", "-q", "-b", branch], cancel)?;
+        run_git(
+            local_clone,
+            &["remote", "add", "-t", branch, "origin", repo_url],
+        )?;
     }
 
     verify_worktree(local_clone, cancel)?;
+    // Git may hold shallow.lock for an entire download, even after the
+    // launching app has closed. Its age cannot establish that it is stale.
+    if local_clone
+        .join(".git/shallow.lock")
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        return Err(MIRROR_LOCKED.into());
+    }
     let _ = run_git(local_clone, &["config", "core.autocrlf", "false"]);
     run_git(local_clone, &["remote", "set-url", "origin", repo_url])?;
     // Clean any uncommitted leftovers from an earlier interrupted run so they never bloat the next batch.
@@ -369,19 +365,10 @@ fn prepare_with_progress(
         stage: "git_fetching".into(),
         ..Default::default()
     });
-    if let Err(error) = run_git_progress(
-        local_clone,
-        &[
-            "fetch",
-            "--depth=1",
-            "--no-tags",
-            "--progress",
-            "origin",
-            &wanted,
-        ],
-        cancel,
-        emit,
-    ) {
+    if let Err(error) = download::fetch(local_clone, branch, cancel, emit) {
+        if error.contains("shallow.lock") && error.contains("File exists") {
+            return Err(MIRROR_LOCKED.into());
+        }
         if !error.contains("couldn't find remote ref")
             || branch_tip_cancellable(repo_url, branch, cancel)?.is_some()
         {
@@ -470,18 +457,8 @@ pub(super) fn open_with_progress(
             } else {
                 local_clone.clone()
             };
-            // Existing mirrors need protection before fetch, checkout and reset.
-            // A first clone needs an empty destination, so acquire its lock after cloning.
-            let existing_lock = if clone_dir.join(".git").exists() {
-                Some(DirLock::acquire(&clone_dir)?)
-            } else {
-                None
-            };
+            let lock = DirLock::acquire(&clone_dir)?;
             prepare_with_progress(emit, repo_url, branch, &clone_dir, cancel)?;
-            let lock = match existing_lock {
-                Some(lock) => lock,
-                None => DirLock::acquire(&clone_dir)?,
-            };
             Ok((clone_dir, lock))
         }
     }
@@ -625,8 +602,9 @@ pub fn test_connection(
     }
 }
 
+mod download;
 mod preview;
-pub(super) use preview::{last_known, remote_tree};
+pub(super) use preview::{confirmed_tree, last_known, remote_tree};
 
 pub(super) fn branch_tip(url: &str, branch: &str) -> Result<Option<String>, String> {
     branch_tip_cancellable(url, branch, &AtomicBool::new(false))
@@ -819,6 +797,56 @@ mod tests {
             "true"
         );
         assert_eq!(git(&["config", "--local", "--get", "pack.threads"]), "8");
+    }
+
+    #[test]
+    fn a_git_lock_blocks_cleanup_and_remote_changes_even_without_a_threadtote_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        run_git(root, &["init", "-q"]).unwrap();
+        run_git(root, &["remote", "add", "origin", "original"]).unwrap();
+        let lock = root.join(".git/shallow.lock");
+        fs::write(&lock, "active").unwrap();
+        fs::create_dir(root.join("devices")).unwrap();
+        let marker = root.join("devices/uncommitted");
+        fs::write(&marker, "pending").unwrap();
+        assert_eq!(
+            prepare_git_workspace("other", "main", root, &AtomicBool::new(false)).unwrap_err(),
+            MIRROR_LOCKED
+        );
+        assert_eq!(fs::read_to_string(lock).unwrap(), "active");
+        assert!(marker.exists());
+        assert_eq!(
+            run_git(root, &["config", "--get", "remote.origin.url"]).unwrap(),
+            "original"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancellation_lets_git_helpers_release_locks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let cancel = AtomicBool::new(false);
+        let result = std::thread::scope(|scope| {
+            let alias = "alias.fetch-fixture=!trap 'rm -f owned.lock; exit 0' TERM; touch owned.lock; sleep 10";
+            let worker =
+                scope.spawn(|| run_git_cancellable(root, &["-c", alias, "fetch-fixture"], &cancel));
+            let end = Instant::now() + Duration::from_secs(3);
+            while !root.join("owned.lock").exists() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let started = root.join("owned.lock").exists();
+            cancel.store(true, Ordering::Relaxed);
+            assert!(started);
+            worker.join().unwrap()
+        });
+        assert_eq!(result.unwrap_err(), "Sync cancelled.");
+        let end = Instant::now() + Duration::from_secs(2);
+        while root.join("owned.lock").exists() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!root.join("owned.lock").exists());
     }
 
     #[test]

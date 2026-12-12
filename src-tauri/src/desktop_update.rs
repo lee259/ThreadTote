@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "macos")]
 use tauri::Manager;
 use tauri::{async_runtime::Mutex, ipc::Channel, AppHandle, State};
@@ -6,6 +7,17 @@ use tauri_plugin_updater::{Updater, UpdaterExt};
 
 #[derive(Default)]
 pub struct Installation(Mutex<bool>);
+
+impl Installation {
+    // Serialize the start of a desktop sync with the installer's busy check.
+    // After a successful installation no new transfer may start before relaunch.
+    pub(crate) fn reserve_sync(&self, syncing: &AtomicBool) -> bool {
+        let Ok(installed) = self.0.try_lock() else {
+            return false;
+        };
+        !*installed && !syncing.swap(true, Ordering::SeqCst)
+    }
+}
 
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -117,6 +129,7 @@ pub async fn check_update(app: AppHandle) -> Result<UpdateStatus, String> {
 pub async fn install_update(
     app: AppHandle,
     installation: State<'_, Installation>,
+    tray: State<'_, crate::desktop_tray::TrayState>,
     version: String,
     progress: Channel<UpdateProgress>,
 ) -> Result<(), String> {
@@ -126,6 +139,10 @@ pub async fn install_update(
         .map_err(|_| "An update is already in progress.")?;
     if *installed {
         return Err("Restart ThreadTote to finish updating.".into());
+    }
+
+    if tray.syncing.load(Ordering::SeqCst) {
+        return Err("Finish or cancel the current sync before updating.".into());
     }
 
     let update = updater(&app)?
@@ -171,8 +188,6 @@ pub async fn restart_after_update(
         tauri::async_runtime::spawn_blocking(move || reopen_macos_app(&env))
             .await
             .map_err(|error| format!("Could not restart ThreadTote. {error}"))??;
-        let mut installed = installed;
-        *installed = false;
         app.exit(0);
         Ok(())
     }
@@ -256,6 +271,21 @@ mod tests {
                 "phase":"downloading", "received":500, "total":null, "percent":null
             })
         );
+    }
+
+    #[test]
+    fn updates_block_new_transfers_until_restart_or_failure() {
+        let install = Installation::default();
+        let syncing = AtomicBool::new(false);
+        let active = install.0.try_lock().unwrap();
+        assert!(!install.reserve_sync(&syncing));
+        drop(active);
+        assert!(install.reserve_sync(&syncing));
+        assert!(!install.reserve_sync(&syncing));
+        syncing.store(false, Ordering::SeqCst);
+        *install.0.try_lock().unwrap() = true;
+        assert!(!install.reserve_sync(&syncing));
+        assert!(!syncing.load(Ordering::SeqCst));
     }
 
     #[test]

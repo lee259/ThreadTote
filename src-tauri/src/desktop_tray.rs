@@ -588,7 +588,11 @@ impl Drop for SyncGuard {
             ..Default::default()
         });
         self.syncing.store(false, Ordering::SeqCst);
-        refresh_tray_menu(&self.events.app);
+        if self.events.app.state::<TrayState>().is_quitting() {
+            self.events.app.exit(0);
+        } else {
+            refresh_tray_menu(&self.events.app);
+        }
     }
 }
 
@@ -597,8 +601,13 @@ pub(crate) fn try_acquire_sync_guard(
     source: &'static str,
     run_id: Option<String>,
 ) -> Option<SyncGuard> {
-    let syncing = Arc::clone(&app.state::<TrayState>().syncing);
-    if syncing.swap(true, Ordering::SeqCst) {
+    let tray = app.state::<TrayState>();
+    let syncing = Arc::clone(&tray.syncing);
+    if tray.is_quitting()
+        || !app
+            .state::<crate::desktop_update::Installation>()
+            .reserve_sync(&syncing)
+    {
         return None;
     }
     refresh_tray_menu(app);
@@ -621,7 +630,9 @@ fn trigger_tray_sync(app: AppHandle, trigger: SyncTrigger) {
     let Some(guard) = try_acquire_sync_guard(&app, source, None) else {
         return;
     };
-    let cancel = app.state::<crate::AutoSyncCancel>().begin(guard.run_id());
+    let cancel = app
+        .state::<crate::AutoSyncCancel>()
+        .begin(guard.run_id(), &app.state::<TrayState>());
     let events = guard.events();
     let progress = events.clone();
     tauri::async_runtime::spawn(async move {

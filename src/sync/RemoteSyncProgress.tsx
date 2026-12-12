@@ -13,6 +13,7 @@ export function RemoteSyncProgress({ progress, cancelling, confirmed }: {
   switch (progress?.stage) {
     case "connecting": label = t("Connecting to sync destination…"); break;
     case "git_fetching": label = t("Fetching the latest Git snapshot…"); break;
+    case "git_download": label = t("Downloading missing content…"); break;
     case "git_receiving": label = t("Receiving Git objects…"); break;
     case "git_resolving": label = t("Resolving Git deltas…"); break;
     case "git_checkout": label = t("Updating the local Git cache…"); break;

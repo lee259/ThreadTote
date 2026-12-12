@@ -341,6 +341,11 @@ fn incremental_git_sync_pushes_and_pulls_between_two_devices() {
     );
 
     fs::rename(&bare, dir.path().join("offline.git")).unwrap();
+    // The post-sync overview can use the confirmed revision with the server offline.
+    let confirmed = inspect_after_sync(&home_b, &Roots::new(&home_b), &cfg_b).unwrap();
+    assert!(confirmed.stale_error.is_none());
+    assert_eq!(confirmed.devices, ["dev-a"]);
+    assert!(confirmed.items.is_empty());
     // Overview fallback uses the committed tracking ref even if the mirror
     // worktree is dirty. Commands that require a fresh remote remain strict.
     let cached = inspect_overview(&home_a, &Roots::new(&home_a), &cfg_a).unwrap();

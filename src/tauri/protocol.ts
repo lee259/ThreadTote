@@ -615,7 +615,7 @@ export interface Desktop {
   shareWorkspaceChanges(root: string, include: string[], plan: string): Promise<{ bytes: number }>;
   restoreSyncWorkspace(request: { action: "link" | "clone"; token: string; device: string; path: string; from?: string; changes?: boolean }): Promise<{ path: string; sessions: number }>;
   syncCleanup(request: CleanupRequest, onProgress?: (progress: [number, number]) => void): Promise<CleanupResult>;
-  getIncomingSync(): Promise<IncomingStatus>;
+  getIncomingSync(afterSync?: boolean): Promise<IncomingStatus>;
   repairGitCache(onProgress?: (progress: RepairProgress) => void): Promise<string>;
   getAutoSyncStatus(preview?: boolean, removalsOnly?: boolean): Promise<AutoSyncStatusSnapshot>;
   runWorkbenchSync(approvedRemovals: string | undefined, runId: string): Promise<AutoSyncReport>;

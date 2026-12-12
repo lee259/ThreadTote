@@ -1,6 +1,10 @@
 export const zhCN: Readonly<Record<string, string>> = {
   "Scanning {0} files…": "正在扫描 {0} 文件…",
   "No remote copies need removal. The list has been refreshed.": "当前没有需要移除的远端副本，已刷新清单。",
+  "{0} changes": "有 {0} 项更改",
+  "Sync contents": "同步内容",
+  "Downloading missing content…": "正在下载缺少的内容…",
+  "Git storage": "Git 存储管理",
   "Incoming": "待接收",
   "Uploads": "待上传",
   "Remote check timed out": "检查其他设备超时",

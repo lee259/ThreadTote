@@ -47,7 +47,7 @@ The [theme contract](src/shared/theme.css.ts) gives typed styles access to that 
 
 ## Shared migration workbench
 
-Use the same navigation, sidebar, scrollable main pane, and fixed action bar for Sync, Import, and Export. Keep the header focused on the current view and its controls. Place task progress and results near the top of the main pane. Keep the source and destination visible where the workflow has resolved them. Reuse the existing file selection, grouping, and detail controls where their behavior matches the task.
+Use the same mode navigation and fixed action bar across modes. Daily sync uses a centered single column with top navigation. Open the sidebar for local browsing, workspaces, history, removal review, Import, and Export. Keep the header focused on the current view and its controls. Place task progress and results near the top of the main pane. Keep the source and destination visible where the workflow has resolved them. Reuse the existing file selection, grouping, and detail controls where their behavior matches the task.
 
 | Phase | Interaction |
 | --- | --- |
@@ -64,13 +64,13 @@ File-level sync stores files over 64 MiB as verified parts, up to 256 MiB per so
 
 ## Daily sync
 
-- Show one table with incoming, outgoing, and (when present) pending removal counts. Expand each agent to show its file types. Click counts to open filtered lists. Keep the full list in the footer. Show previous results as such and never represent an unknown count as zero.
+- Lead with a single change count, then show incoming, outgoing, and (when present) pending removal counts. Expand each agent to show its file types. Click counts to open filtered lists. Open the full list below the agent rows. Show previous results as such and never represent an unknown count as zero.
 - Use one status next to the title for local scanning and remote checks. Keep the previous list during refresh. Show elapsed time after three seconds. Allow navigation during discovery. Show the provider that is still scanning when the other finishes.
 - When removals are known, open a fresh removal review before starting a transfer. Require a second, explicit confirmation to remove files and sync.
-- Keep Git storage upgrades distinct from duplicate cleanup. Show the branch, verified source size and per-device counts. Require explicit confirmation of client compatibility and expose undo until the next commit.
+- Keep storage management in Settings → Auto-sync. Keep Git storage upgrades distinct from duplicate cleanup. Show the branch, verified source size and per-device counts. Require explicit confirmation of client compatibility and expose undo until the next commit.
 - Show possible duplicate counts separately from pending transfers. Verify content on request and show both paths before confirmation. Filtering must never silently change which copies are removed. Show the undo deadline.
 - Separate local browsing from transfer actions. Workspace and global filters never limit a sync or hide items in a removal confirmation.
-- Keep Git workspaces and sync history in the sidebar. Use one settings form for device sync setup and edits. Make changes to login and hooks explicit.
+- Link to Git workspaces below the agent rows and history in the footer. Keep both available in the detail sidebar. Use one settings form for device sync setup and edits. Make changes to login and hooks explicit.
 - Use **Update from bundle** under Import for an incremental restore. Use **Push selected files** in Export for the one-way action.
 
 ## Move out

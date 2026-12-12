@@ -1,3 +1,5 @@
+import { CleanupDialog } from "../sync/CleanupDialog";
+import { destinationLabel } from "../sync/destination";
 import { ScanStatus } from "../shared/ScanStatus";
 import { GitSyncHelp } from "../sync/GitSyncHelp";
 import { RemoteSyncProgress } from "../sync/RemoteSyncProgress";
@@ -31,6 +33,8 @@ interface AutoSyncTabProps {
 export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSyncTabProps) {
   const { t, errorText } = useLanguage();
   const [config, setConfig] = useState<AutoSyncConfig | null>(null);
+  const [savedConfig, setSavedConfig] = useState<AutoSyncConfig>();
+  const [storage, setStorage] = useState<"duplicates" | "storage">();
   const [enableBackground, setEnableBackground] = useState(false);
   const [testing, setTesting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -57,6 +61,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
     void desktop.getAutoSyncConfig().then(res => {
       if (!active) return;
       setConfig(res.config);
+      setSavedConfig(res.config);
       setIcloudFolder(res.icloud_folder ?? null);
       if (res.config.transport.kind === "git") {
         setGitMemory({
@@ -213,6 +218,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
         ? { ...config, enabled: true, keep_running_in_background: true }
         : config);
       setConfig(saved.config);
+      setSavedConfig(saved.config);
       onConfigSaved?.(saved.config);
       if (enable) await desktop.setAutostartEnabled(true);
       if (push) onPushSelection?.();
@@ -238,6 +244,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
       };
       const saved = await desktop.saveAutoSyncConfig(nextConfig);
       setConfig(saved.config);
+      setSavedConfig(saved.config);
       onConfigSaved?.(saved.config);
 
       if (autostart?.supported && !autostart.enabled) {
@@ -297,6 +304,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
     try {
       const saved = await desktop.saveAutoSyncConfig(config);
       setConfig(saved.config);
+      setSavedConfig(saved.config);
       onConfigSaved?.(saved.config);
       const runId = crypto.randomUUID();
       activeRunId.current = runId;
@@ -347,6 +355,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
     try {
       const saved = await desktop.saveAutoSyncConfig(config);
       setConfig(saved.config);
+      setSavedConfig(saved.config);
       onConfigSaved?.(saved.config);
       const next = await desktop.installAutoSyncScheduler(saved.config);
       setScheduler(next);
@@ -569,6 +578,22 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
           onChange={event => setEnableBackground(event.currentTarget.checked)}
           label={t("Also enable background auto-sync & launch at login")} />
       </div> : <>
+        {savedConfig && hasDestination && transportKind === "git" && JSON.stringify(savedConfig) === JSON.stringify(config) && (
+          <div className={styles.groupSection}>
+            <div className={styles.settingRow}>
+              <span>{t("Git storage")}</span>
+              <div className={styles.actionRow}>
+                <Button variant="default" disabled={controlsDisabled} onClick={() => setStorage("duplicates")}>{t("Preview cleanup")}</Button>
+                <Button variant="default" disabled={controlsDisabled} onClick={() => setStorage("storage")}>{t("Preview storage upgrade")}</Button>
+              </div>
+            </div>
+            {storage && <CleanupDialog storage={storage === "storage"} destination={destinationLabel(savedConfig)} disabled={controlsDisabled}
+              onClose={changed => {
+                setStorage(undefined);
+                if (changed) onConfigSaved?.(savedConfig);
+              }} />}
+          </div>
+        )}
         <AutoSyncExtras
           disabled={controlsDisabled}
           pendingConflicts={pendingConflicts}
