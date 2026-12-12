@@ -3616,7 +3616,7 @@ dependencies = [
 
 [[package]]
 name = "regex-automata"
-version = "0.4.19"
+version = "0.4.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
 dependencies = [
@@ -4957,7 +4957,7 @@ dependencies = [
 
 [[package]]
 name = "threadtote-desktop"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "age",
  "base64 0.23.1",
