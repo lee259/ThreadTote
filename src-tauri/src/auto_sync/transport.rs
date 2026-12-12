@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(super) fn devices_dir(root: &Path) -> Result<PathBuf, String> {
@@ -46,7 +46,16 @@ pub(super) fn read_sync_index(config: &AutoSyncConfig, device_id: &str) -> Devic
             let remote_index = format!("refs/remotes/origin/{branch}:{index_path}");
             origin
                 .filter(|origin| origin == repo_url.trim())
-                .and_then(|_| run_git(local_clone, &["show", &remote_index]).ok())
+                .and_then(|_| {
+                    run_git_until(
+                        local_clone,
+                        &["show", &remote_index],
+                        &AtomicBool::new(false),
+                        &mut |_| {},
+                        Some(Instant::now() + Duration::from_secs(2)),
+                    )
+                    .ok()
+                })
         }
         SyncTransport::Git { .. } => None,
     };
@@ -82,10 +91,36 @@ fn run_git_progress(
     cancel: &AtomicBool,
     emit: &mut dyn FnMut(AutoSyncProgress),
 ) -> Result<String, String> {
+    run_git_until(dir, args, cancel, emit, None)
+}
+
+const CHECK_TIMEOUT: &str = "Remote sync index check timed out.";
+
+fn run_git_until(
+    dir: &Path,
+    args: &[&str],
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(AutoSyncProgress),
+    deadline: Option<Instant>,
+) -> Result<String, String> {
+    if deadline.is_some_and(|end| Instant::now() >= end) {
+        return Err(CHECK_TIMEOUT.into());
+    }
     if cancel.load(Ordering::Relaxed) {
         return Err("Sync cancelled.".into());
     }
-    let mut child = sync_git_command()
+    let mut command = sync_git_command();
+    if deadline.is_some() {
+        command
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GCM_INTERACTIVE", "never");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+    }
+    let mut child = command
         .env("LC_ALL", "C")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -133,6 +168,21 @@ fn run_git_progress(
     };
     let status = loop {
         drain();
+        if deadline.is_some_and(|end| Instant::now() >= end) {
+            // Stop the preview's Git transport helpers, too. Never wait on
+            // inherited stderr pipes after the preview deadline.
+            #[cfg(unix)]
+            let _ = background_command("/bin/kill")
+                .args(["-KILL", "--", &format!("-{}", child.id())])
+                .status();
+            #[cfg(windows)]
+            let _ = background_command("taskkill")
+                .args(["/T", "/F", "/PID", &child.id().to_string()])
+                .status();
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(CHECK_TIMEOUT.into());
+        }
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill();
             let _ = child.wait();
@@ -146,7 +196,11 @@ fn run_git_progress(
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => std::thread::sleep(Duration::from_millis(if deadline.is_some() {
+                10
+            } else {
+                50
+            })),
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -540,10 +594,14 @@ pub fn test_connection(
             branch,
             local_clone,
         } => {
-            let view = remote_tree(home, repo_url, branch, local_clone)?;
+            let view = preview::open(home, repo_url, branch, local_clone, true)?;
             let branch_exists = view.is_some();
             let remote_devices = match view {
-                Some(tree) => tree.devices(&self_id)?,
+                Some(tree) => tree
+                    .indexes
+                    .into_keys()
+                    .filter(|id| id != &self_id)
+                    .collect(),
                 None => Vec::new(),
             };
             let detail = if branch_exists {
@@ -567,47 +625,8 @@ pub fn test_connection(
     }
 }
 
-// A preview must never reset, clean or check out the working mirror.
-pub(super) struct RemoteTree {
-    root: PathBuf,
-    pub(super) revision: String,
-    _temporary: Option<tempfile::TempDir>,
-}
-
-impl RemoteTree {
-    pub(super) fn devices(&self, own: &str) -> Result<Vec<String>, String> {
-        let paths = run_git(
-            &self.root,
-            &[
-                "ls-tree",
-                "-r",
-                "--name-only",
-                &self.revision,
-                "--",
-                "devices",
-            ],
-        )?;
-        Ok(paths
-            .lines()
-            .filter_map(|path| {
-                let device = path.strip_prefix("devices/")?.strip_suffix("/index.json")?;
-                (device != own && !device.is_empty() && sanitize_device_id(device) == device)
-                    .then(|| device.to_owned())
-            })
-            .collect())
-    }
-
-    pub(super) fn index(&self, device: &str) -> Result<DeviceIndex, String> {
-        let text = run_git(
-            &self.root,
-            &[
-                "show",
-                &format!("{}:devices/{device}/index.json", self.revision),
-            ],
-        )?;
-        serde_json::from_str(&text).map_err(|e| format!("Could not read remote sync index: {e}"))
-    }
-}
+mod preview;
+pub(super) use preview::{last_known, remote_tree};
 
 pub(super) fn branch_tip(url: &str, branch: &str) -> Result<Option<String>, String> {
     branch_tip_cancellable(url, branch, &AtomicBool::new(false))
@@ -617,6 +636,15 @@ fn branch_tip_cancellable(
     url: &str,
     branch: &str,
     cancel: &AtomicBool,
+) -> Result<Option<String>, String> {
+    lookup_tip(url, branch, cancel, None)
+}
+
+fn lookup_tip(
+    url: &str,
+    branch: &str,
+    cancel: &AtomicBool,
+    deadline: Option<Instant>,
 ) -> Result<Option<String>, String> {
     if url.trim().is_empty() || url.starts_with('-') || branch.is_empty() || branch.starts_with('-')
     {
@@ -632,10 +660,12 @@ fn branch_tip_cancellable(
     {
         return Err("Invalid Git branch name".into());
     }
-    let output = run_git_cancellable(
+    let output = run_git_until(
         Path::new("."),
         &["ls-remote", "--heads", "--", url, &reference],
         cancel,
+        &mut |_| {},
+        deadline,
     )
     .map_err(|error| {
         if cancel.load(Ordering::Relaxed) {
@@ -651,72 +681,6 @@ fn branch_tip_cancellable(
         .filter_map(|line| line.split_once('\t'))
         .find(|(hash, name)| *name == reference && hash.bytes().all(|b| b.is_ascii_hexdigit()))
         .map(|(hash, _)| hash.to_owned()))
-}
-
-pub(super) fn remote_tree(
-    home: &Path,
-    url: &str,
-    branch: &str,
-    local_clone: &Path,
-) -> Result<Option<RemoteTree>, String> {
-    let Some(tip) = branch_tip(url, branch)? else {
-        return Ok(None);
-    };
-    let cache = if local_clone.as_os_str().is_empty() {
-        default_clone_dir(home)
-    } else {
-        local_clone.to_owned()
-    };
-    if cache.join(".git").is_dir()
-        && verify_worktree(&cache, &AtomicBool::new(false)).is_ok()
-        && run_git(&cache, &["config", "--get", "remote.origin.url"]).as_deref() == Ok(url)
-        && run_git(
-            &cache,
-            &[
-                "rev-parse",
-                "--verify",
-                &format!("refs/remotes/origin/{branch}"),
-            ],
-        )
-        .as_deref()
-            == Ok(&tip)
-    {
-        return Ok(Some(RemoteTree {
-            root: cache,
-            revision: tip,
-            _temporary: None,
-        }));
-    }
-    // Ask for the latest tree only. Git lazily fetches the index blobs we read.
-    let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let output = sync_git_command()
-        .current_dir(temp.path())
-        .args([
-            "clone",
-            "--bare",
-            "--depth=1",
-            "--no-tags",
-            "--filter=blob:none",
-            "--single-branch",
-            "--branch",
-            branch,
-            "--",
-            url,
-            "snapshot",
-        ])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !output.status.success() {
-        return Err(format!(
-            "Could not read remote sync index: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    Ok(Some(RemoteTree {
-        root: temp.path().join("snapshot"),
-        revision: run_git(&temp.path().join("snapshot"), &["rev-parse", "HEAD"])?,
-        _temporary: Some(temp),
-    }))
 }
 
 pub fn can_repair_git_cache(home: &Path, config: &AutoSyncConfig) -> bool {

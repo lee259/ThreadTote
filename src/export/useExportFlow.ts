@@ -108,7 +108,8 @@ export function useExportFlow({
   const [encrypt, setEncrypt] = useState(false);
   const [recipient, setRecipient] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "select" });
-  const [scanning, setScanning] = useState(true);
+  const [scanningAgents, setScanningAgents] = useState<Agent[]>(exportAgents);
+  const scanning = scanningAgents.length > 0;
   const [saving, setSaving] = useState(false);
   const [preparingPreview, setPreparingPreview] = useState(false);
   const [previewProviders, setPreviewProviders] = useState<Agent[]>([]);
@@ -157,11 +158,18 @@ export function useExportFlow({
 
   function scan(initial = false) {
     return work(t("Scanning local data…"), async () => {
-      setScanning(true);
+      setScanningAgents(exportAgents);
       try {
-        const results = await Promise.allSettled(exportAgents.map(source =>
-          source === "codex" ? desktop.inventory() : desktop.inventory(source),
-        ));
+        const results = await Promise.allSettled(exportAgents.map(async source => {
+          try {
+            const inventory = await (source === "codex" ? desktop.inventory() : desktop.inventory(source));
+            // The other provider may still be scanning. Keep its last result visible.
+            setInventories(previous => ({ ...previous, [source]: inventory }));
+            return inventory;
+          } finally {
+            setScanningAgents(pending => pending.filter(agent => agent !== source));
+          }
+        }));
         const next: Partial<Record<Agent, Inventory>> = {};
         results.forEach((result, index) => {
           if (result.status === "fulfilled") next[exportAgents[index]!] = result.value;
@@ -176,9 +184,9 @@ export function useExportFlow({
         const failure = results.find(result => result.status === "rejected");
         if (failure) throw failure.reason;
       } finally {
-        setScanning(false);
+        setScanningAgents([]);
       }
-    });
+    }, { allowNavigation: true });
   }
 
   const scanAtStartup = useEffectEvent(() => {
@@ -456,6 +464,7 @@ export function useExportFlow({
     includedAgents,
     agentScopes: scopes.map(({ source, inventory, draft: sourceDraft, selected, projects, selectedDependencies, count }) => ({
       agent: source,
+      scanning: scanningAgents.includes(source),
       inventory,
       selected,
       projects,

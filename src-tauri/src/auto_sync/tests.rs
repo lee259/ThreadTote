@@ -341,6 +341,19 @@ fn incremental_git_sync_pushes_and_pulls_between_two_devices() {
     );
 
     fs::rename(&bare, dir.path().join("offline.git")).unwrap();
+    // Overview fallback uses the committed tracking ref even if the mirror
+    // worktree is dirty. Commands that require a fresh remote remain strict.
+    let cached = inspect_overview(&home_a, &Roots::new(&home_a), &cfg_a).unwrap();
+    assert!(cached.stale_error.is_some());
+    assert!(inspect_incoming(&home_a, &Roots::new(&home_a), &cfg_a).is_err());
+    let cached = inspect_overview(&home_b, &Roots::new(&home_b), &cfg_b).unwrap();
+    assert_eq!(cached.devices, ["dev-a"]);
+    assert!(cached.stale_error.is_some());
+    let mut changed = cfg_b.clone();
+    if let SyncTransport::Git { branch, .. } = &mut changed.transport {
+        *branch = "another-branch".into();
+    }
+    assert!(inspect_overview(&home_b, &Roots::new(&home_b), &changed).is_err());
     let result = run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Pull);
     assert!(result.unwrap_err().starts_with("git fetch"));
 }
@@ -1636,4 +1649,73 @@ fn git_downloads_only_the_current_branch_snapshot_and_emits_progress() {
     let middle = commit("skipped");
     commit("latest");
     refresh(&middle, "latest");
+}
+
+#[test]
+fn overview_reuses_manifests_but_rechecks_local_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let repo = root.join("source");
+    fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| transport::run_git(&repo, args).unwrap();
+    git(&["init", "-b", "main"]);
+    git(&["config", "uploadpack.allowFilter", "true"]);
+    for (name, count) in [("mac", 2624), ("windows", 1167)] {
+        let mut index = DeviceIndex {
+            device_id: name.into(),
+            format_version: 1,
+            ..Default::default()
+        };
+        for i in 0..count {
+            let relative_path = format!("sessions/{name}-{i}.jsonl");
+            let key = logical_key(Agent::Codex, "sessions", &relative_path);
+            index.files.insert(
+                key.clone(),
+                SyncFileEntry {
+                    agent: Agent::Codex,
+                    category: "sessions".into(),
+                    relative_path,
+                    stored_path: key,
+                    cas: None,
+                    source_sha256: sha256_hex(b"fixture"),
+                    bytes: 7,
+                    encrypted: false,
+                },
+            );
+        }
+        publish::save_index(&repo.join("devices").join(name).join("index.json"), &index).unwrap();
+    }
+    git(&["add", "devices"]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.org",
+        "commit",
+        "-m",
+        "fixtures",
+    ]);
+    let home = root.join("receiver");
+    let cfg = AutoSyncConfig {
+        device_id: "receiver".into(),
+        transport: SyncTransport::Git {
+            repo_url: url::Url::from_file_path(&repo).unwrap().to_string(),
+            branch: "main".into(),
+            local_clone: default_clone_dir(&home),
+        },
+        ..AutoSyncConfig::default_for_home(&home)
+    };
+    let roots = Roots::new(&home).with_overrides(Some(home.join(".codex")), None);
+    let inspect = || {
+        let start = std::time::Instant::now();
+        let result = inspect_overview(&home, &roots, &cfg).unwrap();
+        assert!(result.stale_error.is_none());
+        eprintln!("{} pending, {:?}", result.items.len(), start.elapsed());
+        result.items.len()
+    };
+    assert_eq!(inspect(), 3791);
+    fs::create_dir_all(home.join(".codex/sessions")).unwrap();
+    fs::write(home.join(".codex/sessions/mac-0.jsonl"), b"fixture").unwrap();
+    assert_eq!(inspect(), 3790);
+    assert!(!default_clone_dir(&home).exists());
 }

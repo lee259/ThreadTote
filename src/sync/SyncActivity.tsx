@@ -1,4 +1,5 @@
-import { Button, CloseButton, Group, Loader, NativeSelect, Stack, Text, TextInput } from "@mantine/core";
+import { Button, CloseButton, Group, NativeSelect, Stack, Text, TextInput } from "@mantine/core";
+import { ScanStatus } from "../shared/ScanStatus";
 import { DesktopModal } from "../shared/DesktopModal";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentScopeSummary } from "../export/ExportView.types";
@@ -41,7 +42,7 @@ export function HistoryContent() {
     </Stack>
   );
 
-  if (!history) return <Group role="status" gap="xs"><Loader size={14} /><Text size="sm">{t("Loading sync history…")}</Text></Group>;
+  if (!history) return <ScanStatus label={t("Loading sync history…")} />;
   if (!history.length) return <Text size="sm" c="dimmed">{t("No sync runs yet.")}</Text>;
   return <SyncHistoryList entries={history} />;
 }
@@ -52,12 +53,13 @@ export type PendingView = {
   category?: string;
 };
 
-export function SyncActivity({ view, onViewChange, items, incoming = [], remoteUnknown, excluded, scopes, disabled, readPreview }: {
+export function SyncActivity({ view, onViewChange, items, incoming = [], remoteUnknown, cached, excluded, scopes, disabled, readPreview }: {
   view?: PendingView;
   onViewChange: (view?: PendingView) => void;
   items?: AutoSyncStatusItem[];
   incoming?: IncomingStatus["items"];
   remoteUnknown?: boolean;
+  cached?: boolean;
   excluded: number;
   scopes: AgentScopeSummary[];
   disabled: boolean;
@@ -73,6 +75,7 @@ export function SyncActivity({ view, onViewChange, items, incoming = [], remoteU
   const returnTo = useRef<{ trigger: HTMLButtonElement; scrollTop: number }>(null);
   const showingPreview = Boolean(itemPreview);
   const count = (items?.length ?? 0) + incoming.length;
+  const hasRemovals = items?.some(item => item.status === "pending_removal");
   const [limit, setLimit] = useState(50);
   const [query, setQuery] = useState("");
   const agent = view?.agent ?? "all";
@@ -149,9 +152,9 @@ export function SyncActivity({ view, onViewChange, items, incoming = [], remoteU
       <Group gap={4}>
         {items && (count > 0 ? (
           <Button variant="light" className={styles.pending} onClick={() => onViewChange({ agent: "all", direction: "all" })}>
-            {t(remoteUnknown ? "{0} local pending" : "{0} pending sync", count)}
+            {hasRemovals ? t("View full list") : t(cached ? "{0} pending · cached" : remoteUnknown ? "{0} local pending" : "{0} pending sync", count)}
           </Button>
-        ) : remoteUnknown ? null : <Text size="xs" c="dimmed">{t("No files pending sync.")}</Text>)}
+        ) : remoteUnknown || cached ? null : <Text size="xs" c="dimmed">{t("No files pending sync.")}</Text>)}
         {excluded > 0 && <Text size="xs" c="dimmed">{t("{0} exceed the sync size limit", excluded)}</Text>}
       </Group>
       <DesktopModal opened={opened} closeOnEscape={!query || showingPreview}
@@ -177,6 +180,7 @@ export function SyncActivity({ view, onViewChange, items, incoming = [], remoteU
         }}>
         {opened && <>
           {view && !showingPreview && <Stack gap={6} mb="xs">
+            {cached && <Text size="xs" c="dimmed">{t("Showing the previous device list.")}</Text>}
             <Group gap={8}>
               <TextInput ref={search} data-autofocus size="xs" type="search" style={{ flex: "1 1 160px" }}
                 leftSection={<IconSearch size={14} />} aria-label={t("Search files or devices")}

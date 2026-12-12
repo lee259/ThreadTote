@@ -175,3 +175,11 @@ export const routeValue = style({
   textOverflow: "ellipsis",
   overflow: "hidden",
 });
+
+export const scanStatus = style({
+  display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0,
+  fontSize: 12, color: theme.text.secondary, fontVariantNumeric: "tabular-nums",
+});
+export const titleLine = style({
+  display: "flex", alignItems: "center", flexWrap: "wrap", gap: "3px 12px",
+});

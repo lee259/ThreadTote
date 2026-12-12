@@ -49,15 +49,15 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-Download the desktop app or the standalone CLI from the [v0.4.23 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.23). The desktop app and CLI use the same bundle format.
+Download the desktop app or the standalone CLI from the [v0.4.24 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.24). The desktop app and CLI use the same bundle format.
 
 | Download | Install |
 | --- | --- |
-| `ThreadTote-0.4.23-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
-| `ThreadTote-0.4.23-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
-| `threadtote-0.4.23-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
-| `threadtote-0.4.23-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
-| `threadtote-0.4.23-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `ThreadTote-0.4.24-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
+| `ThreadTote-0.4.24-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
+| `threadtote-0.4.24-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `threadtote-0.4.24-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
+| `threadtote-0.4.24-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
 
 ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**.
 
@@ -223,11 +223,13 @@ If a sync partially succeeds, preview again before retrying. In the app, open **
 
 On both devices, open **Settings → Auto-sync**, select the same private Git repository or shared folder, and run **Test connection** followed by **Save settings**. Saving alone does not transfer files. Run **Sync now** on the source, then on the receiving device. Check the received count and open a known session on the receiver before enabling the background schedule or Agent Stop hook. The [CLI setup](../README.md#set-up-automatic-cross-device-sync) covers the same workflow.
 
+The desktop checks local files and other devices in parallel. Returning to Sync within 30 seconds can reuse a successful remote check. Use **Refresh sync status** for a fresh check. If Git cannot fetch the device lists, the overview labels any previous results. **Retry** checks the remote again without starting a sync. Cleanup and storage upgrades require a fresh list.
+
 Open **Sync** or refresh its status to check other devices on the configured branch or in the shared folder. **Pending sync** lists incoming items by source device and path separately from local work. The preview reads indexes without applying incoming files. Sync checks the actual content and handles conflicts. Each device needs a distinct device ID.
 
 Daily sync skips uploading unchanged files received from another device. Remapping paths or recompressing a session alone does not trigger an upload. Local edits are uploaded on the next sync. Existing copies are preserved. Git downloads the latest snapshot of the selected branch. Progress counts refer to the current Git step. Download size and speed appear when Git reports them.
 
-**Sync overview** separates incoming files from local uploads. Click an agent or category count for its files. The footer opens the full pending list. Search by device, path or local session title. Search covers the entire list, including files beyond the first page. Press Escape to clear a search or use **Reset filters** to see all pending items. Click the last sync time to open history. Filters change only the view. **Sync now** checks all enabled agents and requires confirmation for remote removals.
+**Sync overview** shows incoming files, uploads and any pending removals separately. Click an agent name to expand its file types or a count to open the matching files. The footer opens the full pending list. When removals are listed, **Review removals** opens a fresh preview. Only **Confirm removals and sync** starts that transfer. Search by device, path or local session title. Search covers the entire list, including files beyond the first page. Press Escape to clear a search or use **Reset filters** to see all pending items. Click the last sync time to open history. Filters change only the view. **Sync now** checks all enabled agents and requires confirmation for remote removals.
 
 **Shared Git storage (CAS).** New Git sync branches use content-addressed storage. Each device keeps its own file index and workspace links. Identical bytes can share a SHA-256 object across paths and devices. Session objects can also share content across compression levels and reversible home-directory mappings. ThreadTote verifies the decoded transcript before restoring its local representation. Encrypted objects are shared only for the same recipient. Shared folders and migration bundles keep their existing formats.
 

@@ -743,7 +743,7 @@ async fn sync_workspaces(
 async fn get_incoming_sync(app: AppHandle) -> Result<auto_sync::IncomingStatus, String> {
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
-        auto_sync::inspect_incoming(&home, &Roots::new(&home), &auto_sync::load_config(&home)?)
+        auto_sync::inspect_overview(&home, &Roots::new(&home), &auto_sync::load_config(&home)?)
     })
     .await
     .map_err(|e| e.to_string())?

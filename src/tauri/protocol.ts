@@ -238,7 +238,7 @@ export type UpdateStatus =
 
 export type UpdateDownloadProgress =
   | { phase: "installing" }
-  | { phase: "downloading"; percent: number | null };
+  | { phase: "downloading"; percent: number | null; received?: number; total?: number | null };
 
 export type RestoreProgress =
   | { phase: "reading"; percent: number }
@@ -455,6 +455,7 @@ export interface CleanupResult {
 }
 
 export interface IncomingStatus {
+  stale_error?: string;
   duplicate_candidates?: number;
   cleanup_undo?: boolean;
   storage_undo?: boolean;

@@ -1,4 +1,5 @@
 import { ActionIcon, Button, Progress } from "@mantine/core";
+import { formatSize } from "../shared/format";
 import { useLanguage } from "../i18n/i18n";
 import { IconRefresh } from "../shared/icons";
 import type { Work } from "../shared/migrationFlow";
@@ -29,7 +30,12 @@ export function UpdateControls({ disabled, work, update }: {
 
   if (state.phase === "updating") {
     const { progress } = state;
-    const percent = progress?.phase === "downloading" ? progress.percent : null;
+    const download = progress?.phase === "downloading" ? progress : undefined;
+    const percent = download?.percent ?? null;
+    const size = download?.received == null ? undefined : [
+      formatSize(download.received),
+      download.total ? formatSize(download.total) : undefined,
+    ].filter(Boolean).join(" / ");
     const label = progress?.phase === "installing"
       ? t("Verifying and installing…")
       : progress ? t("Downloading…") : t("Preparing download…");
@@ -40,20 +46,21 @@ export function UpdateControls({ disabled, work, update }: {
           <h2 id="settings-updates" className={styles.title}>{t("Updates")}</h2>
           <span className={styles.progressMeta}>
             <span role="status">{label}</span>
+            {size && <span>{size}</span>}
             {percent !== null && <span aria-hidden="true">{percent}%</span>}
           </span>
         </div>
         <Progress.Root
-          size={4}
+          size={6}
           role="progressbar"
           aria-label={label}
           aria-valuenow={percent ?? undefined}
-          classNames={{ root: styles.track, section: styles.fill }}
+          aria-valuetext={size ? [percent === null ? null : `${percent}%`, size].filter(Boolean).join(" · ") : undefined}
+          classNames={{ root: styles.track, section: percent === null ? styles.indeterminate : styles.fill }}
         >
           <Progress.Section
             key={percent === null ? "indeterminate" : "determinate"}
-            value={percent ?? 100}
-            animated={percent === null}
+            value={percent ?? 32}
             withAria={false}
           />
         </Progress.Root>
@@ -77,6 +84,7 @@ export function UpdateControls({ disabled, work, update }: {
       <div className={styles.info}>
         <h2 id="settings-updates" className={styles.title}>{t("Updates")}</h2>
         {message && <p className={offer ? styles.availableMessage : styles.message} role="status">{message}</p>}
+        {offer && disabled && <p className={styles.message}>{t("Update available after the current task finishes.")}</p>}
         {error && <p className={styles.error} role="alert">{errorText(error)}</p>}
       </div>
       <div className={styles.actions}>

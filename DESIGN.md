@@ -64,7 +64,9 @@ File-level sync stores files over 64 MiB as verified parts, up to 256 MiB per so
 
 ## Daily sync
 
-- Default to a per-agent overview of incoming and outgoing files. Show the local device and configured destination together. Open the matching pending list when a count is clicked. Keep the full list in the footer. Align category rows across agents. Distinguish unavailable remote counts from zero and label local-only totals while the remote is unknown.
+- Show one table with incoming, outgoing, and (when present) pending removal counts. Expand each agent to show its file types. Click counts to open filtered lists. Keep the full list in the footer. Show previous results as such and never represent an unknown count as zero.
+- Use one status next to the title for local scanning and remote checks. Keep the previous list during refresh. Show elapsed time after three seconds. Allow navigation during discovery. Show the provider that is still scanning when the other finishes.
+- When removals are known, open a fresh removal review before starting a transfer. Require a second, explicit confirmation to remove files and sync.
 - Keep Git storage upgrades distinct from duplicate cleanup. Show the branch, verified source size and per-device counts. Require explicit confirmation of client compatibility and expose undo until the next commit.
 - Show possible duplicate counts separately from pending transfers. Verify content on request and show both paths before confirmation. Filtering must never silently change which copies are removed. Show the undo deadline.
 - Separate local browsing from transfer actions. Workspace and global filters never limit a sync or hide items in a removal confirmation.

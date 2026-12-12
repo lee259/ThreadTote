@@ -51,13 +51,13 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-桌面端和独立 CLI 可从 [v0.4.23 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.23) 下载，两者可以互读迁移包。
+桌面端和独立 CLI 可从 [v0.4.24 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.24) 下载，两者可以互读迁移包。
 
-- **macOS 桌面端**下载 `ThreadTote-0.4.23-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
-- **Windows 桌面端**运行 `ThreadTote-0.4.23-windows-x64-setup.exe`，安装到当前用户。
-- **macOS CLI** 下载 `threadtote-0.4.23-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
-- **Windows CLI** 下载 `threadtote-0.4.23-windows-x64.zip`，解压出 `threadtote.exe` 并加入 `PATH` 后运行 `threadtote --version`。
-- **Linux CLI** 下载 `threadtote-0.4.23-linux-x64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
+- **macOS 桌面端**下载 `ThreadTote-0.4.24-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
+- **Windows 桌面端**运行 `ThreadTote-0.4.24-windows-x64-setup.exe`，安装到当前用户。
+- **macOS CLI** 下载 `threadtote-0.4.24-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
+- **Windows CLI** 下载 `threadtote-0.4.24-windows-x64.zip`，解压出 `threadtote.exe` 并加入 `PATH` 后运行 `threadtote --version`。
+- **Linux CLI** 下载 `threadtote-0.4.24-linux-x64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
 
 下载安装包无需 Node.js 或 Rust。迁移 Git 项目时需要本机 Git。续接会话时，请在新设备安装对应的 Agent。Release 同时提供 `SHA256SUMS`，可用 `shasum -a 256` 计算下载文件的摘要，与清单核对。
 
@@ -253,9 +253,11 @@ Codex 迁移包会恢复到新的隔离目录。受支持的本地图片和 Mark
 
 打开「同步」或刷新同步状态时，应用会检查当前 Git 分支或共享目录中的其他设备。点击「待同步」可分别查看本机条目和待接收条目，后者会列出来源设备和路径。预览根据索引判断，不会写入本机会话。实际同步时会核对内容并处理冲突。两端应使用不同的设备 ID。
 
+桌面端并行检查本机文件和其他设备。远端检查成功后，30 秒内切回同步页可复用检查结果。点击「刷新同步状态」可立即重新检查。若 Git 无法获取设备清单，概览会标明可用的上次检查结果。点击「重试」只重新检查远端，不会启动同步。清理重复副本和升级存储需要先获取最新清单。
+
 日常同步时，接收到的文件若未修改，就不会再上传一份。仅改写本机路径或重新压缩会话也不会触发上传。编辑后会在下一轮同步上传，已有副本会保留。Git 只拉取所选分支的最新快照，进度对应当前 Git 步骤。Git 提供下载量和速度时，界面会同步显示。
 
-「同步概览」分列待接收和待上传文件。点击 Agent 或类别的数量查看对应文件，底部「待同步」打开完整清单。搜索可匹配所有页的设备、路径或本机会话标题。按 Esc 清空搜索，点击「重置筛选」恢复全部待同步项。点击上次同步时间可打开同步记录。筛选只改变显示范围，「立即同步」仍会检查所有已启用的 Agent。远端移除需另行确认。
+「同步概览」分别列出待接收、待上传和待移除的数量。点击 Agent 名称展开文件分类，点击数字查看对应文件。底部可打开完整清单。如有待移除的文件，点击「核对移除项」重新检查，点击「确认移除并同步」后才会执行。搜索可匹配所有页的设备、路径或本机会话标题。按 Esc 清空搜索，点击「重置筛选」恢复全部待同步项。点击上次同步时间可打开同步记录。筛选只改变显示范围，「立即同步」仍会检查所有已启用的 Agent。远端移除需另行确认。
 
 **Git 共享存储（CAS）**。新的 Git 同步分支默认启用内容寻址存储。每台设备保留自己的文件索引和工作区关联，相同内容可跨路径、跨设备共用一份 SHA-256 对象。对于能无损还原的会话，压缩级别或用户主目录不同也可以复用内容。恢复时会先校验解压后的会话，再按本机格式写入。加密对象仅在接收公钥相同时复用。共享目录和迁移包沿用原格式。
 

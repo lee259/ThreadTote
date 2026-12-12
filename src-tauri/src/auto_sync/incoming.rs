@@ -8,6 +8,8 @@ use std::{fs, path::Path};
 
 #[derive(Serialize, Default)]
 pub struct IncomingStatus {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale_error: Option<String>,
     pub devices: Vec<String>,
     pub duplicate_candidates: usize,
     pub cleanup_undo: bool,
@@ -30,6 +32,23 @@ pub fn inspect_incoming(
     home: &Path,
     roots: &Roots,
     config: &AutoSyncConfig,
+) -> Result<IncomingStatus, String> {
+    inspect(home, roots, config, false)
+}
+
+pub fn inspect_overview(
+    home: &Path,
+    roots: &Roots,
+    config: &AutoSyncConfig,
+) -> Result<IncomingStatus, String> {
+    inspect(home, roots, config, true)
+}
+
+fn inspect(
+    home: &Path,
+    roots: &Roots,
+    config: &AutoSyncConfig,
+    allow_cached: bool,
 ) -> Result<IncomingStatus, String> {
     let mut result = IncomingStatus::default();
     if !config.has_destination() {
@@ -120,28 +139,38 @@ pub fn inspect_incoming(
         local_clone,
     } = &config.transport
     {
-        if let Some(tree) = transport::remote_tree(home, repo_url, branch, local_clone)? {
+        let tree = match transport::remote_tree(home, repo_url, branch, local_clone) {
+            Err(error) if allow_cached => {
+                let Some(previous) = transport::last_known(home, repo_url, branch, local_clone)
+                else {
+                    return Err(error);
+                };
+                result.stale_error = Some(error);
+                Some(previous)
+            }
+            other => other?,
+        };
+        if let Some(tree) = tree {
             let own = sanitize_device_id(&config.device_id);
             let mut seen = std::collections::BTreeMap::new();
-            let mut devices = tree.devices("")?;
-            devices.sort_by_key(|device| device != &own);
+            let mut indexes = tree.indexes;
             let mut aliases = std::collections::BTreeMap::new();
-            for device in devices {
-                let index = tree.index(&device)?;
+            for index in indexes.values() {
                 result.legacy_files += index
                     .files
                     .values()
                     .filter(|file| file.cas.is_none() && config.agents.contains(&file.agent))
                     .count();
                 result.duplicate_candidates +=
-                    super::dedup::count_candidates(&index, config, &mut seen);
-                if device == own {
-                    for alias in index.deduplicated.into_values() {
-                        aliases.insert(format!("{}:{}", alias.device, alias.key), alias);
-                    }
-                } else {
-                    inspect(device, index, &aliases)?;
+                    super::dedup::count_candidates(index, config, &mut seen);
+            }
+            if let Some(index) = indexes.remove(&own) {
+                for alias in index.deduplicated.into_values() {
+                    aliases.insert(format!("{}:{}", alias.device, alias.key), alias);
                 }
+            }
+            for (device, index) in indexes {
+                inspect(device, index, &aliases)?;
             }
             match super::dedup::undo_kind(home, config, &tree.revision) {
                 Some(true) => result.storage_undo = true,
@@ -170,9 +199,10 @@ pub(super) fn visit_peers(
             local_clone,
         } => {
             if let Some(tree) = transport::remote_tree(home, repo_url, branch, local_clone)? {
-                for device in tree.devices(&own)? {
-                    let index = tree.index(&device)?;
-                    inspect(device, index)?;
+                for (device, index) in tree.indexes {
+                    if device != own {
+                        inspect(device, index)?;
+                    }
                 }
             }
         }

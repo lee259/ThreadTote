@@ -454,10 +454,8 @@ pub(super) fn mappings(
     let mut targets = BTreeMap::new();
     let mut previous_paths = values.clone();
     for p in projects(index, config)? {
-        if locals.is_none() {
-            *locals = Some(local(home, roots, config)?);
-        }
-        if let Some(repo) = matching(
+        // Explicit links and mapped checkouts need no profile-wide discovery.
+        let mut repo = matching(
             home,
             index,
             &p,
@@ -465,7 +463,19 @@ pub(super) fn mappings(
             state,
             device,
             locals.as_deref().unwrap_or_default(),
-        ) {
+        );
+        if repo.is_none()
+            && locals.is_none()
+            && p.key().is_some()
+            && !state
+                .workspace_links
+                .contains_key(&link_key(config, device, &p))
+        {
+            let discovered = local(home, roots, config)?;
+            repo = matching(home, index, &p, config, state, device, &discovered);
+            *locals = Some(discovered);
+        }
+        if let Some(repo) = repo {
             if let Some(old) = p
                 .sessions
                 .iter()

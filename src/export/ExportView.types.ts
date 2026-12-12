@@ -10,6 +10,7 @@ export interface ScopeEditorState {
 }
 
 export interface AgentScopeSummary {
+  scanning?: boolean;
   agent: Agent;
   inventory?: Inventory;
   selected: ExportSelectionState;

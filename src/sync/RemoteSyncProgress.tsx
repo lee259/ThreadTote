@@ -16,7 +16,7 @@ export function RemoteSyncProgress({ progress, cancelling, confirmed }: {
     case "git_receiving": label = t("Receiving Git objects…"); break;
     case "git_resolving": label = t("Resolving Git deltas…"); break;
     case "git_checkout": label = t("Updating the local Git cache…"); break;
-    case "scanning": label = t("Scanning local sessions, memories, and skills…"); break;
+    case "scanning": label = t("Scanning local files…"); break;
     case "pushing": label = t("Checking local files for changes…"); break;
     case "uploading": label = progress.batch_index
       ? t("Pushing batch {0} to Git…", progress.batch_index)
@@ -30,7 +30,7 @@ export function RemoteSyncProgress({ progress, cancelling, confirmed }: {
     : undefined;
   const file = progress?.stage === "pushing" ? progress.current_file : undefined;
   const checked = count && (downloading ? `${count.done}/${count.total}` : t("Checked {0} of {1}", count.done, count.total));
-  const pushed = confirmed !== undefined && (confirmed > 0 || (!downloading && progress?.stage !== "connecting")) ? t("{0} files confirmed pushed this run", confirmed) : undefined;
+  const pushed = confirmed !== undefined && (confirmed > 0 || progress?.stage === "uploading") ? t("{0} files confirmed pushed this run", confirmed) : undefined;
   return <WorkbenchTask
     label={cancelling ? t("Cancelling sync…") : label}
     running

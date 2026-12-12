@@ -16,7 +16,7 @@ mod tests;
 mod transport;
 pub mod workspaces;
 
-pub use incoming::{inspect_incoming, IncomingStatus};
+pub use incoming::{inspect_incoming, inspect_overview, IncomingStatus};
 use paths::{local_destination_path, trim_trailing_separator};
 use publish::{Publication, Scope};
 pub use repair::{repair_git_cache, repair_git_cache_with_progress, RepairProgress};

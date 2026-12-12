@@ -1,4 +1,4 @@
-import { style } from "@vanilla-extract/css";
+import { keyframes, style } from "@vanilla-extract/css";
 import { theme } from "../shared/theme.css";
 
 export const row = style({
@@ -42,6 +42,8 @@ export const actions = style({
 
 export const progressPanel = style({
   display: "grid",
+  width: "100%",
+  minWidth: 0,
   gap: 8,
 });
 
@@ -49,12 +51,14 @@ export const progressLabel = style({
   display: "flex",
   alignItems: "center",
   justifyContent: "space-between",
-  gap: 12,
+  flexWrap: "wrap",
+  gap: "4px 12px",
 });
 
 export const progressMeta = style({
   display: "inline-flex",
   alignItems: "center",
+  flexWrap: "wrap",
   gap: 6,
   color: theme.text.secondary,
   fontSize: 12,
@@ -63,6 +67,15 @@ export const progressMeta = style({
 
 export const track = style({ backgroundColor: theme.border.subtle });
 export const fill = style({ backgroundColor: theme.accent.base });
+
+const sweep = keyframes({
+  from: { transform: "translateX(0)" },
+  to: { transform: "translateX(212%)" },
+});
+export const indeterminate = style([fill, {
+  animation: `${sweep} 1.1s ease-in-out infinite alternate`,
+  "@media": { "(prefers-reduced-motion: reduce)": { animation: "none", transform: "translateX(106%)" } },
+}]);
 
 export const banner = style({
   display: "flex",

@@ -25,47 +25,42 @@ export function useDesktopUpdate() {
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
   const phaseRef = useRef<UpdateState["phase"]>("checking");
   const lastCheckedAtRef = useRef(0);
+  const requestId = useRef(0);
   const inFlightRef = useRef(false);
 
   phaseRef.current = state.phase;
 
-  const runSilentCheck = useEffectEvent(async (force: boolean) => {
-    if (inFlightRef.current) return;
-    if (phaseRef.current === "updating" || phaseRef.current === "restarting" || phaseRef.current === "restart_required") {
-      return;
-    }
-    const now = Date.now();
-    if (!force && now - lastCheckedAtRef.current < RESUME_CHECK_COOLDOWN_MS) {
-      return;
-    }
-    inFlightRef.current = true;
-    lastCheckedAtRef.current = now;
-    try {
-      const result = await checkForUpdate();
-      if (!result.status) return;
-      if (result.status.status === "available") {
-        const version = result.status.version;
-        setDismissedVersion(prev => (prev && prev !== version ? null : prev));
-      }
-      setState(current => {
-        if (current.phase === "updating" || current.phase === "restarting" || current.phase === "restart_required") {
-          return current;
-        }
-        return { phase: "ready", status: result.status };
-      });
-    } finally {
-      inFlightRef.current = false;
-    }
-  });
-
-  useEffect(() => {
-    let active = true;
+  async function runCheck(mode: "startup" | "silent" | "manual") {
+    if (phaseRef.current !== "ready" && phaseRef.current !== "checking") return;
+    if (mode === "silent" && inFlightRef.current) return;
+    const id = ++requestId.current;
     inFlightRef.current = true;
     lastCheckedAtRef.current = Date.now();
-    void checkForUpdate().then(result => {
-      inFlightRef.current = false;
-      if (active) setState({ phase: "ready", status: result.status });
-    });
+    if (mode === "manual") setState({ phase: "checking" });
+
+    const result = await checkForUpdate();
+    // The macOS menu can start a second check before the startup check finishes.
+    // Only the latest request may change the offer or clear the in-flight flag.
+    if (id !== requestId.current) return;
+    inFlightRef.current = false;
+    if (mode === "silent" && !result.status) return;
+    if (result.status?.status === "available") {
+      const version = result.status.version;
+      setDismissedVersion(prev => mode === "manual" || prev !== version ? null : prev);
+    }
+    setState(current => current.phase === "checking" || current.phase === "ready"
+      ? mode === "manual" ? result : { phase: "ready", status: result.status }
+      : current);
+  }
+
+  const runSilentCheck = useEffectEvent((force: boolean) => {
+    if (!force && Date.now() - lastCheckedAtRef.current < RESUME_CHECK_COOLDOWN_MS) return;
+    return runCheck("silent");
+  });
+  const startupCheck = useEffectEvent(() => runCheck("startup"));
+
+  useEffect(() => {
+    void startupCheck();
 
     const interval = window.setInterval(() => {
       void runSilentCheck(true);
@@ -85,26 +80,15 @@ export function useDesktopUpdate() {
     document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
-      active = false;
+      requestId.current += 1;
       window.clearInterval(interval);
       window.removeEventListener("online", handleOnline);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, []);
 
-  async function check() {
-    inFlightRef.current = true;
-    lastCheckedAtRef.current = Date.now();
-    setState({ phase: "checking" });
-    try {
-      const result = await checkForUpdate();
-      if (result.status?.status === "available") {
-        setDismissedVersion(null);
-      }
-      setState(result);
-    } finally {
-      inFlightRef.current = false;
-    }
+  function check() {
+    return runCheck("manual");
   }
 
   async function restart() {
@@ -117,6 +101,9 @@ export function useDesktopUpdate() {
   }
 
   async function install(version: string) {
+    requestId.current += 1;
+    inFlightRef.current = false;
+    phaseRef.current = "updating";
     let acceptingProgress = true;
     setState({ phase: "updating" });
     try {

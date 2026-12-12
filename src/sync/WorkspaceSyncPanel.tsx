@@ -4,6 +4,7 @@ import { useLanguage } from "../i18n/i18n";
 import { IconGitBranch, IconMonitor, IconSearch } from "../shared/icons";
 import { pill } from "../shared/appearance.css";
 import * as styles from "./WorkspaceSyncPanel.css";
+import { ScanStatus } from "../shared/ScanStatus";
 import { DesktopModal } from "../shared/DesktopModal";
 import { formatSize, pathName } from "../shared/format";
 import { desktop } from "../tauri/native";
@@ -36,7 +37,8 @@ export function WorkspaceSyncPanel({ onChanged, onPull, disabled }: {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState("remote");
   const [listing, setListing] = useState<WorkspaceList>();
-  const [busy, setBusy] = useState(true);
+  const [operation, setOperation] = useState<string | null>("Finding Git workspaces…");
+  const busy = operation !== null;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [review, setReview] = useState<Review>();
@@ -57,22 +59,22 @@ export function WorkspaceSyncPanel({ onChanged, onPull, disabled }: {
       if (active) setListing(items);
     }).catch(err => {
       if (active) setError(message(err));
-    }).finally(() => { if (active) setBusy(false); });
+    }).finally(() => { if (active) setOperation(null); });
     return () => { active = false; };
   }, []);
 
-  async function run(operation: () => Promise<void>) {
+  async function run(label: string, action: () => Promise<void>) {
     if (blocked) return;
-    setBusy(true);
+    setOperation(label);
     setError("");
     setNotice("");
-    try { await operation(); }
+    try { await action(); }
     catch (err) { setError(message(err)); }
-    finally { setBusy(false); }
+    finally { setOperation(null); }
   }
 
   function preview(root: string, include: string[]) {
-    void run(async () => {
+    void run("Checking workspace changes…", async () => {
       setReview({ root, include, preview: await desktop.previewWorkspaceChanges(root, include) });
     });
   }
@@ -102,7 +104,7 @@ export function WorkspaceSyncPanel({ onChanged, onPull, disabled }: {
   const title = review ? t("Review workspace changes") : target
     ? t(target.action === "link" ? "Confirm workspace link" : "Clone and link") : t("Git workspaces");
   const feedback = <>
-      {busy && <Text size="sm" role="status">{t("Working with Git workspaces…")}</Text>}
+      {operation && <ScanStatus key={operation} label={t(operation)} immediate={!listing} />}
       {error && <Text size="sm" c="red" role="alert">{error}</Text>}
       {notice && <Text size="sm" role="status">{notice}</Text>}
   </>;
@@ -119,19 +121,21 @@ export function WorkspaceSyncPanel({ onChanged, onPull, disabled }: {
         <Button disabled={blocked} onClick={onPull}>{t("Pull files and refresh session links")}</Button>
       </Group>}
       <SegmentedControl size="xs" value={scope} disabled={busy} onChange={value => { setScope(value); setQuery(""); setError(""); }} data={[
-        { value: "remote", label: t("Other devices ({0})", listing?.remote.length ?? 0) },
-        { value: "local", label: t("This device ({0})", listing?.local.length ?? 0) },
+        { value: "remote", label: t("Other devices ({0})", listing?.remote.length ?? "—") },
+        { value: "local", label: t("This device ({0})", listing?.local.length ?? "—") },
       ]} />
       <Group gap={8}>
         <TextInput ref={search} size="xs" leftSection={<IconSearch size={14} />}
           rightSection={query && <CloseButton size="sm" aria-label={t("Clear search")} onClick={clearSearch} />}
           style={{ flex: "1 1 158px" }} placeholder={t("Search repositories")} aria-label={t("Search repositories")}
           value={query} onChange={event => setQuery(event.currentTarget.value)} />
-        <Button variant="subtle" disabled={blocked} onClick={() => void run(async () => {
+        <Button variant="subtle" disabled={blocked} onClick={() => void run("Finding Git workspaces…", async () => {
           setListing(await desktop.listSyncWorkspaces());
         })}>{t("Refresh")}</Button>
-        {scope === "remote" && <Button variant="default" disabled={blocked} onClick={() => void run(async () => {
+        {scope === "remote" && <Button variant="default" disabled={blocked} onClick={() => void run("Finding repositories…", async () => {
+          setOperation("Choosing a folder…");
           const path = await desktop.pick("project");
+          setOperation("Finding repositories…");
           if (path) setListing(await desktop.listSyncWorkspaces(path));
         })}>{t("Find repositories in a folder")}</Button>}
       </Group>
@@ -157,7 +161,7 @@ export function WorkspaceSyncPanel({ onChanged, onPull, disabled }: {
         {listing && <Checkbox label={t("Share Git remotes, branches, commits and workspace paths on the next sync")}
           disabled={blocked} checked={listing.enabled} onChange={event => {
             const enabled = event.currentTarget.checked;
-            void run(async () => {
+            void run("Saving workspace settings…", async () => {
               await desktop.configureWorkspaces(enabled);
               setListing({ ...listing, enabled });
               onChanged();
@@ -191,7 +195,7 @@ export function WorkspaceSyncPanel({ onChanged, onPull, disabled }: {
           <Group align="end" gap={8}>
             <TextInput style={{ flex: "1 1 200px" }} data-autofocus size="xs" label={target.action === "link" ? t("Existing repository") : t("New checkout folder")}
               disabled={blocked} value={target.path} onChange={event => setTarget({ ...target, path: event.currentTarget.value })} />
-            <Button variant="default" disabled={blocked} onClick={() => void run(async () => {
+            <Button variant="default" disabled={blocked} onClick={() => void run("Choosing a folder…", async () => {
               const folder = await desktop.pick("project");
               if (!folder) return;
               const base = pathName(project.source).replace(/[^a-zA-Z0-9._-]/g, "-").replace(/^\.+/, "") || "project";
@@ -205,7 +209,7 @@ export function WorkspaceSyncPanel({ onChanged, onPull, disabled }: {
           {!target.path.trim() && <Text size="xs" c="dimmed">{t(target.action === "link" ? "Choose an existing repository to continue." : "Choose a new destination folder to continue.")}</Text>}
           <Group justify="flex-end" gap={8}>
             <Button variant="default" disabled={busy} onClick={back}>{t("Back")}</Button>
-            <Button disabled={blocked || !target.path.trim()} onClick={() => void run(async () => {
+            <Button disabled={blocked || !target.path.trim()} onClick={() => void run(target.action === "link" ? "Linking workspace…" : "Cloning repository…", async () => {
               const result = await desktop.restoreSyncWorkspace({ action: target.action, device: project.device, token: project.token,
                 path: target.path.trim(), changes: target.changes, from: target.useLocal ? project.matched ?? undefined : undefined });
               back();
@@ -230,7 +234,7 @@ export function WorkspaceSyncPanel({ onChanged, onPull, disabled }: {
             ? t("Encrypted with your sync key") : t("Unencrypted. Anyone with access to the sync destination can read these changes.")}</Text>
           <Group justify="flex-end" gap={8}>
             <Button variant="default" disabled={busy} onClick={back}>{t("Back")}</Button>
-            <Button disabled={blocked || !review.preview.files.length && !review.include.length} onClick={() => void run(async () => {
+            <Button disabled={blocked || !review.preview.files.length && !review.include.length} onClick={() => void run("Sharing selected changes…", async () => {
               await desktop.shareWorkspaceChanges(review.root, review.include, review.preview.plan);
               back();
               onChanged();

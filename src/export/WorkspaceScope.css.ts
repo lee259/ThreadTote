@@ -10,6 +10,7 @@ export {
   navButton,
   navIcon,
   navLabel,
+  titleLine,
   main,
   mainHeader,
   mainHeaderTop,
@@ -388,18 +389,6 @@ export const skeletonCount = style([skeletonBase, {
   height: 11,
   marginLeft: "auto",
   flexShrink: 0,
-}]);
-
-export const skeletonTitle = style([skeletonBase, {
-  width: 164,
-  height: 18,
-}]);
-
-export const skeletonSubtitle = style([skeletonBase, {
-  width: 260,
-  maxWidth: "70%",
-  height: 12,
-  marginTop: 6,
 }]);
 
 export const skeletonRow = style({

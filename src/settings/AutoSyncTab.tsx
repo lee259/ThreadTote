@@ -1,3 +1,4 @@
+import { ScanStatus } from "../shared/ScanStatus";
 import { GitSyncHelp } from "../sync/GitSyncHelp";
 import { RemoteSyncProgress } from "../sync/RemoteSyncProgress";
 import { Button, Checkbox, SegmentedControl, Switch, TextInput } from "@mantine/core";
@@ -31,6 +32,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
   const { t, errorText } = useLanguage();
   const [config, setConfig] = useState<AutoSyncConfig | null>(null);
   const [enableBackground, setEnableBackground] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const activeRunId = useRef<string | undefined>(undefined);
@@ -112,7 +114,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
   }, []);
 
   if (!config) {
-    return <p className={styles.desc}>{status?.text ?? t("Loading workspace…")}</p>;
+    return status ? <p role="alert" className={styles.statusError}>{status.text}</p> : <ScanStatus label={t("Reading sync settings…")} />;
   }
 
   const transportKind = config.transport.kind;
@@ -321,6 +323,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
 
   async function testConnection() {
     if (!config) return;
+    setTesting(true);
     setBusy(true);
     setStatus(undefined);
     try {
@@ -332,6 +335,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
       const raw = error instanceof Error ? error.message : String(error);
       setStatus({ text: errorText(raw), error: true, raw });
     } finally {
+      setTesting(false);
       setBusy(false);
     }
   }
@@ -550,9 +554,10 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
               ? t("Use the same destination on both devices and a different ID for each device.")
               : t("Enter a repository URL or choose a folder to test the connection.")}</span>
             <div className={styles.actionRow}>
-              <Button variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void testConnection()}>
-                {t("Test connection")}
-              </Button>
+              {testing ? <ScanStatus immediate label={t("Testing connection…")} /> :
+                <Button variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void testConnection()}>
+                  {t("Test connection")}
+                </Button>}
             </div>
           </div>
         </div>

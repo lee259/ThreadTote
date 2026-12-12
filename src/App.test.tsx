@@ -1521,7 +1521,11 @@ describe("桌面迁移", () => {
     expect(settings.getByRole("progressbar", { name: "正在准备下载…" }).getAttribute("aria-valuenow")).toBeNull();
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "关闭设置" }).disabled).toBe(true);
 
-    await act(async () => report({ phase: "downloading", percent: 45 }));
+    await act(async () => report({ phase: "downloading", percent: null, received: 1024, total: null }));
+    expect(settings.getByText("1.0 KiB")).toBeTruthy();
+    expect(settings.getByRole("progressbar").getAttribute("aria-valuenow")).toBeNull();
+    await act(async () => report({ phase: "downloading", percent: 45, received: 4608, total: 10240 }));
+    expect(settings.getByText("4.5 KiB / 10.0 KiB")).toBeTruthy();
     expect(settings.getByRole("progressbar", { name: "正在下载更新…" }).getAttribute("aria-valuenow")).toBe("45");
     await act(async () => report({ phase: "installing" }));
     expect(settings.getByRole("progressbar", { name: "正在验签并安装…" })).toBeTruthy();
@@ -1529,6 +1533,30 @@ describe("桌面迁移", () => {
     await act(async () => finishInstall());
     await settings.findByText("正在重启 ThreadTote…");
     expect(api.restartAfterUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("菜单检查先返回时，迟到的启动检查不能把下载进度改回发现新版", async () => {
+    const user = userEvent.setup();
+    const offer = { status: "available" as const, version: "0.4.23" };
+    let completeStartup!: (status: typeof offer) => void;
+    let report!: (progress: UpdateDownloadProgress) => void;
+    let finish!: () => void;
+    api.checkUpdate.mockImplementationOnce(() => new Promise(resolve => { completeStartup = resolve; }))
+      .mockResolvedValueOnce(offer);
+    api.installUpdate.mockImplementationOnce((_, notify) => {
+      report = notify;
+      return new Promise(resolve => { finish = resolve; });
+    });
+    render(<DesktopApp />);
+    await waitForExportReady();
+    await act(async () => api.onMenuAction.mock.calls[0]![0]("check-update"));
+    await user.click(await screen.findByRole("button", { name: "安装更新" }));
+    await act(async () => completeStartup(offer));
+    expect(screen.queryByRole("button", { name: "安装更新" })).toBeNull();
+    expect(screen.getByRole("progressbar", { name: "正在准备下载…" })).toBeTruthy();
+    await act(async () => report({ phase: "downloading", percent: 37 }));
+    expect(screen.getByRole("progressbar", { name: "正在下载更新…" }).getAttribute("aria-valuenow")).toBe("37");
+    await act(async () => finish());
   });
 
   it("安装失败后可重试，重启失败后可以只重启", async () => {
@@ -2256,7 +2284,7 @@ it("starts workbench sync directly, keeps progress across tabs, and preserves co
   expect(screen.getByText("3/25 · 1.23 MiB · 90.00 KiB/s")).toBeTruthy();
   expect(screen.queryByText("本轮已确认推送 0 个文件")).toBeNull();
   await act(async () => progress({ stage: "pushing", completed: 1, total: 2 }));
-  expect(screen.getByRole("progressbar", { name: "正在检查本地文件变更…" }).getAttribute("aria-valuenow")).toBe("50");
+  expect(screen.getByRole("progressbar", { name: "正在检查本机改动…" }).getAttribute("aria-valuenow")).toBe("50");
   const runningDetails = screen.getByRole("button", { name: "任务详情" });
   await user.click(runningDetails);
   const runningDialog = await screen.findByRole("dialog");
@@ -2690,6 +2718,7 @@ it("drills into a remote category, searches beyond the first page and keeps loca
     agent: "claude-code", category: "memories", device_id: "studio", bytes: 10, relative_path: `notes/topic-${i}.md`, review: false,
   })) });
   render(<DesktopApp />);
+  await user.click(await screen.findByRole("button", { name: "Claude Code 的文件分类" }));
   await user.click(await screen.findByRole("button", { name: "待接收 · Claude Code · 记忆 65" }));
   const pending = within(await screen.findByRole("dialog", { name: "全部待同步" }));
   expect(pending.getByRole("button", { name: "记忆 65" }).getAttribute("aria-pressed")).toBe("true");
@@ -2802,4 +2831,124 @@ it("requires a verified storage preview and device compatibility confirmation be
   await user.click(modal.getByRole("button", { name: "恢复原存储格式" }));
   expect(api.syncCleanup).toHaveBeenLastCalledWith({ action: "undo", revision: "after" }, expect.any(Function));
   expect(await modal.findByText("已将 4 个文件恢复为升级前的存储格式。")).toBeTruthy();
+});
+
+it("starts the remote check before the local inventory completes and reuses fresh results on tab changes", async () => {
+  const existing = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: { ...existing.config, enabled: true,
+    transport: { kind: "git", repo_url: "file:///tmp/overview.git", branch: "main", local_clone: "/tmp/cache" } } });
+  const status = await desktop.getAutoSyncStatus();
+  let finish!: () => void;
+  api.getAutoSyncStatus.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(status); }));
+  api.getIncomingSync.mockResolvedValue({ devices: ["mac-demo"], items: [
+    { device_id: "mac-demo", category: "sessions", relative_path: "demo.jsonl", bytes: 20, review: false, agent: "codex" },
+  ] });
+  const user = userEvent.setup();
+  render(<DesktopApp />);
+  await screen.findByRole("button", { name: "Codex · 1 个文件待接收" });
+  await act(async () => finish());
+  await user.click(screen.getByRole("button", { name: "导出" }));
+  await user.click(screen.getByRole("button", { name: "同步" }));
+  await screen.findByRole("button", { name: "Codex · 1 个文件待接收" });
+  expect(api.getIncomingSync).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole("button", { name: "刷新同步状态" }));
+  await waitFor(() => expect(api.getIncomingSync).toHaveBeenCalledTimes(2));
+});
+
+it("marks stale manifests, hides promisor internals and retries only the failed remote check", async () => {
+  const existing = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: { ...existing.config, enabled: true,
+    transport: { kind: "git", repo_url: "file:///tmp/overview.git", branch: "main", local_clone: "/tmp/cache" } } });
+  const raw = "git show 1234:devices/device/index.json failed: fatal: could not fetch 1234 from promisor remote";
+  api.getIncomingSync.mockResolvedValueOnce({ devices: ["device"], stale_error: raw, legacy_files: 5, items: [
+    { device_id: "device", category: "sessions", relative_path: "x", bytes: 2, review: false, agent: "codex" },
+  ] }).mockResolvedValueOnce({ devices: ["device"], items: [] });
+  const user = userEvent.setup();
+  render(<DesktopApp />);
+  await screen.findByText("上次检查结果");
+  expect(screen.queryByText(/promisor remote/)).toBeNull();
+  expect(screen.getByRole("button", { name: /预览存储升级/ })).toHaveProperty("disabled",true);
+  expect(screen.getByRole("button", { name: /1 项待同步 · 含缓存/ })).toBeTruthy();
+  const scans = api.getAutoSyncStatus.mock.calls.length;
+  await user.click(screen.getByRole("button", { name: "重试" }));
+  await screen.findByText("没有待同步文件");
+  expect(api.getAutoSyncStatus).toHaveBeenCalledTimes(scans);
+  expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+});
+
+it("shows the completed provider while scanning, allows navigation and keeps rows during rescan", async () => {
+  const user = userEvent.setup();
+  const codex = await desktop.inventory();
+  const claude = await desktop.inventory("claude-code");
+  let finish!: () => void;
+  api.inventory.mockResolvedValueOnce(codex).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve(claude);
+  }));
+  render(<DesktopApp />);
+  await screen.findByText("正在扫描 Claude Code 文件…");
+  expect(screen.getByRole("button", { name: /example-project/ })).toBeTruthy();
+  expect(screen.queryByText("没有匹配内容")).toBeNull();
+  expect(screen.getByRole("button", { name: "预览迁移包" })).toHaveProperty("disabled", true);
+  await user.click(screen.getByRole("button", { name: "导入" }));
+  expect(screen.getByRole("heading", { name: "导入" })).toBeTruthy();
+  await act(async () => finish());
+  await user.click(screen.getByRole("button", { name: "导出" }));
+  api.inventory.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(codex); }));
+  await user.click(screen.getByRole("button", { name: "重新扫描" }));
+  await screen.findByText("正在扫描 Codex 文件…");
+  expect(screen.getByRole("button", { name: /example-project/ })).toBeTruthy();
+  await act(async () => finish());
+  expect(screen.queryByText("正在扫描 Codex 文件…")).toBeNull();
+});
+
+it("checks removals before starting a sync and keeps the review separate from uploads", async () => {
+  const user = userEvent.setup();
+  const existing = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: { ...existing.config, enabled: true, transport: { kind: "folder", path: "/tmp/example" } } });
+  const snapshot = await desktop.getAutoSyncStatus();
+  const removal = { key: "codex/guidance/AGENTS.md", agent: "codex" as const, category: "guidance", relative_path: "AGENTS.md", bytes: 10, status: "pending_removal" as const };
+  api.getAutoSyncStatus.mockImplementation(async (_, review) => ({
+    ...snapshot, configured: true, pending_removal: 1, plan_id: review ? "verified" : undefined,
+    items: review ? [removal] : [removal, { ...removal, key: "new", status: "pending_new", relative_path: "new.md" }],
+  }));
+  render(<DesktopApp />);
+  const review = await screen.findByRole("button", { name: "核对移除项" });
+  expect(screen.getByRole("button", { name: "待上传 1" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "待移除 1" })).toBeTruthy();
+  await user.click(review);
+  await screen.findByRole("button", { name: "确认移除并同步" });
+  expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "返回" }));
+  expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+});
+
+it("uses one status as checks finish independently and keeps the last list during refresh", async () => {
+  const user = userEvent.setup();
+  const existing = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: { ...existing.config, enabled: true,
+    transport: { kind: "folder", path: "/tmp/status-demo" } } });
+  const local = await desktop.getAutoSyncStatus();
+  let finishLocal!: () => void;
+  let finishRemote!: () => void;
+  const incoming = { devices: ["source"], items: [
+    { device_id: "source", category: "sessions", relative_path: "x", bytes: 2, review: false, agent: "codex" as const },
+  ] };
+  api.getAutoSyncStatus.mockImplementationOnce(() => new Promise(resolve => { finishLocal = () => resolve(local); }));
+  api.getIncomingSync.mockImplementation(() => new Promise(resolve => { finishRemote = () => resolve(incoming); }));
+  render(<DesktopApp />);
+  await screen.findByText("正在对比本机和其他设备…");
+  expect(screen.queryByText("检查中…")).toBeNull();
+  expect(screen.queryByText("没有待同步文件")).toBeNull();
+  await act(async () => finishLocal());
+  expect(screen.getByText("正在检查其他设备…")).toBeTruthy();
+  expect(screen.queryByText("正在对比本机和其他设备…")).toBeNull();
+  await act(async () => finishRemote());
+  const count = await screen.findByRole("button", { name: "待接收 1" });
+  await user.click(screen.getByRole("button", { name: "刷新同步状态" }));
+  await screen.findByText("正在检查其他设备…");
+  expect(screen.getByRole("button", { name: "待接收 1" })).toBe(count);
+  expect(screen.getByRole("button", { name: "刷新同步状态" })).toHaveProperty("disabled", true);
+  await act(async () => finishRemote());
+  expect(screen.queryByText("正在检查其他设备…")).toBeNull();
+  expect(screen.queryByText("上次检查结果")).toBeNull();
 });

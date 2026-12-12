@@ -1,3 +1,4 @@
+import { ScanStatus } from "../shared/ScanStatus";
 import { WorkspaceFileRow } from "./WorkspaceFileRow";
 import { SyncPreviewFiles } from "../sync/SyncPreviewFiles";
 import { WorkbenchTask } from "../shared/WorkbenchTask";
@@ -73,6 +74,8 @@ export type SyncPage = typeof syncPages[number]["id"] | "files";
 
 export interface WorkspaceSyncMode {
   repairable?: boolean;
+  checkLabel?: string;
+  reviewRemovals?: boolean;
   localByAgent?: Partial<Record<Agent, number>>;
   page: SyncPage;
   content: ReactNode;
@@ -245,7 +248,14 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
 
   const activeTab = section;
   const panel = !isSyncPreview && syncPages.find(item => item.id === syncMode?.page);
-  const showSkeleton = scanning && !panel && !isSyncPreview;
+  const firstScan = scanning && !agentScopes.some(scope => scope.inventory && scope.count > 0);
+  const scanningScopes = agentScopes.filter(scope => scope.scanning);
+  const checkingAgent = scanningScopes.length === 1 ? scanningScopes[0]?.agent : undefined;
+  const showSkeleton = firstScan && !panel && !isSyncPreview;
+  const checkLabel = effectiveSyncing || isSyncPreview || syncMode?.previewing ? undefined
+    : syncMode?.checkLabel ?? (scanning && (!panel || panel.id === "overview")
+      ? checkingAgent ? t("Scanning {0} files…", agentName(checkingAgent)) : t("Scanning local files…")
+      : undefined);
   const visibleTabGroups = activeTab === "workspaces" ? workspaceGroups : globalGroups;
   const filteredAgentScopes = agentScopes.filter(scope => scope.inventory && (filter === "all" || scope.agent === filter));
   const depGroupSummaries = syncMode ? [] : DEP_GROUPS.map(group => {
@@ -398,7 +408,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                     {filteredSelectedTotal > 0 ? t("Clear all") : t("Select all")}
                   </Button>
                 )}
-                <ActionIcon variant="subtle" color="gray" disabled={disabled || effectiveSyncing}
+                <ActionIcon variant="subtle" color="gray" disabled={disabled || effectiveSyncing || Boolean(checkLabel) || syncMode?.previewing}
                   aria-label={syncMode ? t("Refresh sync status") : t("Rescan")} title={syncMode ? t("Refresh sync status") : t("Rescan")} onClick={onScan}>
                   <IconRefresh size={13} />
                 </ActionIcon>
@@ -459,7 +469,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                       if (syncMode) {
                         const local = syncMode.localByAgent?.[scope.agent];
                         return <span className={styles.agentCount} title={t("Local files in the sync scope")}>
-                          {local === undefined ? "…" : t("Local {0}", local)}
+                          {local === undefined ? "—" : t("Local {0}", local)}
                         </span>;
                       }
                       return (
@@ -474,7 +484,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                             )
                             : undefined}
                         >
-                          {showSkeleton ? <span className={styles.skeletonCount} aria-hidden="true" /> : (scope.inventory ? scope.count : 0)}
+                          {scope.inventory ? scope.count : "—"}
                         </span>
                       );
                     })()}
@@ -499,9 +509,9 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
             </button>
           </div>
           <div className={styles.sidebarScroll}>
-            {showSkeleton ? (
+            {firstScan ? (
               <div className={styles.sidebarSection} aria-hidden="true">
-                {["62%", "48%", "74%", "56%", "68%", "44%"].map((width, index) => (
+                {["62%", "48%", "74%"].map((width, index) => (
                   <div key={index} className={styles.skeletonNavRow}>
                     <span className={styles.skeletonIcon} />
                     <span className={styles.skeletonBar} style={{ width }} />
@@ -511,12 +521,12 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
               </div>
             ) : activeTab === "workspaces" ? (
               <div className={styles.sidebarSection}>
-                {syncMode && !workspaceGroups.length && <div className={styles.sectionLabel}>{t("No local sessions")}</div>}
+                {!scanning && syncMode && !workspaceGroups.length && <div className={styles.sectionLabel}>{t("No local sessions")}</div>}
                 {workspaceGroups.map(renderNavGroup)}
               </div>
             ) : (
               <div className={styles.sidebarSection}>
-                {syncMode && !globalGroups.length && <div className={styles.sectionLabel}>{t("No global files")}</div>}
+                {!scanning && syncMode && !globalGroups.length && <div className={styles.sectionLabel}>{t("No global files")}</div>}
                 {globalGroups.map(renderNavGroup)}
                 {!syncMode && depGroupSummaries.map(group => {
                   const isCurrent = activeDepGroup?.key === group.key;
@@ -561,18 +571,16 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
           <div className={styles.mainHeader} data-tauri-drag-region>
             <div className={styles.mainHeaderTop} data-tauri-drag-region>
               <div className={styles.mainTitleGroup}>
-                {showSkeleton ? (
+                <div className={styles.titleLine}>
+                  <h2 className={styles.mainTitle}>
+                    {showSkeleton ? t(syncMode ? "Local files" : "Export") : panel ? t(panel.label)
+                      : isSyncPreview ? t("Pending remote removals") : showingOptions ? t("Options & extra files")
+                      : activeDepGroup ? t(activeDepGroup.label) : currentGroup?.label ?? t("No matching content")}
+                  </h2>
+                  {checkLabel && <ScanStatus label={checkLabel} immediate={firstScan} />}
+                </div>
+                {!showSkeleton && (
                   <>
-                    <div className={styles.skeletonTitle} aria-hidden="true" />
-                    <div className={styles.skeletonSubtitle} aria-hidden="true" />
-                  </>
-                ) : (
-                  <>
-                    <h2 className={styles.mainTitle}>
-                      {panel ? t(panel.label) : isSyncPreview ? t("Pending remote removals") : showingOptions ? t("Options & extra files")
-                        : activeDepGroup ? t(activeDepGroup.label)
-                          : currentGroup?.label ?? t("No matching content")}
-                    </h2>
                     {showingOptions && (
                       <p className={styles.mainPath}>
                         {t("Configure workspace inclusion, extra files, and bundle encryption.")}
@@ -737,10 +745,9 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
               <SyncPreviewFiles items={syncMode?.previewItems ?? []} disabled={disabled} onPreview={onPreviewItem} />
             </div>
           ) : showSkeleton ? (
-            <div className={styles.mainScroll} role="status" aria-live="polite">
-              <VisuallyHidden>{t("Scanning local data…")}</VisuallyHidden>
-              <div className={styles.listCard} aria-hidden="true">
-                {["46%", "62%", "38%", "54%", "70%", "44%", "58%"].map((width, index) => (
+            <div className={styles.mainScroll} aria-hidden="true">
+              <div className={styles.listCard}>
+                {["46%", "62%", "38%"].map((width, index) => (
                   <div key={index} className={styles.skeletonRow}>
                     <span className={styles.skeletonCheck} />
                     <div className={styles.skeletonRowBody}>
@@ -872,7 +879,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
       </WorkbenchLayout>
 
       <WorkbenchFooter>
-          {syncMode ? syncMode.activity : (
+          {syncMode ? syncMode.activity : firstScan ? <span /> : (
             <BundleTotals bundleCount={bundleCount} bundleWorkspaceCount={bundleWorkspaceCount}
               sourceBytes={sourceBytes} incompleteSourceSize={incompleteSourceSize} />
           )}
@@ -913,7 +920,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                   disabled={disabled || syncMode.previewing}
                   onClick={syncMode.onSyncNow}
                 >
-                  {t(syncMode.repairable ? "Repair and sync" : "Sync now")}
+                  {t(syncMode.repairable ? "Repair and sync" : syncMode.reviewRemovals ? "Review removals" : "Sync now")}
                 </Button>
               </>
             ) : (

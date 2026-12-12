@@ -19,8 +19,53 @@ pub enum UpdateStatus {
 #[derive(Serialize)]
 #[serde(tag = "phase", rename_all = "snake_case")]
 pub enum UpdateProgress {
-    Downloading { percent: Option<u64> },
+    Downloading {
+        percent: Option<u64>,
+        received: u64,
+        total: Option<u64>,
+    },
     Installing,
+}
+
+#[derive(Default)]
+struct DownloadMeter {
+    received: u64,
+    last_percent: Option<Option<u64>>,
+    last_sent: Option<std::time::Instant>,
+}
+
+impl DownloadMeter {
+    fn record(
+        &mut self,
+        bytes: usize,
+        total: Option<u64>,
+        now: std::time::Instant,
+    ) -> Option<UpdateProgress> {
+        self.received = self.received.saturating_add(bytes as u64);
+        let total = total.filter(|size| *size > 0);
+        let percent = total.map(|size| {
+            self.received
+                .saturating_mul(100)
+                .saturating_div(size)
+                .min(100)
+        });
+        // Chunked responses may never have a percentage. Still send byte counts
+        // during slow downloads without flooding the webview for every packet.
+        if self.last_percent == Some(percent)
+            && self
+                .last_sent
+                .is_some_and(|last| now.duration_since(last).as_millis() < 200)
+        {
+            return None;
+        }
+        self.last_percent = Some(percent);
+        self.last_sent = Some(now);
+        Some(UpdateProgress::Downloading {
+            percent,
+            received: self.received,
+            total,
+        })
+    }
 }
 
 const SUPPORTED: bool = cfg!(any(
@@ -90,20 +135,14 @@ pub async fn install_update(
         .filter(|update| update.version == version)
         .ok_or("This update is no longer available. Check again.")?;
 
-    let mut received = 0u64;
-    let mut last_percent = None;
+    let mut meter = DownloadMeter::default();
     // On Windows, Tauri hands off to NSIS, which exits this process and
     // launches the updated app. macOS returns so the frontend can relaunch.
     update
         .download_and_install(
             |chunk_len, total| {
-                received = received.saturating_add(chunk_len as u64);
-                let percent = total
-                    .filter(|total| *total != 0)
-                    .map(|total| received.saturating_mul(100).saturating_div(total).min(100));
-                if last_percent != Some(percent) {
-                    let _ = progress.send(UpdateProgress::Downloading { percent });
-                    last_percent = Some(percent);
+                if let Some(event) = meter.record(chunk_len, total, std::time::Instant::now()) {
+                    let _ = progress.send(event);
                 }
             },
             || {
@@ -188,4 +227,56 @@ fn reopen_macos_app(env: &tauri::Env) -> Result<(), String> {
         .spawn()
         .map_err(|error| format!("Could not restart ThreadTote. {error}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn reports_bytes_when_content_length_is_missing_or_zero() {
+        let mut meter = DownloadMeter::default();
+        let start = Instant::now();
+        assert!(matches!(
+            meter.record(100, None, start),
+            Some(UpdateProgress::Downloading {
+                received: 100,
+                percent: None,
+                total: None
+            })
+        ));
+        assert!(meter.record(150, Some(0), start).is_none());
+        let event = meter
+            .record(250, None, start + Duration::from_millis(201))
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            serde_json::json!({
+                "phase":"downloading", "received":500, "total":null, "percent":null
+            })
+        );
+    }
+
+    #[test]
+    fn forwards_percent_changes_immediately() {
+        let mut meter = DownloadMeter::default();
+        let now = Instant::now();
+        assert!(matches!(
+            meter.record(450, Some(1000), now),
+            Some(UpdateProgress::Downloading {
+                percent: Some(45),
+                ..
+            })
+        ));
+        assert!(meter.record(1, Some(1000), now).is_none());
+        assert!(matches!(
+            meter.record(549, Some(1000), now),
+            Some(UpdateProgress::Downloading {
+                percent: Some(100),
+                received: 1000,
+                ..
+            })
+        ));
+    }
 }
