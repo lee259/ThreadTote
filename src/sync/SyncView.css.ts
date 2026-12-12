@@ -34,8 +34,7 @@ export const content = style({
   display: "grid",
   alignContent: "start",
   gap: 12,
-  maxWidth: 760,
-  padding: "16px 20px 20px",
+  padding: "14px 20px",
   "@media": {
     [windowWidth.compact]: { padding: "12px 16px 16px" },
   },

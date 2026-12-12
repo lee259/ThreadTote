@@ -30,8 +30,8 @@ export function MemoryPanel({ stores, check, onVerify, onPickCodex, codexBin, di
         </div>
         {canVerify && (
           <div className={styles.verifyPanelActions}>
-            <Button size="xs" variant="default" disabled={disabled} onClick={onPickCodex}>{t("Choose Codex CLI")}</Button>
-            <Button size="xs" disabled={disabled} onClick={onVerify}>{t("Verify memories")}</Button>
+            <Button variant="default" disabled={disabled} onClick={onPickCodex}>{t("Choose Codex CLI")}</Button>
+            <Button disabled={disabled} onClick={onVerify}>{t("Verify memories")}</Button>
           </div>
         )}
       </div>
@@ -77,7 +77,7 @@ export function CopyCommand({ command, label, ariaLabel, primary = false }: {
   return (
     <CopyButton value={command}>
       {({ copied, copy }) => (
-        <Button size="xs" variant={primary ? "light" : "default"} onClick={copy} aria-label={copied ? undefined : ariaLabel}>
+        <Button variant={primary ? "light" : "default"} onClick={copy} aria-label={copied ? undefined : ariaLabel}>
           {copied ? t("Copied") : label}
         </Button>
       )}
@@ -138,13 +138,12 @@ export function SessionVerificationPanel({
         </div>
         <div className={styles.verifyPanelActions}>
           <Button
-            size="xs"
             variant="default"
             leftSection={<IconTerminal size={14} />}
             disabled={disabled}
             onClick={onPickCodex}
           >{t("Choose Codex CLI")}</Button>
-          {sessionCheck && <Button size="xs" variant="default" disabled={disabled} onClick={onVerify}>{t("Verify with Codex")}</Button>}
+          {sessionCheck && <Button variant="default" disabled={disabled} onClick={onVerify}>{t("Verify with Codex")}</Button>}
         </div>
       </div>
 

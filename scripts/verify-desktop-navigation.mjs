@@ -111,7 +111,14 @@ async function measureNavigation(findNavigation) {
       hasHitTarget: button.contains(hit),
     };
   });
-  return { row, controls, viewport: [innerWidth, innerHeight, devicePixelRatio] };
+  const actions = [...document.querySelectorAll(".mantine-Button-root, .mantine-ActionIcon-root")]
+    .filter(button => button.offsetWidth > 0)
+    .map(button => ({
+      label: button.getAttribute("aria-label") || button.textContent.trim(),
+      height: button.offsetHeight,
+      footer: Boolean(button.closest(".stage-footer")),
+    }));
+  return { row, controls, actions, viewport: [innerWidth, innerHeight, devicePixelRatio] };
 }
 
 try {
@@ -140,7 +147,7 @@ try {
       for (const [width, height, scale] of [[1100, 800, 1], [800, 600, 1.25], [720, 560, 1.5]]) {
         const scenario = `${language} / ${theme} / ${width}x${height} @ ${scale}x`;
         await call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: false });
-        const { row, controls, viewport } = await evaluate(measureNavigation, visibleNavigation);
+        const { row, controls, actions, viewport } = await evaluate(measureNavigation, visibleNavigation);
         assert.deepEqual(viewport, [width, height, scale], scenario);
         assert.deepEqual(controls.map(control => control.label), labels, scenario);
         let right = row.left;
@@ -150,6 +157,9 @@ try {
             `${message} overlaps another control or exceeds the navigation row`);
           assert.ok(contentFits && hasHitTarget, `${message} clips its content or cannot be clicked`);
           right = box.right;
+        }
+        for (const action of actions) {
+          assert.equal(action.height, action.footer ? 34 : 30, `${scenario}: inconsistent height for ${action.label}`);
         }
         console.log(`Navigation fits: ${scenario}`);
       }

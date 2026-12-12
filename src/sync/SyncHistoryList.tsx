@@ -44,7 +44,7 @@ export function SyncHistoryList({ entries }: { entries: AutoSyncHistoryEntry[] }
                 {entry.pending_removals ? ` · ${t("{0} remote removals pending confirmation.", entry.pending_removals)}` : ""}
               </span>
               {Boolean(entry.pull_issues?.length || entry.conflicts.length) && <div className={styles.desc}>
-                <Button variant="subtle" size="compact-xs" aria-expanded={expanded === index}
+                <Button variant="subtle" aria-expanded={expanded === index}
                   onClick={() => setExpanded(expanded === index ? undefined : index)}>
                   {t(expanded === index ? "Hide details" : "Show details")}
                 </Button>

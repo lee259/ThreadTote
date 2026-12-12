@@ -137,10 +137,10 @@ export function HooksTab({ disabled }: { disabled: boolean }) {
                       void persist(hooks.map(item => item.id === rule.id ? { ...item, enabled } : item));
                     }}
                   />
-                  <Button size="compact-xs" variant="subtle" color="gray" disabled={controlsDisabled} onClick={() => void runTest(rule.id)}>
+                  <Button variant="subtle" color="gray" disabled={controlsDisabled} onClick={() => void runTest(rule.id)}>
                     {t("Test")}
                   </Button>
-                  <Button size="compact-xs" variant="subtle" color="red" disabled={controlsDisabled} onClick={() => void persist(hooks.filter(item => item.id !== rule.id))}>
+                  <Button variant="subtle" color="red" disabled={controlsDisabled} onClick={() => void persist(hooks.filter(item => item.id !== rule.id))}>
                     {t("Delete")}
                   </Button>
                 </div>
@@ -193,7 +193,7 @@ export function HooksTab({ disabled }: { disabled: boolean }) {
               disabled={controlsDisabled}
               onChange={event => setNewBlocking(event.currentTarget.checked)}
             />
-            <Button size="xs" disabled={controlsDisabled || !newId.trim() || !newCommand.trim()} onClick={() => void addHook()}>
+            <Button disabled={controlsDisabled || !newId.trim() || !newCommand.trim()} onClick={() => void addHook()}>
               {t("Add hook")}
             </Button>
           </div>

@@ -126,12 +126,13 @@ export function ExportPreviewPanel({
         <aside className={workbench.sidebar} aria-label={t("Export preview")}>
           {modeNav}
           <nav className={previewStyles.sidebarNav} aria-label={t("Bundle scope")}>
-            <span className={previewStyles.sidebarSectionLabel}>{t("Bundle scope")}</span>
+            <span className={workbench.sectionLabel}>{t("Bundle scope")}</span>
             {providerList.length > 1 && (
               <button
                 type="button"
-                className={previewStyles.sidebarNavBtn}
+                className={workbench.navButton}
                 data-active={activeAgent === "all" || undefined}
+                aria-pressed={activeAgent === "all"}
                 onClick={() => setActiveAgent("all")}
               >
                 <IconPackage size={14} />
@@ -154,8 +155,9 @@ export function ExportPreviewPanel({
                 <button
                   key={agent}
                   type="button"
-                  className={previewStyles.sidebarNavBtn}
-                  data-active={activeAgent === agent || undefined}
+                  className={workbench.navButton}
+                  data-active={activeAgent === agent || providerList.length === 1 || undefined}
+                  aria-pressed={activeAgent === agent || providerList.length === 1}
                   onClick={() => setActiveAgent(providerList.length > 1 ? agent : "all")}
                 >
                   <img width={15} height={15} src={agentLogos[agent]} alt="" />
@@ -177,10 +179,10 @@ export function ExportPreviewPanel({
           </nav>
         </aside>
 
-        <div className={previewStyles.mainPane}>
-          <header className={previewStyles.mainHeader} data-tauri-drag-region>
+        <div className={workbench.main}>
+          <header className={workbench.mainHeader} data-tauri-drag-region>
             <div className={previewStyles.headerTitleGroup}>
-              <h1 tabIndex={-1} ref={heading}>{t("Export preview")}</h1>
+              <h1 className={workbench.mainTitle} tabIndex={-1} ref={heading}>{t("Export preview")}</h1>
               <span className="view-subtitle">
                 {providerList.map(item => agentName(item.agent ?? source)).join(" · ")} · {encrypt ? t("Encrypted bundle · .age") : t("Plain bundle · .zip")}
               </span>
@@ -378,7 +380,6 @@ function ProviderExportDetails({
                 <Button
                   key={path}
                   variant="default"
-                  size="xs"
                   title={path}
                   disabled={disabled}
                   onClick={() => onIncludeProject(path)}

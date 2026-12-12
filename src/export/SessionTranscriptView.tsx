@@ -191,7 +191,6 @@ export function SessionTranscriptView({
           )}
           {hasAnySteps && (
             <Button
-              size="compact-xs"
               variant="subtle"
               color="gray"
               onClick={() => setExpandAllSteps(prev => !prev)}
@@ -250,7 +249,6 @@ export function SessionTranscriptView({
             {canLoadMore && onLoadMore && (
               <div className={styles.loadMoreActions}>
                 <Button
-                  size="compact-xs"
                   variant="default"
                   disabled={loadingMore}
                   onClick={() => onLoadMore(Math.min(LOAD_ALL_LIMIT, turns.length + LOAD_MORE_STEP))}
@@ -259,7 +257,6 @@ export function SessionTranscriptView({
                 </Button>
                 {turns.length + LOAD_MORE_STEP < (result.messageCount ?? LOAD_ALL_LIMIT) && (
                   <Button
-                    size="compact-xs"
                     variant="subtle"
                     color="gray"
                     disabled={loadingMore}

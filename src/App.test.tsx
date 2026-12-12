@@ -49,6 +49,7 @@ vi.mock("./tauri/native", () => ({
     shareWorkspaceChanges: vi.fn(),
     restoreSyncWorkspace: vi.fn(),
     getIncomingSync: vi.fn(),
+    syncCleanup: vi.fn(),
     repairGitCache: vi.fn(),
     getAutoSyncStatus: vi.fn(),
     runAutoSync: vi.fn(),
@@ -1485,6 +1486,8 @@ describe("桌面迁移", () => {
     await screen.findByRole("heading", { name: "从迁移包更新" });
     expect(tabNames()).toEqual(["同步", "导出", "导入"]);
     expect(moveIn().getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: /将迁移包拖到这里/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "选择文件" }).closest("footer")).toBeTruthy();
     const syncTools = within(screen.getByRole("complementary", { name: "恢复工具" }));
     expect(syncTools.getAllByRole("button").map(button => button.textContent)).toEqual([
       "导入迁移包", "从迁移包更新", "打开已有恢复目录",
@@ -1941,6 +1944,31 @@ it("opens auto-sync in Settings and fills detected iCloud Drive folder", async (
   );
 });
 
+it("edits the destination from export through Settings and returns to the same preview without pushing", async () => {
+  const user = userEvent.setup();
+  const current = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...current, config: { ...current.config, enabled: false,
+    transport: { kind: "git", repo_url: "https://example.invalid/team/repo.git", branch: "main", local_clone: "/tmp/mirror" } } });
+  api.saveAutoSyncConfig.mockImplementation(async config => ({ config, config_path: "/tmp/test.toml" }));
+  api.previewExport.mockResolvedValue({ plan_id: "export-address", files: ["sessions/a.jsonl"],
+    project: null, project_tracked_files: [], project_tracked_changes: [] });
+  render(<DesktopApp />);
+  await previewBundle(user);
+  const opener = await screen.findByRole("button", { name: "同步设置" });
+  await user.click(opener);
+  const settings = within(await screen.findByRole("dialog", { name: "设置" }));
+  expect(await settings.findByLabelText("仓库地址")).toHaveProperty("value", "https://example.invalid/team/repo.git");
+  const branch = settings.getByLabelText("分支");
+  await user.clear(branch);
+  await user.type(branch, "desktop");
+  await user.click(settings.getByRole("button", { name: "保存设置" }));
+  await user.click(settings.getByRole("button", { name: "关闭设置" }));
+  expect(await screen.findByText("team/repo · desktop")).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  expect(api.pushSelectionToRemote).not.toHaveBeenCalled();
+  expect(api.runAutoSync).not.toHaveBeenCalled();
+});
+
 it("configures remote sync once from Export Preview and pushes selected items", async () => {
   const user = userEvent.setup();
   api.previewExport.mockResolvedValue({
@@ -1993,7 +2021,10 @@ it("configures remote sync once from Export Preview and pushes selected items", 
   await previewBundle(user);
 
   await user.click(await screen.findByRole("button", { name: "推送选中文件" }));
-  await screen.findByRole("dialog", { name: "配置远端同步目标" });
+  const settings = within(await screen.findByRole("dialog", { name: "设置" }));
+  expect(await settings.findByLabelText("仓库地址")).toBeTruthy();
+  expect(settings.getByRole("button", { name: "测试连接" })).toBeTruthy();
+  expect(settings.getByLabelText("分支")).toHaveProperty("value", "main");
 
   await user.click(screen.getByRole("radio", { name: "共享目录" }));
   await user.click(screen.getByRole("button", { name: "iCloud Drive" }));
@@ -2173,7 +2204,9 @@ it("opens cross-workspace pending files and sync history from the Sync workbench
   expect(screen.getByRole("button", { name: "2 项待同步" })).toBe(document.activeElement);
 
   await user.click(screen.getByRole("button", { name: "同步记录" }));
-  const history = within(await screen.findByRole("dialog", { name: "同步记录" }));
+  const history = within(await screen.findByRole("region", { name: "同步记录" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("button", { name: "同步记录" }).getAttribute("aria-current")).toBe("page");
   expect(await history.findByText(/上传新增 3、更新 0、移除 0 · 接收新增 0、更新 0/)).toBeTruthy();
   expect(history.getByText("手动同步")).toBeTruthy();
   expect(history.getByText("自动同步")).toBeTruthy();
@@ -2545,42 +2578,47 @@ describe("Git workspace sync", () => {
     } });
     render(<DesktopApp />);
     await user.click(await screen.findByRole("button", { name: "Git 工作区" }));
-    const modal = within(await screen.findByRole("dialog", { name: "Git 工作区" }));
-    await modal.findByText(project.origin);
-    return { user, modal };
+    const panel = within(await screen.findByRole("region", { name: "Git 工作区" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Git 工作区" }).getAttribute("aria-current")).toBe("page");
+    await panel.findByText(project.origin);
+    return { user, panel };
   }
 
   it("backs out of workspace confirmation and clears the search before closing", async () => {
     api.listSyncWorkspaces.mockResolvedValue(listing);
-    const { user, modal } = await open();
-    await user.type(modal.getByRole("textbox"), "demo");
-    await user.click(modal.getByRole("button", { name: "克隆到新目录" }));
-    await user.keyboard("{Escape}");
-    expect(modal.getByRole("textbox")).toHaveProperty("value", "demo");
-    await user.keyboard("{Escape}");
-    expect(modal.getByRole("textbox")).toHaveProperty("value", "");
-    expect(api.restoreSyncWorkspace).not.toHaveBeenCalled();
+    const { user, panel } = await open();
+    await user.type(panel.getByRole("textbox"), "demo");
+    await user.click(panel.getByRole("button", { name: "克隆到新目录" }));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(panel.getByRole("textbox")).toHaveProperty("value", "demo");
+    await user.keyboard("{Escape}");
+    expect(panel.getByRole("textbox")).toHaveProperty("value", "");
+    expect(api.restoreSyncWorkspace).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "同步概览" }));
+    expect(screen.queryByRole("region", { name: "Git 工作区" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "同步概览" })).toBeTruthy();
   });
 
   it("requires a destination and explicit opt-in for changes before cloning", async () => {
     api.listSyncWorkspaces.mockResolvedValue(listing);
     api.pick.mockResolvedValue("D:\\Projects");
     api.restoreSyncWorkspace.mockResolvedValue({ path: "D:\\Projects\\demo", sessions: 3 });
-    const { user, modal } = await open();
+    const { user, panel } = await open();
     expect(api.restoreSyncWorkspace).not.toHaveBeenCalled();
-    await user.click(modal.getByRole("button", { name: "克隆到新目录" }));
-    expect(modal.getByRole("button", { name: "克隆并关联" })).toHaveProperty("disabled", true);
-    const changes = modal.getByRole("checkbox", { name: /恢复已分享/ });
+    await user.click(panel.getByRole("button", { name: "克隆到新目录" }));
+    expect(await screen.findByRole("button", { name: "克隆并关联" })).toHaveProperty("disabled", true);
+    const changes = screen.getByRole("checkbox", { name: /恢复已分享/ });
     expect(changes).toHaveProperty("checked", false);
     await user.click(changes);
-    await user.click(modal.getByRole("button", { name: "选择上级目录" }));
-    await user.click(modal.getByRole("button", { name: "克隆并关联" }));
+    await user.click(screen.getByRole("button", { name: "选择上级目录" }));
+    await user.click(screen.getByRole("button", { name: "克隆并关联" }));
     expect(api.restoreSyncWorkspace).toHaveBeenCalledWith(expect.objectContaining({
       action: "clone", device: "source", token: "approved-version", path: "D:\\Projects\\demo", changes: true,
     }));
-    expect(await modal.findByRole("button", { name: /拉取文件并更新/ })).toBeTruthy();
+    expect(await panel.findByRole("button", { name: /拉取文件并更新/ })).toBeTruthy();
     expect(api.runWorkbenchSync).not.toHaveBeenCalled();
   });
 
@@ -2590,12 +2628,12 @@ describe("Git workspace sync", () => {
     api.runAutoSync.mockResolvedValue({ timestamp: 1, direction: "pull", device_id: "receiver", pushed_added: 0,
       pushed_updated: 0, pushed_removed: 0, pushed_unchanged: 0, pulled_new: 1, pulled_updated: 0,
       pulled_skipped: 0, conflicts: [], hooks_ran: [] });
-    const { user, modal } = await open();
-    expect(modal.getByText(/本机提交与来源不同/)).toBeTruthy();
-    await user.click(modal.getByRole("button", { name: "使用匹配仓库" }));
-    await user.click(modal.getByRole("button", { name: "确认关联" }));
+    const { user, panel } = await open();
+    expect(panel.getByText(/本机提交与来源不同/)).toBeTruthy();
+    await user.click(panel.getByRole("button", { name: "使用匹配仓库" }));
+    await user.click(await screen.findByRole("button", { name: "确认关联" }));
     expect(api.restoreSyncWorkspace).toHaveBeenCalledWith(expect.objectContaining({ action: "link", path: "/local/demo" }));
-    await user.click(await modal.findByRole("button", { name: /拉取文件并更新/ }));
+    await user.click(await panel.findByRole("button", { name: /拉取文件并更新/ }));
     expect(api.runAutoSync).toHaveBeenCalledWith("pull", undefined, expect.any(String));
   });
 
@@ -2606,14 +2644,14 @@ describe("Git workspace sync", () => {
       head: project.head, bytes: 203, plan: include.length ? "new-plan" : "first-plan",
     }));
     api.shareWorkspaceChanges.mockResolvedValue({ bytes: 203 });
-    const { user, modal } = await open();
-    await user.click(modal.getByText("本机（1）"));
-    await user.click(modal.getByRole("button", { name: "预览改动" }));
-    expect((await modal.findByRole("checkbox", { name: "private.txt" }))).toHaveProperty("checked", false);
-    expect(modal.getByText(/未加密。/)).toBeTruthy();
-    await user.click(modal.getByRole("checkbox", { name: "chosen.txt" }));
+    const { user, panel } = await open();
+    await user.click(panel.getByText("本机（1）"));
+    await user.click(panel.getByRole("button", { name: "预览改动" }));
+    expect((await screen.findByRole("checkbox", { name: "private.txt" }))).toHaveProperty("checked", false);
+    expect(screen.getByText(/未加密。/)).toBeTruthy();
+    await user.click(screen.getByRole("checkbox", { name: "chosen.txt" }));
     expect(api.shareWorkspaceChanges).not.toHaveBeenCalled();
-    await user.click(modal.getByRole("button", { name: "分享选中的改动" }));
+    await user.click(screen.getByRole("button", { name: "分享选中的改动" }));
     expect(api.shareWorkspaceChanges).toHaveBeenCalledWith(project.source, ["chosen.txt"], "new-plan");
   });
 });
@@ -2679,4 +2717,89 @@ it("drills into a remote category, searches beyond the first page and keeps loca
   await waitFor(() => expect(api.saveAutoSyncConfig).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: true })));
   expect(api.setAutostartEnabled).not.toHaveBeenCalled();
   expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+});
+
+describe("Git duplicate cleanup", () => {
+  const preview = {
+    plan: "checked-tip", bytes: 412,
+    rows: [{ device: "windows", key: "codex/sessions/a.jsonl.zst", keep_device: "mac",
+      keep_key: "codex/sessions/a.jsonl", bytes: 412, reason: "paths" as const }],
+    skipped: ["divergent.jsonl"],
+  };
+
+  async function open() {
+    const user = userEvent.setup();
+    const existing = await desktop.getAutoSyncConfig();
+    api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: { ...existing.config, enabled: true,
+      transport: { kind: "git", repo_url: "file:///tmp/fixture.git", branch: "main", local_clone: "/tmp/cache" },
+    } });
+    api.getIncomingSync.mockResolvedValue({ devices: ["mac"], items: [], duplicate_candidates: 2 });
+    render(<DesktopApp />);
+    const trigger = await screen.findByRole("button", { name: /预览去重/ });
+    expect(api.syncCleanup).not.toHaveBeenCalled();
+    await user.click(trigger);
+    const modal = within(await screen.findByRole("dialog", { name: "清理重复副本" }));
+    await modal.findByText("windows / codex/sessions/a.jsonl.zst");
+    return { user, modal };
+  }
+
+  it("previews both paths, blocks filtered confirmation and requires explicit undo", async () => {
+    api.syncCleanup.mockResolvedValueOnce(preview)
+      .mockResolvedValueOnce({ removed: 1, undo: { revision: "published", count: 1 } })
+      .mockResolvedValueOnce({ restored: 1 });
+    const { user, modal } = await open();
+    expect(modal.getByText("mac / codex/sessions/a.jsonl")).toBeTruthy();
+    expect(modal.getByText("divergent.jsonl")).toBeTruthy();
+    expect(api.syncCleanup).toHaveBeenCalledTimes(1);
+    const remove = modal.getByRole("button", { name: "移除 1 份副本" });
+    await user.type(modal.getByRole("searchbox"), "mac");
+    expect(remove).toHaveProperty("disabled", true);
+    await user.clear(modal.getByRole("searchbox"));
+    await user.click(remove);
+    expect(api.syncCleanup).toHaveBeenLastCalledWith({ action: "apply", plan: "checked-tip" }, expect.any(Function));
+    await user.click(await modal.findByRole("button", { name: "撤销清理" }));
+    expect(api.syncCleanup).toHaveBeenCalledTimes(2);
+    await user.click(modal.getByRole("button", { name: "确认恢复副本" }));
+    expect(api.syncCleanup).toHaveBeenLastCalledWith({ action: "undo", revision: "published" }, expect.any(Function));
+    expect(await modal.findByText("已恢复 1 份副本。")).toBeTruthy();
+    expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+  });
+
+  it("discards a stale plan and only retries the preview", async () => {
+    api.syncCleanup.mockResolvedValueOnce(preview)
+      .mockRejectedValueOnce(new Error("The sync snapshot changed. Preview duplicates again."))
+      .mockResolvedValueOnce({ plan: "new", rows: [], skipped: [] });
+    const { user, modal } = await open();
+    await user.click(modal.getByRole("button", { name: "移除 1 份副本" }));
+    expect(await modal.findByText("同步快照已变化，请重新预览去重清单。")).toBeTruthy();
+    await user.click(modal.getByRole("button", { name: "重新预览" }));
+    expect(await modal.findByText("未找到可安全清理的副本")).toBeTruthy();
+    expect(api.syncCleanup).toHaveBeenLastCalledWith({ action: "preview" }, expect.any(Function));
+  });
+});
+
+it("requires a verified storage preview and device compatibility confirmation before migration", async () => {
+  const user = userEvent.setup();
+  const existing = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: { ...existing.config, enabled: true,
+    transport: { kind: "git", repo_url: "file:///tmp/fixture.git", branch: "main", local_clone: "/tmp/cache" } } });
+  api.getIncomingSync.mockResolvedValue({ devices: ["mac"], items: [], legacy_files: 4 });
+  api.syncCleanup.mockResolvedValueOnce({ plan: "checked-tip", count: 4, bytes: 1234, devices: { mac: 2, win: 2 } })
+    .mockResolvedValueOnce({ migrated: 4, undo: { revision: "after", count: 4 } })
+    .mockResolvedValueOnce({ restored: 4 });
+  render(<DesktopApp />);
+  await user.click(await screen.findByRole("button", { name: /预览存储升级/ }));
+  const modal = within(await screen.findByRole("dialog", { name: "升级 Git 存储" }));
+  const confirm = await modal.findByRole("button", { name: "确认升级存储" });
+  expect(confirm).toHaveProperty("disabled", true);
+  expect(api.syncCleanup).toHaveBeenCalledWith({ action: "preview_storage" }, expect.any(Function));
+  expect(modal.getByText("win")).toBeTruthy();
+  await user.click(modal.getByRole("checkbox"));
+  await user.click(confirm);
+  expect(api.syncCleanup).toHaveBeenLastCalledWith({ action: "migrate", plan: "checked-tip" }, expect.any(Function));
+  await user.click(await modal.findByRole("button", { name: "撤销升级" }));
+  expect(api.syncCleanup).toHaveBeenCalledTimes(2);
+  await user.click(modal.getByRole("button", { name: "恢复原存储格式" }));
+  expect(api.syncCleanup).toHaveBeenLastCalledWith({ action: "undo", revision: "after" }, expect.any(Function));
+  expect(await modal.findByText("已将 4 个文件恢复为升级前的存储格式。")).toBeTruthy();
 });

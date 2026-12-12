@@ -9,6 +9,10 @@ use std::{fs, path::Path};
 #[derive(Serialize, Default)]
 pub struct IncomingStatus {
     pub devices: Vec<String>,
+    pub duplicate_candidates: usize,
+    pub cleanup_undo: bool,
+    pub storage_undo: bool,
+    pub legacy_files: usize,
     pub items: Vec<IncomingItem>,
 }
 
@@ -34,7 +38,10 @@ pub fn inspect_incoming(
 
     let state = read_state(&state_path(&config_path(home)))?;
     let mut locals = None;
-    let inspect = |device: String, index: DeviceIndex| -> Result<(), String> {
+    let mut inspect = |device: String,
+                       index: DeviceIndex,
+                       aliases: &std::collections::BTreeMap<String, super::dedup::Alias>|
+     -> Result<(), String> {
         let bindings =
             workspaces::mappings(home, roots, &device, &index, config, &state, &mut locals)?;
         for (key, file) in index.files {
@@ -49,6 +56,7 @@ pub fn inspect_incoming(
                 &file.relative_path,
                 &bindings.paths,
             )?;
+            let path = super::paths::receive_path(path, &file);
             let exists = path.try_exists().map_err(|e| e.to_string())?;
             let applied = state.applied.get(&state_key);
             let pending = state.pending_receives.contains_key(&state_key)
@@ -65,6 +73,24 @@ pub fn inspect_incoming(
                 }
                 if applied == Some(&file.source_sha256)
                     && (exists || super::has_compressed_session(&file, &path))
+                {
+                    continue;
+                }
+                if exists
+                    && aliases.get(&state_key).is_some_and(|alias| {
+                        alias.equivalent
+                            && alias.hash == file.source_sha256
+                            && local_destination_path(
+                                roots,
+                                alias.source.agent,
+                                &alias.source.category,
+                                &alias.source.relative_path,
+                                &[],
+                            )
+                            .is_ok_and(|dest| dest == path)
+                            && destination_hash(&path).ok().flatten().as_ref()
+                                == Some(&alias.source.source_sha256)
+                    })
                 {
                     continue;
                 }
@@ -88,7 +114,46 @@ pub fn inspect_incoming(
         result.devices.push(device);
         Ok(())
     };
-    visit_peers(home, config, inspect)?;
+    if let SyncTransport::Git {
+        repo_url,
+        branch,
+        local_clone,
+    } = &config.transport
+    {
+        if let Some(tree) = transport::remote_tree(home, repo_url, branch, local_clone)? {
+            let own = sanitize_device_id(&config.device_id);
+            let mut seen = std::collections::BTreeMap::new();
+            let mut devices = tree.devices("")?;
+            devices.sort_by_key(|device| device != &own);
+            let mut aliases = std::collections::BTreeMap::new();
+            for device in devices {
+                let index = tree.index(&device)?;
+                result.legacy_files += index
+                    .files
+                    .values()
+                    .filter(|file| file.cas.is_none() && config.agents.contains(&file.agent))
+                    .count();
+                result.duplicate_candidates +=
+                    super::dedup::count_candidates(&index, config, &mut seen);
+                if device == own {
+                    for alias in index.deduplicated.into_values() {
+                        aliases.insert(format!("{}:{}", alias.device, alias.key), alias);
+                    }
+                } else {
+                    inspect(device, index, &aliases)?;
+                }
+            }
+            match super::dedup::undo_kind(home, config, &tree.revision) {
+                Some(true) => result.storage_undo = true,
+                Some(false) => result.cleanup_undo = true,
+                None => (),
+            }
+        }
+    } else {
+        visit_peers(home, config, |device, index| {
+            inspect(device, index, &Default::default())
+        })?;
+    }
     Ok(result)
 }
 

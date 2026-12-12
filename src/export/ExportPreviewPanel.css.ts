@@ -5,73 +5,16 @@ export const sidebarNav = style({
   flex: 1,
   minHeight: 0,
   overflowY: "auto",
-  padding: "10px 8px 12px",
+  padding: "10px 12px 12px",
   display: "flex",
   flexDirection: "column",
   gap: 2,
-});
-
-export const sidebarSectionLabel = style({
-  padding: "4px 8px 6px",
-  fontSize: 11,
-  fontWeight: 600,
-  color: theme.text.muted,
-});
-
-export const sidebarNavBtn = style({
-  width: "100%",
-  display: "flex",
-  alignItems: "center",
-  gap: 8,
-  padding: "7px 8px",
-  border: "none",
-  borderRadius: theme.radius.small,
-  background: "transparent",
-  color: theme.text.secondary,
-  fontSize: 12.5,
-  fontWeight: 500,
-  textAlign: "left",
-  cursor: "pointer",
-  selectors: {
-    "&:hover": {
-      background: theme.surface.hover,
-      color: theme.text.primary,
-    },
-    "&[data-active='true']": {
-      background: theme.surface.selected,
-      color: theme.text.primary,
-      fontWeight: 600,
-    },
-  },
 });
 
 export const sidebarNavCount = style({
   marginLeft: "auto",
   fontSize: 11.5,
   color: theme.text.muted,
-});
-
-export const mainPane = style({
-  flex: 1,
-  minWidth: 0,
-  minHeight: 0,
-  display: "flex",
-  flexDirection: "column",
-  background: theme.surface.canvas,
-});
-
-export const mainHeader = style({
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: 12,
-  padding: "16px 24px 14px",
-  borderBottom: `1px solid ${theme.border.subtle}`,
-  background: theme.surface.canvas,
-  flexShrink: 0,
-  "@media": {
-    [windowWidth.compact]: { padding: "14px 16px 12px" },
-  },
 });
 
 export const headerTitleGroup = style({
@@ -85,10 +28,10 @@ export const reviewBody = style({
   flex: 1,
   minHeight: 0,
   overflowY: "auto",
-  padding: "18px 24px 28px",
+  padding: "16px 20px 24px",
   display: "flex",
   flexDirection: "column",
-  gap: 18,
+  gap: 16,
   scrollbarWidth: "thin",
   "@media": {
     [windowWidth.compact]: { padding: "16px 16px 24px" },
@@ -395,12 +338,15 @@ export const remoteCardRow = style({
 
 export const remoteCardInfo = style({
   minWidth: 0,
-  flex: 1,
+  flex: "1 1 340px",
   display: "flex",
   flexDirection: "column",
   gap: 3,
 });
 
+export const remoteAddress = style({
+  minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+});
 export const remoteCardTitle = style({
   display: "inline-flex",
   alignItems: "center",
@@ -422,9 +368,12 @@ export const remoteCardSubtitle = style({
 export const remoteCardActions = style({
   display: "flex",
   alignItems: "center",
-  gap: 8,
-  flexShrink: 0,
+  gap: "var(--action-gap)",
+  marginInlineStart: "auto",
+  flexWrap: "wrap",
+  justifyContent: "flex-end",
 });
+globalStyle(`${remoteCardTitle} > svg`, { flexShrink: 0 });
 
 export const syncBadge = style({
   marginLeft: "auto",
@@ -463,14 +412,6 @@ export const sidebarSyncActive = style({
   fontSize: 11.5,
   fontWeight: 600,
   color: theme.accent.text,
-});
-
-globalStyle(`${headerTitleGroup} h1`, {
-  margin: 0,
-  fontSize: 16,
-  fontWeight: 600,
-  letterSpacing: "-0.015em",
-  color: theme.text.primary,
 });
 
 globalStyle(`${reviewGroupTitle} h3`, {

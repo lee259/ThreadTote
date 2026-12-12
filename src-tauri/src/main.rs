@@ -697,6 +697,31 @@ async fn get_auto_sync_status(
 }
 
 #[tauri::command]
+async fn sync_cleanup(
+    app: AppHandle,
+    request: auto_sync::dedup::Request,
+    progress: Option<tauri::ipc::JavaScriptChannelId>,
+    webview: tauri::Webview,
+) -> Result<Value, String> {
+    let progress = progress.map(|id| id.channel_on(webview));
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        auto_sync::dedup::execute_with_progress(
+            &home,
+            &auto_sync::load_config(&home)?,
+            request,
+            |done, total| {
+                if let Some(channel) = &progress {
+                    let _ = channel.send((done, total));
+                }
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn sync_workspaces(
     app: AppHandle,
     request: auto_sync::workspaces::Request,
@@ -869,6 +894,7 @@ fn main() {
             save_auto_sync_config,
             get_auto_sync_status,
             get_incoming_sync,
+            sync_cleanup,
             sync_workspaces,
             repair_git_cache,
             run_auto_sync,

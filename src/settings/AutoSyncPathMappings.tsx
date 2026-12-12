@@ -53,7 +53,6 @@ export function AutoSyncPathMappings({ disabled, mappings, onChange }: AutoSyncP
               />
               <div className={styles.actionRow}>
                 <Button
-                  size="compact-xs"
                   variant="subtle"
                   color="red"
                   disabled={disabled}
@@ -65,7 +64,7 @@ export function AutoSyncPathMappings({ disabled, mappings, onChange }: AutoSyncP
             </div>
           ))}
           <div className={styles.actionRow}>
-            <Button size="xs" variant="default" disabled={disabled} onClick={addRow}>
+            <Button variant="default" disabled={disabled} onClick={addRow}>
               {t("Add path mapping")}
             </Button>
           </div>

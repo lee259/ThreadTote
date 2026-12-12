@@ -68,7 +68,11 @@ pub(super) fn sync_git_command() -> Command {
     git
 }
 
-fn run_git_cancellable(dir: &Path, args: &[&str], cancel: &AtomicBool) -> Result<String, String> {
+pub(super) fn run_git_cancellable(
+    dir: &Path,
+    args: &[&str],
+    cancel: &AtomicBool,
+) -> Result<String, String> {
     run_git_progress(dir, args, cancel, &mut |_| {})
 }
 
@@ -283,7 +287,10 @@ fn prepare_with_progress(
     if run_git(local_clone, &["rev-parse", "--verify", "HEAD"]).is_ok() {
         let _ = run_git(local_clone, &["reset", "--hard", "HEAD"]);
     }
-    let _ = run_git(local_clone, &["clean", "-fd", "--", "devices"]);
+    let _ = run_git(
+        local_clone,
+        &["clean", "-fd", "--", "devices", super::cas::ROOT],
+    );
 
     // Only the selected branch's current tree is used by sync. Keep the
     // tracking refspec aligned so push updates the confirmed preview too.
@@ -358,7 +365,10 @@ fn prepare_with_progress(
             cancel,
             emit,
         )?;
-        let _ = run_git(local_clone, &["clean", "-fd", "--", "devices"]);
+        let _ = run_git(
+            local_clone,
+            &["clean", "-fd", "--", "devices", super::cas::ROOT],
+        );
     } else {
         // Start a new branch without inheriting a previously selected branch's files.
         run_git(
@@ -367,7 +377,10 @@ fn prepare_with_progress(
         )?;
         run_git(local_clone, &["update-ref", "-d", "HEAD"])?;
         run_git(local_clone, &["read-tree", "--empty"])?;
-        run_git(local_clone, &["clean", "-fd", "--", "devices"])?;
+        run_git(
+            local_clone,
+            &["clean", "-fd", "--", "devices", super::cas::ROOT],
+        )?;
     }
     Ok(())
 }
@@ -459,7 +472,10 @@ pub(super) fn commit_and_push_device(
             } else {
                 let _ = run_git(sync_root, &["update-ref", "-d", "HEAD"]);
                 let _ = run_git(sync_root, &["rm", "-rf", "--cached", "."]);
-                let _ = run_git(sync_root, &["clean", "-fd", "--", "devices"]);
+                let _ = run_git(
+                    sync_root,
+                    &["clean", "-fd", "--", "devices", super::cas::ROOT],
+                );
             }
             return Err(err);
         }
@@ -554,7 +570,7 @@ pub fn test_connection(
 // A preview must never reset, clean or check out the working mirror.
 pub(super) struct RemoteTree {
     root: PathBuf,
-    revision: String,
+    pub(super) revision: String,
     _temporary: Option<tempfile::TempDir>,
 }
 
@@ -698,7 +714,7 @@ pub(super) fn remote_tree(
     }
     Ok(Some(RemoteTree {
         root: temp.path().join("snapshot"),
-        revision: "HEAD".into(),
+        revision: run_git(&temp.path().join("snapshot"), &["rev-parse", "HEAD"])?,
         _temporary: Some(temp),
     }))
 }

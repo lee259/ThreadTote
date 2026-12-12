@@ -182,6 +182,7 @@ impl Receiver<'_> {
             &file.relative_path,
             mappings,
         )?;
+        let destination = super::paths::receive_path(destination, file);
         let exists = destination.try_exists().map_err(|error| {
             format!(
                 "Could not inspect local file {}: {error}",
@@ -280,7 +281,8 @@ impl Receiver<'_> {
             None
         };
         let incoming =
-            ReceivedContents::prepare(bytes, &file.category, &file.relative_path, mappings)?;
+            ReceivedContents::prepare(bytes, &file.category, &file.relative_path, mappings)?
+                .for_destination(file, &destination)?;
 
         if let Some(pending) = self.state.pending_receives.get(&state_key) {
             if sha256_hex(&incoming.local_bytes) != pending.intended_hash {
@@ -349,7 +351,7 @@ impl Receiver<'_> {
         let local_session = incoming
             .session
             .as_ref()
-            .and_then(|_| decode_session_bytes(&file.relative_path, &local));
+            .and_then(|_| decode_session_bytes(&destination.to_string_lossy(), &local));
         let sessions = local_session.as_deref().zip(incoming.session.as_deref());
         // Retain the local session if it already contains all the remote turns.
         if sessions.is_some_and(|(local, remote)| local.starts_with(remote)) {
@@ -490,6 +492,20 @@ pub(super) struct ReceivedContents {
 }
 
 impl ReceivedContents {
+    fn for_destination(mut self, file: &SyncFileEntry, path: &Path) -> Result<Self, String> {
+        let local = path.to_string_lossy();
+        if file.category == "sessions"
+            && file.relative_path.ends_with(".zst") != local.ends_with(".zst")
+        {
+            let text = self
+                .session
+                .as_deref()
+                .ok_or("Could not decode the received session.")?;
+            self.local_bytes = encode_session_bytes(&local, text)?;
+        }
+        Ok(self)
+    }
+
     pub(super) fn prepare(
         bytes: Vec<u8>,
         category: &str,
@@ -614,6 +630,7 @@ pub fn resolve_conflict(
     )?;
     let mappings = bindings.paths;
     let dest_path = local_destination_path(&roots, agent, category, relative_path, &mappings)?;
+    let dest_path = super::paths::receive_path(dest_path, entry);
     let state_key = format!("{remote_device_id}:{key}");
 
     let mut backup_path = None;
@@ -622,7 +639,8 @@ pub fn resolve_conflict(
         let plain_bytes =
             mirror_file::read(&remote_device_dir, entry, config, &AtomicBool::new(false))?
                 .ok_or_else(|| format!("Could not read remote file {}.", entry.relative_path))?;
-        let incoming = ReceivedContents::prepare(plain_bytes, category, relative_path, &mappings)?;
+        let incoming = ReceivedContents::prepare(plain_bytes, category, relative_path, &mappings)?
+            .for_destination(entry, &dest_path)?;
         let bytes_to_write = incoming.local_bytes;
         if dest_path.is_file() {
             let backup_dir =

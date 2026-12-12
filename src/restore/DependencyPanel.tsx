@@ -59,7 +59,7 @@ export function DependencyPanel({ agent, checklist, check, onCheck, disabled }: 
               : t("Use the isolated Codex home to reinstall plugins, reconnect MCP, and review hooks.")}
           </p>
         </div>
-        {onCheck && <Button size="xs" variant="default" disabled={disabled} onClick={onCheck}>{t("Check destination configuration")}</Button>}
+        {onCheck && <Button variant="default" disabled={disabled} onClick={onCheck}>{t("Check destination configuration")}</Button>}
       </div>
       {entries.length ? <ul className="mono-file-list restore-file-scroll">
         {entries.map(({ entry, status }) => {
@@ -74,7 +74,6 @@ export function DependencyPanel({ agent, checklist, check, onCheck, disabled }: 
                   <CopyButton value={command}>
                     {({ copied, copy }) => (
                       <Button
-                        size="compact-xs"
                         variant="subtle"
                         color="gray"
                         leftSection={copied ? <IconCheck size={12} /> : <IconCopy size={12} />}

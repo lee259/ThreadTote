@@ -1,4 +1,12 @@
 export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
+  "Storage upgrade requires the matching encryption key pair.": "升级加密存储需要使用原来的配对公钥和私钥。",
+  "Shared sync object failed verification.": "共享同步对象校验失败，请检查同步目标后重试。",
+  "The storage upgrade preview is stale. Preview again.": "仓库内容或同步设置已变化，请重新预览存储升级。",
+  "The sync snapshot changed. Preview duplicates again.": "同步快照已变化，请重新预览去重清单。",
+  "The duplicate cleanup could not verify the sync index.": "无法验证同步索引，已停止清理。",
+  "The sync branch changed. Undo is no longer available.": "同步分支已变化，无法直接撤销。",
+  "Duplicate cleanup requires a Git sync destination.": "重复副本清理仅适用于 Git 同步仓库。",
+  "Sync the source device first.": "请先在来源设备同步。",
   "Choose a folder outside Git metadata and the sync destination.": "请选择 Git 元数据目录和同步目录以外的文件夹。",
   "Workspace metadata failed verification.": "工作区信息校验失败。",
   "Invalid workspace device.": "工作区来源设备无效。",

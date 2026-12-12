@@ -77,3 +77,10 @@ export const ready = style({
   display: "grid", justifyItems: "center", gap: 10, textAlign: "center", padding: "clamp(32px, 10vh, 88px) 16px",
 });
 export const peers = style({ overflowWrap: "anywhere", fontSize: 12, color: theme.text.secondary });
+
+export const cleanup = style([action, {
+  display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto auto",
+  marginTop: 10, padding: "8px 12px", textAlign: "left", width: "100%",
+  background: theme.accent.surface, color: theme.accent.text, fontSize: 12,
+  selectors: { "&:not(:disabled):hover": { background: theme.surface.selected } },
+}]);

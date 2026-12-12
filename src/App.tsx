@@ -49,6 +49,8 @@ export function App() {
   const [view, setView] = useState<View>("export");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
+  const [pushAfterSetup, setPushAfterSetup] = useState(false);
+  const settingsOpener = useRef<HTMLElement | null>(null);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const [dialog, setDialog] = useState<"settings-keys" | "receiving-keys">();
   const update = useDesktopUpdate();
@@ -119,6 +121,7 @@ export function App() {
   });
 
   const exportViewProps = useExportFlow({
+    onConfigureRemote: push => openSettings("auto-sync", push),
     disabled,
     work,
     onEmpty: () => setView(previous => previous === "export" ? "restore" : previous),
@@ -402,7 +405,9 @@ export function App() {
     clearNotice();
   }
 
-  function openSettings(section: SettingsSection = "general") {
+  function openSettings(section: SettingsSection = "general", push = false) {
+    settingsOpener.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+    setPushAfterSetup(push);
     setSettingsSection(section);
     setSettingsOpen(true);
     setDialog(undefined);
@@ -410,7 +415,10 @@ export function App() {
 
   function closeSettings() {
     setSettingsOpen(false);
-    window.setTimeout(() => settingsButtonRef.current?.focus(), 0);
+    const opener = settingsOpener.current;
+    window.setTimeout(() => {
+      (opener?.isConnected && !opener.matches(":disabled") ? opener : settingsButtonRef.current)?.focus({ preventScroll: true });
+    }, 0);
   }
 
   const migrationControls = {
@@ -600,7 +608,14 @@ export function App() {
           onClose={closeSettings}
           onLanguageChange={clearNotice}
           onOpenKeys={() => setDialog("settings-keys")}
-          onAutoSyncConfigChange={autoSync.refreshConfig}
+          onAutoSyncConfigChange={config => {
+            autoSync.refreshConfig();
+            exportViewProps.refreshDestination(config);
+          }}
+          onPushSelection={pushAfterSetup && view === "export" ? () => {
+            closeSettings();
+            exportViewProps.pushPreview();
+          } : undefined}
           disabled={disabled}
           version={update.state.phase === "ready" && update.state.status && "current_version" in update.state.status ? update.state.status.current_version : undefined}
           updates={<UpdateControls disabled={disabled} work={work} update={update} />}

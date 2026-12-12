@@ -241,11 +241,11 @@ export function AutoSyncAdvanced({
                 </span>
               </div>
               <div className={styles.actionRow}>
-                <Button size="xs" variant="default" disabled={disabled} onClick={onInstallScheduler}>
+                <Button variant="default" disabled={disabled} onClick={onInstallScheduler}>
                   {scheduler.installed ? t("Update task") : t("Install task")}
                 </Button>
                 {scheduler.installed && (
-                  <Button size="xs" variant="subtle" color="red" disabled={disabled} onClick={onUninstallScheduler}>
+                  <Button variant="subtle" color="red" disabled={disabled} onClick={onUninstallScheduler}>
                     {t("Remove")}
                   </Button>
                 )}
@@ -284,7 +284,6 @@ export function AutoSyncAdvanced({
                 }}
               />
               <Button
-                size="xs"
                 variant="default"
                 disabled={disabled}
                 onClick={() => void desktop.pick("identity").then(path => {
@@ -326,10 +325,10 @@ export function AutoSyncAdvanced({
               />
             </div>
             <div className={styles.actionRow}>
-              <Button size="xs" variant="default" disabled={disabled} onClick={onInstallCodexHook}>
+              <Button variant="default" disabled={disabled} onClick={onInstallCodexHook}>
                 {t("Install Codex auto-push hook")}
               </Button>
-              <Button size="xs" variant="default" disabled={disabled} onClick={onInstallClaudeHook}>
+              <Button variant="default" disabled={disabled} onClick={onInstallClaudeHook}>
                 {t("Install Claude Code auto-push hook")}
               </Button>
             </div>

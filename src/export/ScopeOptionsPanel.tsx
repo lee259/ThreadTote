@@ -57,7 +57,7 @@ export function ScopeOptionsPanel({
                 <img className={styles.agentLogo} width={16} height={16} src={agentLogos[scope.agent]} alt="" />
                 <h3 className={styles.optionsTitle}>{name}</h3>
               </span>
-              <Button size="compact-xs" variant="subtle" color="gray" disabled={disabled} onClick={() => onPickProject(scope.agent)}>
+              <Button variant="subtle" color="gray" disabled={disabled} onClick={() => onPickProject(scope.agent)}>
                 {primaryProject ? t("Add Git project") : t("Choose project")}
               </Button>
             </div>
@@ -99,7 +99,7 @@ export function ScopeOptionsPanel({
                             <strong>{pathName(path)}</strong>
                             <span className={`${styles.itemSubpath} mono`} title={path}>{path}</span>
                           </div>
-                          <Button size="compact-xs" variant="subtle" color="gray" disabled={disabled}
+                          <Button variant="subtle" color="gray" disabled={disabled}
                             aria-label={t("Remove {0}", path)} onClick={() => onRemoveProject(path, scope.agent)}>
                             {t("Remove")}
                           </Button>
@@ -113,7 +113,7 @@ export function ScopeOptionsPanel({
               <div className={styles.optionsDivider}>
                 <div className={styles.optionsSubhead}>
                   <span>{t("Knowledge files")}</span>
-                  <Button size="compact-xs" variant="subtle" color="gray" disabled={disabled} onClick={() => onPickKnowledge(scope.agent)}>
+                  <Button variant="subtle" color="gray" disabled={disabled} onClick={() => onPickKnowledge(scope.agent)}>
                     {t("Add knowledge file")}
                   </Button>
                 </div>
@@ -122,7 +122,7 @@ export function ScopeOptionsPanel({
                     {scope.knowledge.map(path => (
                       <li key={path} className={styles.optionsListItem}>
                         <span className={`${styles.itemSubpath} mono`} title={path}>{path}</span>
-                        <Button size="compact-xs" variant="subtle" color="gray" disabled={disabled}
+                        <Button variant="subtle" color="gray" disabled={disabled}
                           aria-label={t("Remove {0}", path)} onClick={() => onRemoveKnowledge(path, scope.agent)}>
                           {t("Remove")}
                         </Button>

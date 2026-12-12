@@ -175,7 +175,7 @@ export function RestoreView({
                 )}
               </div>
               {restored && (
-                <Button size="xs" variant="subtle" color="gray" disabled={disabled} onClick={onBackToCombined ?? onRestoreAnother}>
+                <Button variant="subtle" color="gray" disabled={disabled} onClick={onBackToCombined ?? onRestoreAnother}>
                   {onBackToCombined ? t("Back to combined restore") : t("Restore another bundle")}
                 </Button>
               )}
@@ -341,7 +341,7 @@ export function RestoreView({
                     <section key={workspace.destination} className="verify-panel">
                       <div className={styles.verifyPanelHead}>
                         <div><h3>{pathName(workspace.source)}</h3><p className="view-subtitle item-preview-path">{workspace.destination}</p></div>
-                        <Button size="xs" variant="default" disabled={disabled} onClick={() => onOpenProject(index + 1)}>{t("Open project")}</Button>
+                        <Button variant="default" disabled={disabled} onClick={() => onOpenProject(index + 1)}>{t("Open project")}</Button>
                       </div>
                     </section>
                   ))}
@@ -360,7 +360,7 @@ export function RestoreView({
                         </div>
                         <div className={styles.verifyPanelActions}>
                           {restored.project_directory && (
-                            <Button size="xs" variant="default" disabled={disabled} onClick={() => onOpenProject()}>{t("Open project")}</Button>
+                            <Button variant="default" disabled={disabled} onClick={() => onOpenProject()}>{t("Open project")}</Button>
                           )}
                           {restored.continue_command && (
                             <CopyCommand command={restored.continue_command} label={t("Copy launch command")} />
@@ -379,7 +379,7 @@ export function RestoreView({
       {(!restored || needsVerification) && (
         <WorkbenchFooter>
               {restorePreview
-                ? <Button size="compact-sm" variant="subtle" disabled={disabled} onClick={onReset}>{t("Edit restore settings")}</Button>
+                ? <Button variant="subtle" disabled={disabled} onClick={onReset}>{t("Edit restore settings")}</Button>
                 : <span className={stage.metadata}>{needsVerification
                   ? t("Verify the restored sessions to get resume commands.")
                   : !paths.bundle ? ""

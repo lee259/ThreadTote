@@ -35,7 +35,7 @@ export function HistoryPanel({ history, error, rollback, onHistory, onRollback, 
       <div className="stage-body">
         <div className="stage-header-row">
           <div className="stage-title-group"><h2>{t("Restore history")}</h2></div>
-          <Button size="xs" variant="default" disabled={disabled} onClick={onHistory}>{t(history ? "Refresh history" : "Show history")}</Button>
+          <Button variant="default" disabled={disabled} onClick={onHistory}>{t(history ? "Refresh history" : "Show history")}</Button>
         </div>
         {error && <p className={styles.syncChangeError} role="alert">{error}</p>}
         {history?.restored_at && <p className="view-subtitle">{t("Initial restore: {0}", new Date(history.restored_at * 1000).toLocaleString(language))}</p>}
@@ -46,7 +46,7 @@ export function HistoryPanel({ history, error, rollback, onHistory, onRollback, 
                 <strong>{new Date(item.timestamp * 1000).toLocaleString(language)}</strong>
                 <div className="view-subtitle">{t("Files in operation: {0}", item.changes)} · {t("Can roll back: {0}", item.recoverable)}{Boolean(item.rolled_back) && ` · ${t("At previous state: {0}", item.rolled_back)}`}</div>
               </div>
-              {item.recoverable > 0 && <Button size="xs" variant="default" disabled={disabled}
+              {item.recoverable > 0 && <Button variant="default" disabled={disabled}
                 onClick={() => onRollback(item.id)}>{t("Preview sync rollback")}</Button>}
             </li>
           ))}
@@ -59,7 +59,7 @@ export function HistoryPanel({ history, error, rollback, onHistory, onRollback, 
                   ? t("Sync rollback result · {0}", rollbackLabel ?? "")
                   : t("Sync rollback preview · {0}", rollbackLabel ?? "")}
               </h3>
-              <Button size="compact-xs" variant="subtle" color="gray" disabled={disabled} onClick={onCancelRollback}>
+              <Button variant="subtle" color="gray" disabled={disabled} onClick={onCancelRollback}>
                 {t("Close")}
               </Button>
             </div>
@@ -81,10 +81,10 @@ export function HistoryPanel({ history, error, rollback, onHistory, onRollback, 
             {rollback.errors.map(error => <p key={error.id} role="alert">{error.id} · {errorText(error.reason)}</p>)}
             {canConfirmRollback && (
               <div className="stage-footer-actions">
-                <Button size="xs" variant="subtle" disabled={disabled} onClick={onCancelRollback}>
+                <Button variant="subtle" disabled={disabled} onClick={onCancelRollback}>
                   {t("Cancel")}
                 </Button>
-                <Button size="xs" disabled={disabled} onClick={() => onRollback(rollback.operation_id, rollback.plan_id)}>
+                <Button disabled={disabled} onClick={() => onRollback(rollback.operation_id, rollback.plan_id)}>
                   {t("Confirm sync rollback")}
                 </Button>
               </div>

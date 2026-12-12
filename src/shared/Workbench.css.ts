@@ -33,7 +33,7 @@ export const footerContent = style({
 export const footerActions = style({
   display: "flex",
   alignItems: "center",
-  gap: 8,
+  gap: "var(--action-gap)",
   flexWrap: "wrap",
   marginLeft: "auto",
 });
@@ -51,7 +51,7 @@ export const navButton = style({
   alignItems: "center",
   gap: 7,
   width: "100%",
-  minHeight: 29,
+  minHeight: "var(--control-height)",
   padding: "4px 8px",
   border: 0,
   borderRadius: theme.radius.small,

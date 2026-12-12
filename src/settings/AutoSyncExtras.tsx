@@ -38,7 +38,6 @@ export function AutoSyncExtras({
                 </div>
                 <div className={styles.actionRow}>
                   <Button
-                    size="compact-xs"
                     variant="default"
                     disabled={disabled}
                     onClick={() => onResolveConflict(conflict, "keep_local")}
@@ -46,7 +45,6 @@ export function AutoSyncExtras({
                     {t(conflict.local_missing ? "Keep deleted" : "Keep local")}
                   </Button>
                   <Button
-                    size="compact-xs"
                     variant="subtle"
                     color="orange"
                     disabled={disabled}

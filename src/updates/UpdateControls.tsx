@@ -82,7 +82,6 @@ export function UpdateControls({ disabled, work, update }: {
       <div className={styles.actions}>
         {state.phase === "restart_required" ? (
           <Button
-            size="xs"
             variant="filled"
             disabled={disabled}
             onClick={() => void work(t("Restarting ThreadTote…"), restart)}
@@ -92,7 +91,6 @@ export function UpdateControls({ disabled, work, update }: {
         ) : offer ? (
           <>
             <Button
-              size="xs"
               variant="filled"
               aria-label={t("Install update")}
               disabled={disabled}
@@ -101,7 +99,6 @@ export function UpdateControls({ disabled, work, update }: {
               {t("Update")}
             </Button>
             <ActionIcon
-              size="sm"
               variant="subtle"
               color="gray"
               aria-label={checkLabel}
@@ -114,7 +111,6 @@ export function UpdateControls({ disabled, work, update }: {
           </>
         ) : (
           <Button
-            size="xs"
             variant="default"
             leftSection={<IconRefresh size={13} />}
             disabled={disabled || state.phase === "checking" ||

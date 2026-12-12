@@ -248,6 +248,16 @@ fn projects(index: &DeviceIndex, config: &AutoSyncConfig) -> Result<Vec<Project>
     Ok(list)
 }
 
+pub(super) fn linked_sessions(
+    index: &DeviceIndex,
+    config: &AutoSyncConfig,
+) -> Result<BTreeSet<String>, String> {
+    Ok(projects(index, config)?
+        .into_iter()
+        .flat_map(|p| p.sessions)
+        .collect())
+}
+
 pub(super) fn update_catalog(
     index: &mut DeviceIndex,
     mut list: Vec<Project>,

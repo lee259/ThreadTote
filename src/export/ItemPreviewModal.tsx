@@ -146,7 +146,6 @@ function TextPreviewBody({
           <span className={styles.noticeText}>{t("Showing the start of the file.")}</span>
           {canLoadMoreText && onLoadMore && (
             <Button
-              size="compact-xs"
               variant="default"
               disabled={loadingMore}
               onClick={() => onLoadMore(Math.min(1024 * 1024, Math.max(256 * 1024, currentBytes * 4)))}
@@ -368,7 +367,6 @@ export function ItemPreviewContent({ preview, included, onLoadMore, onToggleIncl
         <div className={styles.footerGroup}>
           {contentText && (
             <Button
-              size="xs"
               variant="default"
               leftSection={copiedKey === "content" ? <IconCheck size={13} /> : <IconCopy size={13} />}
               onClick={() => void copyText("content", contentText)}
@@ -381,7 +379,6 @@ export function ItemPreviewContent({ preview, included, onLoadMore, onToggleIncl
             </Button>
           )}
           <Button
-            size="xs"
             variant="subtle"
             color="gray"
             leftSection={copiedKey === "path" ? <IconCheck size={13} /> : <IconCopy size={13} />}
@@ -393,14 +390,13 @@ export function ItemPreviewContent({ preview, included, onLoadMore, onToggleIncl
         <div className={styles.footerGroup}>
           {onToggleInclude && included !== undefined && (
             <Button
-              size="xs"
               variant={included ? "default" : "filled"}
               onClick={onToggleInclude}
             >
               {included ? t("Remove from bundle") : t("Include in bundle")}
             </Button>
           )}
-          {onClose && <Button size="xs" variant="default" onClick={onClose}>{t("Close")}</Button>}
+          {onClose && <Button variant="default" onClick={onClose}>{t("Close")}</Button>}
         </div>
       </div>
     </div>

@@ -88,7 +88,10 @@ pub(super) fn remap_path_string(value: &str, mappings: &[(String, String)]) -> O
     None
 }
 
-fn remap_claude_relative_path(relative_path: &str, mappings: &[(String, String)]) -> String {
+pub(super) fn remap_claude_relative_path(
+    relative_path: &str,
+    mappings: &[(String, String)],
+) -> String {
     if mappings.is_empty() {
         return relative_path.to_owned();
     }
@@ -212,6 +215,59 @@ pub(super) fn remap_session_jsonl(
     }
 }
 
+// Compare the original serialization. Only rewrite unambiguous path literals in
+// agent metadata. In particular, never normalize a path mentioned in a message.
+pub(super) fn normalize_session(bytes: &[u8], home: Option<&str>) -> Result<Vec<u8>, String> {
+    const INVALID: &str = "Session paths cannot be normalized safely.";
+    let Some(home) = home.map(trim_trailing_separator).filter(|h| !h.is_empty()) else {
+        return Ok(bytes.to_vec());
+    };
+    if home == "/"
+        || std::str::from_utf8(bytes)
+            .map_err(|_| INVALID)?
+            .contains("/ThreadToteHome")
+    {
+        return Err(INVALID.into());
+    }
+    let paths = [(home, "/ThreadToteHome".to_owned())];
+    let mut out = String::new();
+    for line in std::str::from_utf8(bytes)
+        .map_err(|_| INVALID)?
+        .split_inclusive('\n')
+    {
+        let mut normalized = line.to_owned();
+        if line.contains("cwd") || line.contains("project") || line.contains("work") {
+            let record: Value = serde_json::from_str(line).map_err(|_| INVALID)?;
+            for object in [Some(&record), record.get("payload")].into_iter().flatten() {
+                for key in [
+                    "cwd",
+                    "projectPath",
+                    "project_path",
+                    "workdir",
+                    "workspaceRoot",
+                    "workspace_root",
+                ] {
+                    let Some(old) = object.get(key).and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let Some(new) = remap_path_string(old, &paths) else {
+                        continue;
+                    };
+                    let from = serde_json::json!(old).to_string();
+                    if line.matches(&from).count() == 1
+                        && line.matches(&serde_json::json!(key).to_string()).count() == 1
+                    {
+                        normalized =
+                            normalized.replacen(&from, &serde_json::json!(new).to_string(), 1);
+                    }
+                }
+            }
+        }
+        out.push_str(&normalized);
+    }
+    Ok(out.into_bytes())
+}
+
 pub(super) fn decode_session_bytes(relative_path: &str, bytes: &[u8]) -> Option<Vec<u8>> {
     if relative_path.ends_with(".zst") {
         zstd::stream::decode_all(bytes).ok()
@@ -226,6 +282,30 @@ pub(super) fn encode_session_bytes(relative_path: &str, plain: &[u8]) -> Result<
             .map_err(|error| format!("Could not compress zstd session: {error}"))
     } else {
         Ok(plain.to_vec())
+    }
+}
+
+/// The remote session may have a different storage format after cleanup.
+/// Never create a second transcript or follow a symlink to an alternate file.
+pub(super) fn receive_path(path: PathBuf, file: &super::SyncFileEntry) -> PathBuf {
+    if file.agent != Agent::Codex
+        || file.category != "sessions"
+        || !std::fs::symlink_metadata(&path)
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return path;
+    }
+    let other = if file.relative_path.ends_with(".jsonl.zst") {
+        path.with_extension("")
+    } else if file.relative_path.ends_with(".jsonl") {
+        path.with_extension("jsonl.zst")
+    } else {
+        return path;
+    };
+    if std::fs::symlink_metadata(&other).is_ok_and(|meta| meta.is_file()) {
+        other
+    } else {
+        path
     }
 }
 

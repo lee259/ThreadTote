@@ -19,7 +19,7 @@ export function SyncPullIssues({ issues }: { issues: SyncPullIssue[] }) {
       <div key={index}>
         <code>{issue.device_id}{issue.relative_path ? ` · ${issue.relative_path}` : ""}</code> · {errorText(issue.reason)}
       </div>)}
-    {issues.length > limit && <Button size="compact-xs" variant="subtle" onClick={() => setLimit(n => n + 50)}>
+    {issues.length > limit && <Button variant="subtle" onClick={() => setLimit(n => n + 50)}>
       {t("Show more files")}
     </Button>}
   </>;

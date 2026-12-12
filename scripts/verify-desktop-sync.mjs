@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -151,14 +152,29 @@ export async function verifyInstalledSync({ call, evaluate, waitFor }, root) {
   await waitForText("No files pending sync.");
   const paths = git(root, ...remote, "diff", "--name-only", "--no-renames", baseline, "main").split("\n");
   const destination = `devices/${device}`;
-  const expected = [`${destination}/index.json`];
+  const manifestPath = `${destination}/index.json`;
+  const manifestAt = revision => JSON.parse(git(root, ...remote, "show", `${revision}:${manifestPath}`));
+  const previous = manifestAt(baseline);
+  const manifest = manifestAt("main");
+  assert.equal(manifest.format_version, 2);
+  const session = number => `claude/sessions/${relativeSession(number)}`;
+  assert.deepEqual(manifest.files[session(1)], previous.files[session(1)]);
+  const objectPath = oid => `threadtote-objects/v1/${oid.slice(0, 2)}/${oid.slice(2)}`;
+  const objects = index => new Set(Object.values(index.files).flatMap(file => file.cas.parts.map(part => objectPath(part.oid))));
+  const beforeObjects = objects(previous);
+  const afterObjects = objects(manifest);
+  const expected = [manifestPath, ...[...afterObjects].filter(path => !beforeObjects.has(path)),
+    ...[...beforeObjects].filter(path => !afterObjects.has(path))];
+  assert.deepEqual(paths.sort(), expected.sort(), "Only changed objects and the device manifest should change");
   for (let number = 2; number <= lastSession; number++) {
-    expected.push(`${destination}/claude/sessions/${relativeSession(number)}`);
+    const entry = manifest.files[session(number)];
+    assert.equal(entry.cas.parts.length, 1);
+    const { oid } = entry.cas.parts[0];
+    const content = execFileSync("git", [...remote, "show", `main:${objectPath(oid)}`], { cwd: root });
+    assert.equal(createHash("sha256").update(content).digest("hex"), oid);
+    assert.ok(content.includes(number === 2 ? "This turn is new" : `Synthetic pending session ${number}`));
   }
-  assert.deepEqual(paths.sort(), expected.sort(), "The push must include only the modified and newly added sessions");
-  assert.match(git(root, ...remote, "show", `main:${destination}/claude/sessions/${relativeSession(2)}`), /This turn is new/);
 
-  const manifest = JSON.parse(git(root, ...remote, "show", `main:${destination}/index.json`));
   const projects = JSON.parse(Buffer.from(manifest.workspaces.data, "base64").toString("utf8"));
   assert.equal(projects.length, 1);
   assert.equal(projects[0].sessions.length, lastSession);
@@ -166,9 +182,8 @@ export async function verifyInstalledSync({ call, evaluate, waitFor }, root) {
   assert.equal(projects[0].head, git(root, "-C", "workspace", "rev-parse", "HEAD"));
   assert.equal(manifest.changes, undefined, "Normal sync must not include uncommitted changes");
   await click("Git workspaces");
-  await waitForText("This device (1)", dialog);
-  await click("Close", dialog);
-  await waitFor("the workspace dialog to close", () => evaluate(dialog => !document.querySelector(dialog), dialog));
+  await waitForText("This device (1)", 'section[aria-label="Git workspaces"]');
+  assert.equal(await evaluate(dialog => document.querySelectorAll(dialog).length, dialog), 0);
 
   await click("Sync history");
   await waitFor("the incremental push to appear in history as manual", () =>
@@ -176,6 +191,6 @@ export async function verifyInstalledSync({ call, evaluate, waitFor }, root) {
       const labels = [...document.querySelectorAll(`${dialog} span`)];
       return labels.some(label => label.textContent === "Sent 24 new, 1 updated, 0 removed · Received 0 new, 0 updated"
         && label.parentElement.innerText.includes("Manual sync"));
-    }, dialog));
+    }, 'section[aria-label="Sync history"]'));
   console.log("Installed sync: preview returned to the original row, only changed files reached Git, and history showed Manual sync");
 }

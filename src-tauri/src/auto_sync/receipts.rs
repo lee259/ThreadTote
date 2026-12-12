@@ -54,11 +54,14 @@ impl Receipts {
         roots: &Roots,
         config: &AutoSyncConfig,
         state: &mut LocalSyncState,
+        previous: &super::DeviceIndex,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
         let mut result = Self::default();
         if !config.has_destination()
-            || (state.applied.is_empty() && state.pending_receives.is_empty())
+            || (state.applied.is_empty()
+                && state.pending_receives.is_empty()
+                && previous.deduplicated.is_empty())
         {
             return Ok(result);
         }
@@ -78,6 +81,21 @@ impl Receipts {
             .recipient
             .as_deref()
             .is_some_and(|s| !s.trim().is_empty());
+        // Cleanup records travel with the losing device index. They work even
+        // on installations with no local receipt history.
+        let mut aliases = BTreeMap::<&str, Vec<_>>::new();
+        for (key, alias) in &previous.deduplicated {
+            if !previous.files.contains_key(key)
+                && alias.source.encrypted == encrypted
+                && super::logical_key(
+                    alias.source.agent,
+                    &alias.source.category,
+                    &alias.source.relative_path,
+                ) == *key
+            {
+                aliases.entry(&alias.device).or_default().push(alias);
+            }
+        }
         let Ok(entries) = fs::read_dir(&devices) else {
             return Ok(result);
         };
@@ -87,6 +105,37 @@ impl Receipts {
                 continue;
             }
             let index = device_index(&devices, &device);
+            if let Some(records) = aliases.get(device.as_str()) {
+                for alias in records {
+                    let Some(kept) = index.files.get(&alias.key) else {
+                        continue;
+                    };
+                    // The keeper may have advanced since cleanup. Do not push
+                    // the previously verified base back ahead of the next pull.
+                    if kept.agent != alias.source.agent
+                        || kept.category != alias.source.category
+                        || kept.encrypted != encrypted
+                        || !mirror_file::exists(&entry.path(), kept)
+                    {
+                        continue;
+                    }
+                    let file = &alias.source;
+                    if let Ok(destination) = local_destination_path(
+                        roots,
+                        file.agent,
+                        &file.category,
+                        &file.relative_path,
+                        &[],
+                    ) {
+                        result.insert(Receipt {
+                            destination,
+                            transport: transport.clone(),
+                            hash: file.source_sha256.clone(),
+                            plain: alias.plain.clone(),
+                        });
+                    }
+                }
+            }
             let mut mappings = None;
             for (key, file) in &index.files {
                 if cancel.load(Ordering::Relaxed) {

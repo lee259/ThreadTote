@@ -27,7 +27,7 @@ export function ReferenceList({ references, onRelink, disabled }: {
               <p className="view-subtitle item-preview-path">{item.target || (item.status === "archive_only" ? t("Archive-only session") : t("Source file needs a link"))}</p>
             </div>
             {onRelink && item.status !== "archive_only" ? (
-              <Button size="xs" variant="default" disabled={disabled} onClick={() => onRelink(item.source)}>{t("Relink file")}</Button>
+              <Button variant="default" disabled={disabled} onClick={() => onRelink(item.source)}>{t("Relink file")}</Button>
             ) : item.target ? (
               <CopyCommand command={item.target} label={t("Copy file path")} />
             ) : null}
@@ -87,8 +87,8 @@ export function ConfigurationPanel({ files, plan, onPlan, disabled }: {
           <p className="view-subtitle">{t("Review configuration before activating it in the isolated agent profile. Existing files are kept.")}</p>
         </div>
         <div className={styles.verifyPanelActions}>
-          <Button size="xs" variant="default" disabled={disabled} onClick={() => onPlan("activate")}>{t("Preview activation")}</Button>
-          <Button size="xs" variant="default" disabled={disabled} onClick={() => onPlan("rollback")}>{t("Preview rollback")}</Button>
+          <Button variant="default" disabled={disabled} onClick={() => onPlan("activate")}>{t("Preview activation")}</Button>
+          <Button variant="default" disabled={disabled} onClick={() => onPlan("rollback")}>{t("Preview rollback")}</Button>
         </div>
       </div>
       {plan && (
@@ -110,7 +110,7 @@ export function ConfigurationPanel({ files, plan, onPlan, disabled }: {
               </li>
             ))}
           </ul>
-          {changeable && <Button size="xs" disabled={disabled} onClick={() => onPlan(plan.action, plan.plan_id)}>
+          {changeable && <Button disabled={disabled} onClick={() => onPlan(plan.action, plan.plan_id)}>
             {plan.action === "activate" ? t("Confirm activation") : t("Confirm rollback")}
           </Button>}
         </>

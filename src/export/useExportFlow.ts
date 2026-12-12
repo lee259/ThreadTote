@@ -90,11 +90,12 @@ function scopeFor(inventory: Inventory, draft: Draft) {
 }
 
 export function useExportFlow({
-  disabled, work, onEmpty, notify,
+  disabled, work, onEmpty, notify, onConfigureRemote,
 }: {
   disabled: boolean;
   work: Work;
   onEmpty: () => void;
+  onConfigureRemote: (push: boolean) => void;
   notify?: (text: string, error?: boolean) => void;
 }) {
   const { t } = useLanguage();
@@ -117,7 +118,6 @@ export function useExportFlow({
   const [syncingRemote, setSyncingRemote] = useState(false);
   const [remoteSyncCancelling, setRemoteSyncCancelling] = useState(false);
   const [remoteSyncProgress, setRemoteSyncProgress] = useState<AutoSyncProgress>();
-  const [remoteSetupOpen, setRemoteSetupOpen] = useState(false);
   const previewSeq = useRef(0);
   const remoteRunId = useRef<string | undefined>(undefined);
   const exportHeading = useRef<HTMLHeadingElement>(null);
@@ -443,10 +443,10 @@ export function useExportFlow({
       if (configured) {
         runRemotePush(selections);
       } else {
-        setRemoteSetupOpen(true);
+        onConfigureRemote(true);
       }
     }).catch(() => {
-      setRemoteSetupOpen(true);
+      onConfigureRemote(true);
     });
   }
 
@@ -619,16 +619,9 @@ export function useExportFlow({
     syncingRemote,
     remoteSyncCancelling,
     remoteSyncProgress,
-    remoteSetupOpen,
     onSyncToRemote: syncSelectionToRemote,
-    onOpenRemoteSetup: () => setRemoteSetupOpen(true),
+    onOpenRemoteSetup: () => onConfigureRemote(false),
     onCancelRemoteSync: cancelRemoteSync,
-    onCloseRemoteSetup: () => setRemoteSetupOpen(false),
-    onRemoteSetupSaved: config => {
-      setRemoteConfig(config);
-      setRemoteSetupOpen(false);
-      runRemotePush(currentSyncSelections());
-    },
   };
 
   function toggleAgent(source: Agent) {
@@ -638,5 +631,10 @@ export function useExportFlow({
     setPhase({ kind: "select" });
   }
 
-  return viewProps;
+  function refreshDestination(config: AutoSyncConfig) {
+    setRemoteConfig(config);
+    setLastRemoteSyncReport(undefined);
+  }
+
+  return { ...viewProps, refreshDestination, pushPreview: () => runRemotePush(currentSyncSelections()) };
 }

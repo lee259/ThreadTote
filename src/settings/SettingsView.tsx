@@ -27,6 +27,7 @@ interface SettingsViewProps {
   onClose: () => void;
   onLanguageChange: () => void;
   onOpenKeys: () => void;
+  onPushSelection?: () => void;
   onAutoSyncConfigChange?: (config: AutoSyncConfig) => void;
   initialSection?: SettingsSection;
   disabled: boolean;
@@ -39,6 +40,7 @@ export function SettingsView({
   onLanguageChange,
   onOpenKeys,
   onAutoSyncConfigChange,
+  onPushSelection,
   initialSection = "general",
   disabled,
   version,
@@ -133,7 +135,6 @@ export function SettingsView({
               <span>{sectionLabel[section]}</span>
             </div>
             <ActionIcon
-              size="sm"
               variant="subtle"
               color="gray"
               aria-label={t("Close settings")}
@@ -200,7 +201,7 @@ export function SettingsView({
                           <span className={styles.label}>{t("Receiving keys")}</span>
                           <span className={styles.desc}>{t("Generate or view age key pairs for encrypted bundles and per-file sync.")}</span>
                         </div>
-                        <Button size="xs" variant="default" disabled={disabled} rightSection={<IconChevronRight size={13} />} onClick={onOpenKeys}>
+                        <Button variant="default" disabled={disabled} rightSection={<IconChevronRight size={13} />} onClick={onOpenKeys}>
                           {t("Receiving keys")}
                         </Button>
                       </div>
@@ -246,7 +247,7 @@ export function SettingsView({
               )}
               {visited["auto-sync"] && (
                 <div hidden={section !== "auto-sync"} style={{ display: section === "auto-sync" ? "contents" : "none" }}>
-                  <AutoSyncTab disabled={disabled} onConfigSaved={onAutoSyncConfigChange} />
+                  <AutoSyncTab disabled={disabled} onPushSelection={onPushSelection} onConfigSaved={onAutoSyncConfigChange} />
                 </div>
               )}
               {visited.hooks && (

@@ -48,13 +48,13 @@ function localizedMessage(call) {
   if (ts.isFunctionDeclaration(signature) && signature.name?.text === "translate") return call.arguments[1];
 }
 
-function isMantineModal(tag) {
+function mantineComponent(tag) {
   const symbol = checker.getSymbolAtLocation(tag);
-  if (!symbol) return false;
+  if (!symbol) return undefined;
   const component = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-  return component.name === "Modal" && component.declarations?.some(declaration =>
+  return component.declarations?.some(declaration =>
     declaration.getSourceFile().fileName.replaceAll("\\", "/").includes("/node_modules/@mantine/core/"),
-  );
+  ) ? component.name : undefined;
 }
 
 let failures = 0;
@@ -108,7 +108,11 @@ for (const path of sourceFiles) {
 
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = ts.isIdentifier(node.tagName) ? node.tagName.text : null;
-      if (name !== desktopModal && isMantineModal(node.tagName)) {
+      const component = mantineComponent(node.tagName);
+      if ((component === "Button" || component === "ActionIcon") && getJsxAttrNames(node).has("size")) {
+        fail(node, "TT-FE-07", "Use the shared control height in app.css instead of a per-button size.");
+      }
+      if (name !== desktopModal && component === "Modal") {
         fail(node, "TT-FE-05", `Use ${desktopModal} for a named close button and reduced-motion transitions.`);
       }
       if (tag === "svg") {

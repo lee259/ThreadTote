@@ -15,10 +15,12 @@ interface OverviewProps {
   agents: Agent[];
   lastSync?: number | null;
   onHistory: () => void;
+  onCleanup: (mode: "duplicates" | "storage") => void;
+  cleanupDisabled: boolean;
   onOpen: (view: PendingView) => void;
 }
 
-export function SyncOverview({ incoming, local, failed, showEmpty, agents, lastSync, onHistory, onOpen }: OverviewProps) {
+export function SyncOverview({ incoming, local, failed, showEmpty, agents, lastSync, onHistory, onOpen, onCleanup, cleanupDisabled }: OverviewProps) {
   const { t, language } = useLanguage();
   const uploads = local?.filter(item => item.status !== "pending_removal");
   const removals = local?.filter(item => item.status === "pending_removal");
@@ -42,7 +44,24 @@ export function SyncOverview({ incoming, local, failed, showEmpty, agents, lastS
   const history = lastSync ? <button className={styles.history} type="button" onClick={onHistory}>
     <IconHistory size={13} />{t("Last sync {0}", new Date(lastSync * 1000).toLocaleString(language, { dateStyle: "short", timeStyle: "short" }))}
   </button> : null;
+  const candidates = incoming?.duplicate_candidates ?? 0;
+  const legacy = incoming?.legacy_files ?? 0;
+  const cleanup = <>
+    {(legacy > 0 || incoming?.storage_undo) && (
+      <button type="button" className={styles.cleanup} onClick={() => onCleanup("storage")} disabled={cleanupDisabled}>
+        <span>{legacy ? t("{0} Git files use legacy storage", legacy) : t("Storage upgrade can be undone")}</span>
+        <strong>{legacy ? t("Preview storage upgrade") : t("Review undo")}</strong><IconChevronRight size={14} />
+      </button>
+    )}
+    {(candidates > 0 || incoming?.cleanup_undo) && (
+    <button type="button" className={styles.cleanup} onClick={() => onCleanup("duplicates")} disabled={cleanupDisabled}>
+      <span>{candidates ? t("{0} possible duplicate copies in Git", candidates) : t("Last duplicate cleanup")}</span>
+      <strong>{candidates ? t("Preview cleanup") : t("Review undo")}</strong><IconChevronRight size={14} />
+    </button>
+    )}
+  </>;
   if (ready) return <div className={styles.body}>
+    {cleanup}
     <div className={styles.ready}>
       <span className={surfaceIcon({ shape: "route", tone: "success" })}><IconCheck size={18} /></span>
       <strong>{t("No changes to send or receive")}</strong>
@@ -66,6 +85,7 @@ export function SyncOverview({ incoming, local, failed, showEmpty, agents, lastS
       onClick={() => onOpen({ agent: "all", direction: "removals" })}>
       <IconTrash size={14} />{t("{0} remote removals pending confirmation.", removals?.length)}<IconChevronRight size={14} />
     </button>}
+    {cleanup}
     <div className={styles.subheading}>
       <strong>{t("Files by agent")}</strong>
       {history}

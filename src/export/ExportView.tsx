@@ -5,7 +5,6 @@ import type { ExportViewProps } from "./ExportView.types";
 import { SavedBundlePanel } from "./ExportOverview";
 import { WorkspaceScope } from "./WorkspaceScope";
 import { ExportPreviewPanel } from "./ExportPreviewPanel";
-import { RemoteSyncModal } from "./RemoteSyncModal";
 import { useLanguage } from "../i18n/i18n";
 import { Checkbox, TextInput } from "@mantine/core";
 import { type ReactNode, useEffect, useState } from "react";
@@ -68,12 +67,9 @@ export function ExportView({
   syncingRemote,
   remoteSyncCancelling,
   remoteSyncProgress,
-  remoteSetupOpen,
   onSyncToRemote,
   onOpenRemoteSetup,
   onCancelRemoteSync,
-  onCloseRemoteSetup,
-  onRemoteSetupSaved,
   modeNav,
   onCancelTask,
 }: ExportViewProps & {
@@ -183,41 +179,34 @@ export function ExportView({
       providerCounts[scope.agent] = scope.count;
     }
     return (
-      <>
-        <ExportPreviewPanel
-          modeNav={modeNav}
-          task={task}
-          onCancelTask={preparingPreview ? onCancelTask : undefined}
-          plan={exportPreview.plan}
-          heading={exportHeading}
-          count={bundleCount}
-          providerCounts={providerCounts}
-          source={exportPreview.selections[0]?.agent ?? "codex"}
-          encrypt={encrypt}
-          recipient={recipient}
-          includesMemories={exportPreview.selections.some(selection => selection.memories.length > 0)}
-          disabled={disabled}
-          onIncludeProject={(path, source) => onIncludeProject(path, source, true)}
-          onBackToSelect={onBackToSelect}
-          onSave={onSave}
-          onRefreshPreview={onPreview}
-          staleReason={stalePreviewReason}
-          changedPaths={changedPreviewPaths}
-          remoteConfig={remoteConfig}
-          lastRemoteSyncReport={lastRemoteSyncReport}
-          syncingRemote={syncingRemote}
-          remoteSyncCancelling={remoteSyncCancelling}
-          remoteSyncProgress={remoteSyncProgress}
-          onSyncToRemote={onSyncToRemote}
-          onOpenRemoteSetup={onOpenRemoteSetup}
-          onCancelRemoteSync={onCancelRemoteSync}
-        />
-        <RemoteSyncModal
-          opened={remoteSetupOpen}
-          onClose={onCloseRemoteSetup}
-          onSavedAndStart={config => onRemoteSetupSaved(config)}
-        />
-      </>
+      <ExportPreviewPanel
+        modeNav={modeNav}
+        task={task}
+        onCancelTask={preparingPreview ? onCancelTask : undefined}
+        plan={exportPreview.plan}
+        heading={exportHeading}
+        count={bundleCount}
+        providerCounts={providerCounts}
+        source={exportPreview.selections[0]?.agent ?? "codex"}
+        encrypt={encrypt}
+        recipient={recipient}
+        includesMemories={exportPreview.selections.some(selection => selection.memories.length > 0)}
+        disabled={disabled}
+        onIncludeProject={(path, source) => onIncludeProject(path, source, true)}
+        onBackToSelect={onBackToSelect}
+        onSave={onSave}
+        onRefreshPreview={onPreview}
+        staleReason={stalePreviewReason}
+        changedPaths={changedPreviewPaths}
+        remoteConfig={remoteConfig}
+        lastRemoteSyncReport={lastRemoteSyncReport}
+        syncingRemote={syncingRemote}
+        remoteSyncCancelling={remoteSyncCancelling}
+        remoteSyncProgress={remoteSyncProgress}
+        onSyncToRemote={onSyncToRemote}
+        onOpenRemoteSetup={onOpenRemoteSetup}
+        onCancelRemoteSync={onCancelRemoteSync}
+      />
     );
   }
 
@@ -261,20 +250,12 @@ export function ExportView({
         onExtrasChange={onExtrasChange}
         onScan={onScan}
         onPreview={onPreview}
-        remoteConfig={remoteConfig}
         lastRemoteSyncReport={lastRemoteSyncReport}
         syncingRemote={syncingRemote}
         remoteSyncCancelling={remoteSyncCancelling}
         remoteSyncProgress={remoteSyncProgress}
-        onSyncToRemote={onSyncToRemote}
-        onOpenRemoteSetup={onOpenRemoteSetup}
         onCancelRemoteSync={onCancelRemoteSync}
         onPreviewItem={(item, source) => void openItemPreview(item, source)}
-      />
-      <RemoteSyncModal
-        opened={remoteSetupOpen}
-        onClose={onCloseRemoteSetup}
-        onSavedAndStart={config => onRemoteSetupSaved(config)}
       />
       <ItemPreviewModal
         preview={itemPreview}

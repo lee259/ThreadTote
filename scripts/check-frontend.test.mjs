@@ -46,6 +46,19 @@ describe("frontend conventions", () => {
     expect(diagnostics).not.toContain('"selector"');
   });
 
+  it("keeps button sizes centralized without restricting unrelated input and icon sizes", () => {
+    const { status, diagnostics } = lintFixture({
+      "Test.tsx": `
+        import { Button as Action, ActionIcon, TextInput } from "@mantine/core";
+        export function Test() {
+          return <><Action size="xs" /><ActionIcon size="sm" aria-label="Test" /><TextInput size="xs" /><Action /></>;
+        }
+      `,
+    });
+    expect(status).toBe(1);
+    expect(diagnostics.match(/TT-FE-07/g)).toHaveLength(2);
+  });
+
   it("rejects Mantine Modal through both named and wildcard re-exports", () => {
     const { status, diagnostics } = lintFixture({
       "named.ts": 'export { Modal as Dialog } from "@mantine/core";',

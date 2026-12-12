@@ -1,6 +1,6 @@
 import { GitSyncHelp } from "../sync/GitSyncHelp";
 import { RemoteSyncProgress } from "../sync/RemoteSyncProgress";
-import { Button, SegmentedControl, Switch, TextInput } from "@mantine/core";
+import { Button, Checkbox, SegmentedControl, Switch, TextInput } from "@mantine/core";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { desktop } from "../tauri/native";
@@ -23,12 +23,14 @@ function resolveSchedule(config: AutoSyncConfig): SyncSchedule {
 
 interface AutoSyncTabProps {
   disabled: boolean;
+  onPushSelection?: () => void;
   onConfigSaved?: (config: AutoSyncConfig) => void;
 }
 
-export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
+export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSyncTabProps) {
   const { t, errorText } = useLanguage();
   const [config, setConfig] = useState<AutoSyncConfig | null>(null);
+  const [enableBackground, setEnableBackground] = useState(false);
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const activeRunId = useRef<string | undefined>(undefined);
@@ -199,15 +201,20 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
     });
   }
 
-  async function save() {
+  async function save(push = false) {
     if (!config) return;
     setBusy(true);
     setStatus(undefined);
     try {
-      const saved = await desktop.saveAutoSyncConfig(config);
+      const enable = Boolean(onPushSelection && enableBackground);
+      const saved = await desktop.saveAutoSyncConfig(enable
+        ? { ...config, enabled: true, keep_running_in_background: true }
+        : config);
       setConfig(saved.config);
       onConfigSaved?.(saved.config);
-      setStatus({ text: t("Auto-sync settings saved.") });
+      if (enable) await desktop.setAutostartEnabled(true);
+      if (push) onPushSelection?.();
+      else setStatus({ text: t("Auto-sync settings saved.") });
     } catch (error) {
       setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
     } finally {
@@ -458,7 +465,6 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
                 />
                 {!hasDestination && (
                   <Button
-                    size="xs"
                     variant="default"
                     disabled={controlsDisabled}
                     onClick={() => void desktop.openExternalUrl("https://github.com/new?name=threadtote-sync&visibility=private").catch(() => {})}
@@ -485,7 +491,6 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
                 />
                 {icloudFolder && config.transport.path !== icloudFolder && (
                   <Button
-                    size="xs"
                     variant="default"
                     disabled={controlsDisabled}
                     onClick={() => updateConfig(prev => ({
@@ -497,7 +502,6 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
                   </Button>
                 )}
                 <Button
-                  size="xs"
                   variant="default"
                   disabled={controlsDisabled}
                   onClick={() => void desktop.pick("syncDestination").then(path => {
@@ -546,7 +550,7 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
               ? t("Use the same destination on both devices and a different ID for each device.")
               : t("Enter a repository URL or choose a folder to test the connection.")}</span>
             <div className={styles.actionRow}>
-              <Button size="xs" variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void testConnection()}>
+              <Button variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void testConnection()}>
                 {t("Test connection")}
               </Button>
             </div>
@@ -554,77 +558,83 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
         </div>
       </div>
 
-      <AutoSyncExtras
-        disabled={controlsDisabled}
-        pendingConflicts={pendingConflicts}
-        onResolveConflict={(conflict, resolution) => void resolveConflict(conflict, resolution)}
-      />
-
-      <div className={styles.groupSection}>
-        <h2 className={styles.groupTitle}>{t("Background & schedule")}</h2>
-        <div className={styles.card}>
-          <div className={styles.settingRow}>
-            <div className={styles.settingCopy}>
-              <span className={styles.label}>{t("Enable automatic file-level sync")}</span>
-              <span className={styles.desc}>
-                {(config.keep_running_in_background ?? true)
-                  ? t("Runs silently in the menu bar / system tray when you close the window — no CLI required.")
-                  : t("Automatically syncs sessions, memories, skills, and portable settings between your devices.")}
-              </span>
-            </div>
-            <Switch
-              size="xs"
-              aria-label={t("Enable automatic file-level sync")}
-              checked={config.enabled}
-              disabled={controlsDisabled}
-              onChange={event => {
-                const enabled = event.currentTarget.checked;
-                updateConfig(prev => ({ ...prev, enabled }));
-              }}
-            />
-          </div>
-
-          {!config.enabled && <div className={styles.settingRow}>
-            <span className={styles.desc}>{t("Enable sync, start at login and install Stop hooks for Codex and Claude Code.")}</span>
-            <Button size="xs" variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void enableAndSync()}>
-              {busy && syncProgress ? t("Setting up…") : t("Enable & start syncing")}
-            </Button>
-          </div>}
-        </div>
-      </div>
-
-      <div className={styles.actionRow}>
-        <Button
-          size="xs"
-          variant="subtle"
-          aria-expanded={showAdvanced}
-          onClick={() => setShowAdvanced(prev => !prev)}
-        >
-          {showAdvanced ? t("Hide advanced settings") : t("Advanced settings")}
-        </Button>
-      </div>
-
-      {showAdvanced && (
-        <AutoSyncAdvanced
+      {onPushSelection ? <div className={styles.groupSection}>
+        <span className={styles.desc}>{t("Push the selected agent files to this destination. Save a bundle to include the Git history and working changes.")}</span>
+        <Checkbox size="xs" disabled={controlsDisabled} checked={enableBackground}
+          onChange={event => setEnableBackground(event.currentTarget.checked)}
+          label={t("Also enable background auto-sync & launch at login")} />
+      </div> : <>
+        <AutoSyncExtras
           disabled={controlsDisabled}
-          config={config}
-          schedule={schedule}
-          scheduler={scheduler}
-          autostart={autostart}
-          agentHookEvent={agentHookEvent}
-          agentHookCommand={agentHookCommand}
-          onConfigChange={updateConfig}
-          onScheduleModeChange={setScheduleMode}
-          onScheduleChange={updateSchedule}
-          onToggleAutostart={enabled => void toggleAutostart(enabled)}
-          onAgentHookEventChange={setAgentHookEvent}
-          onAgentHookCommandChange={setAgentHookCommand}
-          onInstallScheduler={() => void installScheduler()}
-          onUninstallScheduler={() => void uninstallScheduler()}
-          onInstallCodexHook={() => void installCodexHook()}
-          onInstallClaudeHook={() => void installClaudeHook()}
+          pendingConflicts={pendingConflicts}
+          onResolveConflict={(conflict, resolution) => void resolveConflict(conflict, resolution)}
         />
-      )}
+
+        <div className={styles.groupSection}>
+          <h2 className={styles.groupTitle}>{t("Background & schedule")}</h2>
+          <div className={styles.card}>
+            <div className={styles.settingRow}>
+              <div className={styles.settingCopy}>
+                <span className={styles.label}>{t("Enable automatic file-level sync")}</span>
+                <span className={styles.desc}>
+                  {(config.keep_running_in_background ?? true)
+                    ? t("Runs silently in the menu bar / system tray when you close the window — no CLI required.")
+                    : t("Automatically syncs sessions, memories, skills, and portable settings between your devices.")}
+                </span>
+              </div>
+              <Switch
+                size="xs"
+                aria-label={t("Enable automatic file-level sync")}
+                checked={config.enabled}
+                disabled={controlsDisabled}
+                onChange={event => {
+                  const enabled = event.currentTarget.checked;
+                  updateConfig(prev => ({ ...prev, enabled }));
+                }}
+              />
+            </div>
+
+            {!config.enabled && <div className={styles.settingRow}>
+              <span className={styles.desc}>{t("Enable sync, start at login and install Stop hooks for Codex and Claude Code.")}</span>
+              <Button variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void enableAndSync()}>
+                {busy && syncProgress ? t("Setting up…") : t("Enable & start syncing")}
+              </Button>
+            </div>}
+          </div>
+        </div>
+
+        <div className={styles.actionRow}>
+          <Button
+            variant="subtle"
+            aria-expanded={showAdvanced}
+            onClick={() => setShowAdvanced(prev => !prev)}
+          >
+            {showAdvanced ? t("Hide advanced settings") : t("Advanced settings")}
+          </Button>
+        </div>
+
+        {showAdvanced && (
+          <AutoSyncAdvanced
+            disabled={controlsDisabled}
+            config={config}
+            schedule={schedule}
+            scheduler={scheduler}
+            autostart={autostart}
+            agentHookEvent={agentHookEvent}
+            agentHookCommand={agentHookCommand}
+            onConfigChange={updateConfig}
+            onScheduleModeChange={setScheduleMode}
+            onScheduleChange={updateSchedule}
+            onToggleAutostart={enabled => void toggleAutostart(enabled)}
+            onAgentHookEventChange={setAgentHookEvent}
+            onAgentHookCommandChange={setAgentHookCommand}
+            onInstallScheduler={() => void installScheduler()}
+            onUninstallScheduler={() => void uninstallScheduler()}
+            onInstallCodexHook={() => void installCodexHook()}
+            onInstallClaudeHook={() => void installClaudeHook()}
+          />
+        )}
+      </>}
       <div className={styles.syncActions}>
         {busy && syncProgress && <RemoteSyncProgress progress={syncProgress} cancelling={cancelling} />}
         {status && (
@@ -635,14 +645,17 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
         )}
         <div className={styles.actionRow}>
           {busy && syncProgress ? (
-            <Button size="xs" variant="subtle" color="red" disabled={cancelling} onClick={cancelSync}>
+            <Button variant="subtle" color="red" disabled={cancelling} onClick={cancelSync}>
               {cancelling ? t("Cancelling…") : t("Cancel")}
             </Button>
-          ) : <>
-            {config.enabled && <Button size="xs" variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void syncNow()}>
+          ) : onPushSelection ? <>
+            <Button variant="default" disabled={controlsDisabled} onClick={() => void save()}>{t("Save settings")}</Button>
+            <Button disabled={controlsDisabled || !hasDestination} onClick={() => void save(true)}>{t("Save and push files")}</Button>
+          </> : <>
+            {config.enabled && <Button variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void syncNow()}>
               {t("Save and sync")}
             </Button>}
-            <Button size="xs" disabled={controlsDisabled} onClick={() => void save()}>
+            <Button disabled={controlsDisabled} onClick={() => void save()}>
               {t("Save settings")}
             </Button>
           </>}

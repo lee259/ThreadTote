@@ -201,19 +201,14 @@ fn large_encrypted_sync_file_round_trips_through_git_parts() {
     let committed = read_sync_index(&cfg_a, "dev-a");
     let entry = committed.files.get("codex/guidance/AGENTS.md").unwrap();
     assert!(entry.encrypted);
-    let parts_dir = remote_dir.join(&entry.stored_path);
-    assert!(parts_dir.is_dir());
-    let parts: Vec<_> = fs::read_dir(&parts_dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    assert_eq!(parts.len(), 9);
-    assert!(parts
+    let paths = entry.cas.as_ref().unwrap().paths(entry).unwrap();
+    assert_eq!(paths.len(), 9);
+    // The eight all-zero chunks share one authenticated ciphertext.
+    assert_eq!(paths.iter().collect::<BTreeSet<_>>().len(), 2);
+    assert!(paths
         .iter()
-        .all(|p| fs::metadata(p).unwrap().len() < SINGLE_FILE_BYTES));
-    // Older readers attempt to read stored_path as a regular file and therefore skip this entry.
-    assert!(fs::read(&parts_dir).is_err());
-
+        .all(|name| fs::metadata(clone_a.join(name)).unwrap().len() < SINGLE_FILE_BYTES));
+    assert!(!remote_dir.join(&entry.stored_path).exists());
     let cfg_b = AutoSyncConfig {
         transport: SyncTransport::Git {
             repo_url: bare.to_string_lossy().into_owned(),
@@ -232,13 +227,13 @@ fn large_encrypted_sync_file_round_trips_through_git_parts() {
         entry.source_sha256
     );
 
-    fs::write(parts_dir.join("0000.part"), b"corrupted").unwrap();
+    fs::write(clone_a.join(&paths[0]), b"corrupted").unwrap();
     assert!(mirror_file::read(&remote_dir, entry, &cfg_b, &AtomicBool::new(false)).is_err());
     // The next Git run restores the committed mirror and replaces the old parts with the short file.
     fs::write(&source, "short update").unwrap();
     let report = run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Push).unwrap();
     assert_eq!(report.pushed_updated, 1);
-    assert!(!parts_dir.exists());
+    assert!(paths.iter().all(|path| !clone_a.join(path).exists()));
 }
 
 #[test]
@@ -1500,6 +1495,7 @@ fn git_checkout_with_converted_lines_recovers_only_verified_files() {
                 category: category.into(),
                 relative_path: relative.into(),
                 stored_path: key,
+                cas: None,
                 source_sha256: sha256_hex(expected.as_bytes()),
                 bytes: expected.len() as u64,
                 encrypted: false,

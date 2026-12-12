@@ -67,5 +67,21 @@ export const routeActions = style({
   display: "flex",
   alignItems: "center",
   flexWrap: "wrap",
-  gap: 6,
+  gap: "var(--action-gap)",
+  marginInlineStart: "auto",
+  justifyContent: "flex-end",
+});
+
+export const dropArea = style({
+  display: "grid", alignContent: "center", justifyItems: "center", gap: 12, width: "100%", textAlign: "center",
+  font: "inherit", color: "inherit", background: theme.surface.panel, cursor: "pointer",
+  minHeight: "clamp(160px, 32vh, 300px)", padding: 24,
+  border: `1px dashed ${theme.border.strong}`, borderRadius: theme.radius.medium,
+  transition: "border-color 120ms ease, background-color 120ms ease",
+  selectors: {
+    "&:hover:not(:disabled)": { borderColor: theme.accent.base, background: theme.surface.subtle },
+    "&:focus-visible": { outline: `2px solid ${theme.accent.base}`, outlineOffset: 2 },
+    "&:disabled": { opacity: 0.6, cursor: "not-allowed" },
+    '&[data-dragging="true"]': { borderColor: theme.accent.base, background: theme.accent.surface },
+  },
 });

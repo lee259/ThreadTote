@@ -50,7 +50,6 @@ export function SavedBundlePanel({
                   <CopyButton value={savedPath}>
                     {({ copied, copy }) => (
                       <Button
-                        size="compact-xs"
                         variant="subtle"
                         leftSection={copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
                         onClick={copy}

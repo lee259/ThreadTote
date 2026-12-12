@@ -5,10 +5,12 @@ import * as workbench from "../shared/Workbench.css";
 import { useLanguage } from "../i18n/i18n";
 import { Alert, Button, Checkbox, NativeSelect } from "@mantine/core";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { WorkbenchFooter } from "../shared/Workbench";
 import { RouteCard } from "../shared/RouteCard";
 import { pathName } from "../shared/format";
 import {
   IconAlertTriangle,
+  IconArrowRight,
   IconFolder,
   IconRefresh,
   IconRestore,
@@ -188,7 +190,7 @@ export function SyncView({
                       <span className="view-subtitle">{t("The local executable is detected automatically.")}</span>
                     )}
                   </div>
-                  <Button size="xs" variant="default" disabled={disabled} onClick={onPickCodex}>{t("Choose Codex CLI")}</Button>
+                  <Button variant="default" disabled={disabled} onClick={onPickCodex}>{t("Choose Codex CLI")}</Button>
                 </div>
               )}
 
@@ -272,39 +274,37 @@ export function SyncView({
           </div>
         </div>
       </div>
-      <footer className="stage-footer">
-        <div className={workbench.footerContent}>
-          <div>
-            {syncPreview && canWriteSync ? <p className={stage.metadata}>
-              {t("Close any Codex instance using this folder before confirming.")}
-            </p> : !syncPreview && !syncResult && !canPreview && <p className={stage.metadata}>
-              {!bundlePath && !syncDestination ? t("Choose a bundle and an existing restore folder to preview changes.")
-                : !bundlePath ? t("Select a .zip or .age migration bundle")
-                  : bundleEncrypted && !identityPath ? t("Select the matching private key to preview.")
-                    : t("Choose a previously restored folder")}
-            </p>}
-          </div>
-          <div className={workbench.footerActions}>
-            {showConfirmAction ? (
-              <>
-                <Button
-                  variant="subtle"
-                  leftSection={<IconRefresh size={14} />}
-                  disabled={disabled}
-                  onClick={onPreview}
-                >{t("Refresh preview")}</Button>
-                <Button disabled={disabled} onClick={onApply}>
-                  {canWriteSync ? t("Confirm sync") : t("Verify existing sessions")}
-                </Button>
-              </>
-            ) : (
-              <Button variant={syncResult ? "default" : "filled"} disabled={disabled || !canPreview} onClick={onPreview}>
-                {syncError || syncResult || syncPreview ? t("Refresh preview") : t("Preview sync")}
-              </Button>
-            )}
-          </div>
+      <WorkbenchFooter>
+        <div>
+          {syncPreview && canWriteSync ? <p className={stage.metadata}>
+            {t("Close any Codex instance using this folder before confirming.")}
+          </p> : bundlePath && !syncPreview && !syncResult && !canPreview && <p className={stage.metadata}>
+            {bundleEncrypted && !identityPath ? t("Select the matching private key to preview.")
+                  : t("Choose a previously restored folder")}
+          </p>}
         </div>
-      </footer>
+        <div className={workbench.footerActions}>
+          {!bundlePath ? (
+            <Button rightSection={<IconArrowRight size={15} />} disabled={disabled} onClick={onPickBundle}>{t("Choose file")}</Button>
+          ) : showConfirmAction ? (
+            <>
+              <Button
+                variant="subtle"
+                leftSection={<IconRefresh size={14} />}
+                disabled={disabled}
+                onClick={onPreview}
+              >{t("Refresh preview")}</Button>
+              <Button disabled={disabled} onClick={onApply}>
+                {canWriteSync ? t("Confirm sync") : t("Verify existing sessions")}
+              </Button>
+            </>
+          ) : (
+            <Button variant={syncResult ? "default" : "filled"} disabled={disabled || !canPreview} onClick={onPreview}>
+              {syncError || syncResult || syncPreview ? t("Refresh preview") : t("Preview sync")}
+            </Button>
+          )}
+        </div>
+      </WorkbenchFooter>
     </section>
   );
 }

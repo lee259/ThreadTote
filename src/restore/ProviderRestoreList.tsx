@@ -32,7 +32,7 @@ export function ProviderRestoreList({ providers, disabled, onOpen }: {
                   <span className={stage.metadata}>{t("Archived originals: {0}", provider.archive_only.length)}</span>
                 ) : null}
               </div>
-              <Button size="xs" variant="default" disabled={disabled} onClick={() => onOpen(provider.destination)}>
+              <Button variant="default" disabled={disabled} onClick={() => onOpen(provider.destination)}>
                 {t("View {0} restore", name)}
               </Button>
             </div>

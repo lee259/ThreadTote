@@ -48,7 +48,6 @@ export function UpdateBanner({ disabled, update, onOpenSettings, onRestart }: Up
         <span className={styles.bannerText}>{t("Update available: v{0}", offer.version)}</span>
       </button>
       <ActionIcon
-        size="xs"
         variant="subtle"
         color="gray"
         aria-label={t("Dismiss update notice")}

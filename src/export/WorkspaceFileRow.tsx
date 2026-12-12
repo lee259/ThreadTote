@@ -51,7 +51,7 @@ export function WorkspaceFileRow({ title, path, metadata, selection, status, onP
         </span>
       )}
       {onPreview && (
-        <Button className={styles.previewBtn} size="compact-xs" variant="subtle" color="gray"
+        <Button className={styles.previewBtn} variant="subtle" color="gray"
           disabled={disabled} aria-label={t("Preview {0}", path)} onClick={event => onPreview(event.currentTarget)}>
           {t("Preview")}
         </Button>

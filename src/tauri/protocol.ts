@@ -433,7 +433,32 @@ export interface WorkspacePreview {
   encrypted: boolean;
 }
 
+export type CleanupRequest = { action: "preview" | "preview_storage" } | { action: "apply" | "migrate"; plan: string } | { action: "undo"; revision: string };
+export interface CleanupResult {
+  devices?: Record<string, number>;
+  count?: number;
+  migrated?: number;
+  plan?: string;
+  rows?: Array<{
+    device: string;
+    key: string;
+    keep_device: string;
+    keep_key: string;
+    bytes: number;
+    reason: "exact" | "paths" | "compression" | "prefix";
+  }>;
+  bytes?: number;
+  skipped?: string[];
+  undo?: { revision: string; count: number } | null;
+  removed?: number;
+  restored?: number;
+}
+
 export interface IncomingStatus {
+  duplicate_candidates?: number;
+  cleanup_undo?: boolean;
+  storage_undo?: boolean;
+  legacy_files?: number;
   devices: string[];
   items: Array<{
     agent: Agent;
@@ -588,6 +613,7 @@ export interface Desktop {
   previewWorkspaceChanges(root: string, include: string[]): Promise<WorkspacePreview>;
   shareWorkspaceChanges(root: string, include: string[], plan: string): Promise<{ bytes: number }>;
   restoreSyncWorkspace(request: { action: "link" | "clone"; token: string; device: string; path: string; from?: string; changes?: boolean }): Promise<{ path: string; sessions: number }>;
+  syncCleanup(request: CleanupRequest, onProgress?: (progress: [number, number]) => void): Promise<CleanupResult>;
   getIncomingSync(): Promise<IncomingStatus>;
   repairGitCache(onProgress?: (progress: RepairProgress) => void): Promise<string>;
   getAutoSyncStatus(preview?: boolean, removalsOnly?: boolean): Promise<AutoSyncStatusSnapshot>;

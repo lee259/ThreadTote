@@ -73,7 +73,6 @@ export function SyncResult({ syncResult, syncHeading, backupOpen, onToggleBackup
               <CopyButton value={syncResult.backup_directory}>
                 {({ copied, copy }) => (
                   <Button
-                    size="compact-xs"
                     variant="subtle"
                     leftSection={
                       copied ? <IconCheck size={12} /> : <IconCopy size={12} />

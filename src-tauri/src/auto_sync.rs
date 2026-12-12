@@ -1,3 +1,5 @@
+mod cas;
+pub mod dedup;
 mod git_progress;
 mod incoming;
 mod mirror_file;
@@ -31,7 +33,6 @@ use crate::agents::{self, Agent, Discovery, Roots};
 use crate::background_command;
 use crate::hooks::{self, HookContext, HookEvent, HookRunRecord};
 use crate::migration::Selection;
-use age::secrecy::ExposeSecret;
 use mirror_file::{MAX_SOURCE_BYTES, SINGLE_FILE_BYTES};
 pub use receive::resolve_conflict;
 use serde::{Deserialize, Serialize};
@@ -222,6 +223,8 @@ struct SyncFileEntry {
     category: String,
     relative_path: String,
     stored_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cas: Option<cas::Reference>,
     source_sha256: String,
     bytes: u64,
     encrypted: bool,
@@ -235,6 +238,8 @@ struct DeviceIndex {
     home_dir: Option<String>,
     updated_at: u64,
     files: BTreeMap<String, SyncFileEntry>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    deduplicated: BTreeMap<String, dedup::Alias>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workspaces: Option<workspaces::Catalog>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -458,8 +463,7 @@ fn confirmed_plain_session<'a>(
             && entry.category == "sessions"
             && !entry.encrypted
             && entry.relative_path == plain_path
-            && entry.stored_path
-                == mirror_file::stored_path(plain_key, &entry.source_sha256, entry.bytes, None)
+            && cas::compatible(entry, plain_key, None)
     })
 }
 
@@ -571,8 +575,7 @@ fn inspect_auto_sync_snapshot(
     let configured = config.has_destination();
     let sync_cfg_path = config_path(home);
     let mut state = read_state(&state_path(&sync_cfg_path))?;
-    let receipts =
-        receipts::Receipts::load(home, &roots, config, &mut state, &AtomicBool::new(false))?;
+
     let mut source_cache = SourceCache::load(&sync_cfg_path);
     let device_id = sanitize_device_id(&config.device_id);
     let encrypt_recipient = config
@@ -583,6 +586,14 @@ fn inspect_auto_sync_snapshot(
     let encrypted = encrypt_recipient.is_some();
 
     let previous_index = read_sync_index(config, &device_id);
+    let receipts = receipts::Receipts::load(
+        home,
+        &roots,
+        config,
+        &mut state,
+        &previous_index,
+        &AtomicBool::new(false),
+    )?;
 
     let local_files =
         collect_local_files(&roots, &config.agents, &previous_index, Some(&source_cache))?;
@@ -657,16 +668,9 @@ fn inspect_auto_sync_snapshot(
                         .ok()
                         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                         .map(|d| d.as_secs());
-                    let expected_path = mirror_file::stored_path(
-                        &key,
-                        &prev.source_sha256,
-                        bytes,
-                        encrypt_recipient,
-                    );
-                    let matches = if prev.encrypted != encrypted
-                        || prev.bytes != bytes
-                        || prev.stored_path != expected_path
-                    {
+                    let compatible = prev.encrypted == encrypted
+                        && cas::compatible(prev, &key, encrypt_recipient);
+                    let matches = if !compatible || prev.bytes != bytes {
                         false
                     } else if let Some(hashes) = hashes.as_ref() {
                         hashes.get(&key) == Some(&prev.source_sha256)
@@ -680,7 +684,9 @@ fn inspect_auto_sync_snapshot(
                     } else {
                         false
                     };
-                    if matches {
+                    if matches
+                        || (compatible && cas::recompressed(prev, &disk_path, &mut source_cache))
+                    {
                         synced += 1;
                         AutoSyncItemStatus::Synced
                     } else {
@@ -977,10 +983,10 @@ fn encrypt_bytes(plain: &[u8], recipient_str: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn decrypt_bytes(cipher: &[u8], identity_path: &Path) -> Result<Vec<u8>, String> {
+fn read_identity(identity_path: &Path) -> Result<age::x25519::Identity, String> {
     let key_text = fs::read_to_string(identity_path)
         .map_err(|error| format!("Could not read private key: {error}"))?;
-    let identity = key_text
+    key_text
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty() && !line.starts_with('#'))
@@ -988,9 +994,11 @@ fn decrypt_bytes(cipher: &[u8], identity_path: &Path) -> Result<Vec<u8>, String>
         .and_then(|line| {
             age::x25519::Identity::from_str(line)
                 .map_err(|_| "Invalid age private key file".to_owned())
-        })?;
-    // Ensure key secret stays scoped.
-    let _ = identity.to_string().expose_secret();
+        })
+}
+
+fn decrypt_bytes(cipher: &[u8], identity_path: &Path) -> Result<Vec<u8>, String> {
+    let identity = read_identity(identity_path)?;
     let decryptor = age::Decryptor::new(cipher)
         .map_err(|error| format!("Could not open encrypted sync file: {error}"))?;
     let mut reader = decryptor
@@ -1540,7 +1548,14 @@ fn run_sync(
             sync_root: &sync_root,
             cancel,
             scope: Scope::Device {
-                receipts: receipts::Receipts::load(home, &roots, config, &mut state, cancel)?,
+                receipts: receipts::Receipts::load(
+                    home,
+                    &roots,
+                    config,
+                    &mut state,
+                    &previous_index,
+                    cancel,
+                )?,
                 roots: &roots,
                 removals,
                 approved_hashes,

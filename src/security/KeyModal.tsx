@@ -70,7 +70,6 @@ export function KeyModal({
                 <CopyButton value={generatedRecipient}>
                   {({ copied, copy }) => (
                     <Button
-                      size="xs"
                       variant={copied ? "light" : "subtle"}
                       color={copied ? "teal" : "blue"}
                       leftSection={copied ? <IconCheck size={13} /> : <IconCopy size={13} />}

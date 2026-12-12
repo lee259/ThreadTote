@@ -2,7 +2,7 @@ import { RemoteSyncProgress } from "../sync/RemoteSyncProgress";
 import { Button } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
 import { pill } from "../shared/appearance.css";
-import { pathName } from "../shared/format";
+import { destinationLabel, gitWebUrl } from "../sync/destination";
 import { IconFolder, IconGitBranch, IconSync } from "../shared/icons";
 import { desktop } from "../tauri/native";
 import type { AutoSyncConfig, AutoSyncProgress, AutoSyncReport } from "../tauri/protocol";
@@ -16,35 +16,6 @@ interface RemoteSyncCardProps {
   lastReport?: AutoSyncReport;
   disabled: boolean;
   onConfigure: () => void;
-}
-
-function gitWebUrl(repoUrl: string): string | null {
-  const trimmed = repoUrl.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
-    return trimmed.replace(/\.git$/, "");
-  }
-  const sshMatch = trimmed.match(/^git@([^:]+):(.+?)(?:\.git)?$/);
-  if (sshMatch) {
-    return `https://${sshMatch[1]}/${sshMatch[2]}`;
-  }
-  return null;
-}
-
-function destinationLabel(config: AutoSyncConfig): string {
-  if (config.transport.kind === "git") {
-    const raw = config.transport.repo_url.trim().replace(/\.git$/, "");
-    const parts = raw.split(/[/:]/).filter(Boolean);
-    if (parts.length >= 2) {
-      return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
-    }
-    return raw;
-  }
-  const path = config.transport.path.trim();
-  if (path.includes("com~apple~CloudDocs")) {
-    return `iCloud Drive / ${pathName(path)}`;
-  }
-  return pathName(path) || path;
 }
 
 export function RemoteSyncCard({
@@ -79,7 +50,7 @@ export function RemoteSyncCard({
             </span>
           </div>
           <div className={previewStyles.remoteCardActions}>
-            <Button size="xs" variant="default" disabled={disabled} onClick={onConfigure}>
+            <Button variant="default" disabled={disabled} onClick={onConfigure}>
               {t("Set up sync")}
             </Button>
           </div>
@@ -88,33 +59,31 @@ export function RemoteSyncCard({
     );
   }
 
+  const address = config.transport.kind === "git" ? config.transport.repo_url : config.transport.path;
   return (
     <section className={previewStyles.remoteCard} aria-label={t("Remote sync")}>
       <div className={previewStyles.remoteCardRow}>
         <div className={previewStyles.remoteCardInfo}>
           <div className={previewStyles.remoteCardTitle}>
             {config.transport.kind === "git" ? <IconGitBranch size={14} /> : <IconFolder size={14} />}
-            <span>{destinationLabel(config)}</span>
+            <span className={previewStyles.remoteAddress} title={destinationLabel(config)}>{destinationLabel(config)}</span>
             {config.enabled && (
               <span className={pill({ tone: "success" })}>{t("Auto-sync active")}</span>
             )}
           </div>
-          <span className={previewStyles.remoteCardSubtitle}>
+          <span className={`${previewStyles.remoteCardSubtitle} ${lastReport && !syncing ? "" : "mono"}`} title={address}>
             {lastReport && !syncing
               ? (lastReport.pushed_added + lastReport.pushed_updated > 0
                 ? t("Synced +{0} ~{1} to remote.", lastReport.pushed_added, lastReport.pushed_updated)
                 : t("Already up to date on remote."))
                 + (lastReport.recording_error ? ` · ${lastReport.recording_error.split("\n").map(errorText).join(" ")}` : "")
-              : config.transport.kind === "git"
-                ? config.transport.repo_url
-                : config.transport.path}
+              : address}
           </span>
         </div>
 
         <div className={previewStyles.remoteCardActions}>
-          {lastReport && !syncing && webUrl && (
+          {!syncing && webUrl && (
             <Button
-              size="xs"
               variant="subtle"
               onClick={() => void desktop.openExternalUrl(webUrl).catch(() => {})}
             >
@@ -122,8 +91,8 @@ export function RemoteSyncCard({
             </Button>
           )}
           {!syncing && (
-            <Button size="xs" variant="default" disabled={disabled} onClick={onConfigure}>
-              {t("Change")}
+            <Button variant="default" disabled={disabled} onClick={onConfigure}>
+              {t("Sync settings")}
             </Button>
           )}
         </div>

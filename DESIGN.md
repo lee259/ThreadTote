@@ -38,6 +38,13 @@ The [theme contract](src/shared/theme.css.ts) gives typed styles access to that 
 - Give each stage one primary action. Use secondary controls for choosing files, reviewing details, and revisiting the other direction.
 - The current minimum window is `720 × 560`. Check long paths, English and Chinese labels, scrollable content, and footer actions at that size. Keep the primary action reachable and any blocking reason discoverable. Keep keyboard focus visible as it moves through scrollable regions.
 
+## Interaction and control consistency
+
+- Sidebar destinations switch the main pane in place and expose one current page. Keep Git workspaces and sync history in that pane. Open a dialog for an individual confirmation, focused preview or settings. Keep brief task details in a popover. Native file and folder pickers open only for a selection.
+- Sync and Export edit the same destination in Settings → Auto-sync. Saving settings alone never starts a transfer. Keep the selected-file push action explicit and separate from a full sync.
+- Use the shared route card and file picker for both import flows. Show a remembered update destination before the user chooses a bundle.
+- Use the shared 30 px control height in lists, toolbars, settings and dialogs. All workbench footer buttons use 34 px. Use 13 px text, 6 px corners and an 8 px action gap. Leave Mantine Button and ActionIcon sizes unset. Navigation rows and the Settings icon share the standard control height.
+
 ## Shared migration workbench
 
 Use the same navigation, sidebar, scrollable main pane, and fixed action bar for Sync, Import, and Export. Keep the header focused on the current view and its controls. Place task progress and results near the top of the main pane. Keep the source and destination visible where the workflow has resolved them. Reuse the existing file selection, grouping, and detail controls where their behavior matches the task.
@@ -58,6 +65,8 @@ File-level sync stores files over 64 MiB as verified parts, up to 256 MiB per so
 ## Daily sync
 
 - Default to a per-agent overview of incoming and outgoing files. Show the local device and configured destination together. Open the matching pending list when a count is clicked. Keep the full list in the footer. Align category rows across agents. Distinguish unavailable remote counts from zero and label local-only totals while the remote is unknown.
+- Keep Git storage upgrades distinct from duplicate cleanup. Show the branch, verified source size and per-device counts. Require explicit confirmation of client compatibility and expose undo until the next commit.
+- Show possible duplicate counts separately from pending transfers. Verify content on request and show both paths before confirmation. Filtering must never silently change which copies are removed. Show the undo deadline.
 - Separate local browsing from transfer actions. Workspace and global filters never limit a sync or hide items in a removal confirmation.
 - Keep Git workspaces and sync history in the sidebar. Use one settings form for device sync setup and edits. Make changes to login and hooks explicit.
 - Use **Update from bundle** under Import for an incremental restore. Use **Push selected files** in Export for the one-way action.

@@ -28,13 +28,17 @@ fn remove_superseded_storage(
     current: &DeviceIndex,
 ) -> Result<(), String> {
     for (key, old) in &previous.files {
+        if old.cas.is_some() {
+            continue;
+        }
         let replacement = current.files.get(key);
         if replacement.is_some_and(|entry| entry.stored_path == old.stored_path) {
             continue;
         }
         if mirror_file::is_chunked(&old.stored_path) {
             mirror_file::remove_parts(root, &old.stored_path, old.bytes)?;
-        } else if replacement.is_some_and(|entry| mirror_file::is_chunked(&entry.stored_path))
+        } else if replacement
+            .is_some_and(|entry| entry.cas.is_some() || mirror_file::is_chunked(&entry.stored_path))
             && (old.stored_path == *key || old.stored_path == format!("{key}.age"))
         {
             let path = root.join(safe_relative_path(&old.stored_path)?);
@@ -148,13 +152,19 @@ impl Publication<'_> {
 
         let mut batch = Batch::default();
         let is_git_transport = matches!(config.transport, SyncTransport::Git { .. });
+        let mut store = if is_git_transport {
+            super::cas::Store::open(sync_root, device_id)?
+        } else {
+            None
+        };
         // Checkpoints overlay the previous index. Only the final index may remove files.
         let mut next = DeviceIndex {
-            format_version: 1,
+            format_version: if store.is_some() { 2 } else { 1 },
             device_id: device_id.clone(),
             home_dir: Some(home.to_string_lossy().into_owned()),
             updated_at: report.timestamp,
             files: previous_index.files.clone(),
+            deduplicated: previous_index.deduplicated.clone(),
             workspaces: previous_index.workspaces.clone(),
             changes: previous_index.changes.clone(),
         };
@@ -207,13 +217,7 @@ impl Publication<'_> {
             } else {
                 let existing = previous_index.files.get(&key).filter(|prev| {
                     prev.encrypted == encrypted
-                        && prev.stored_path
-                            == mirror_file::stored_path(
-                                &key,
-                                &prev.source_sha256,
-                                prev.bytes,
-                                encrypt_recipient,
-                            )
+                        && super::cas::compatible(prev, &key, encrypt_recipient)
                 });
                 let stored_exists =
                     existing.is_some_and(|entry| mirror_file::exists(&self_dir, entry));
@@ -239,10 +243,12 @@ impl Publication<'_> {
                     }
                 }
 
-                let stored_rel =
-                    mirror_file::stored_path(&key, &hash, plain_len, encrypt_recipient);
                 let matches_index = existing.is_some_and(|entry| entry.source_sha256 == hash);
-                let unchanged = matches_index && stored_exists;
+                let unchanged = stored_exists
+                    && (matches_index
+                        || existing.is_some_and(|entry| {
+                            super::cas::recompressed(entry, &disk_path, source_cache)
+                        }));
                 if approved_hashes.is_some() && matches_index && !unchanged {
                     return Err(format!(
                         "The synced copy of {relative_path} is missing from the destination."
@@ -255,13 +261,40 @@ impl Publication<'_> {
                     let plain = source
                         .bytes
                         .ok_or_else(|| format!("Missing sync content for {current_rel}"))?;
-                    let written = mirror_file::write(
-                        &self_dir,
-                        &stored_rel,
-                        &plain,
-                        encrypt_recipient,
-                        cancel,
-                    )?;
+                    let mut entry = SyncFileEntry {
+                        agent,
+                        category: category.clone(),
+                        relative_path,
+                        stored_path: mirror_file::stored_path(
+                            &key,
+                            &hash,
+                            plain_len,
+                            encrypt_recipient,
+                        ),
+                        cas: None,
+                        source_sha256: hash,
+                        bytes: plain_len,
+                        encrypted,
+                    };
+                    let written = if let Some(store) = store.as_mut() {
+                        store.put(
+                            sync_root,
+                            &mut entry,
+                            plain,
+                            next.home_dir.as_deref(),
+                            encrypt_recipient,
+                            cancel,
+                        )?
+                    } else {
+                        mirror_file::write(
+                            &self_dir,
+                            &entry.stored_path,
+                            &plain,
+                            encrypt_recipient,
+                            cancel,
+                        )?
+                    };
+                    next.files.insert(key.clone(), entry);
                     if previous_index.files.contains_key(&key) {
                         report.pushed_updated += 1;
                     } else {
@@ -273,18 +306,10 @@ impl Publication<'_> {
                     batch.keys.push(key.clone());
                 }
 
-                next.files.insert(
-                    key,
-                    SyncFileEntry {
-                        agent,
-                        category: category.clone(),
-                        relative_path,
-                        stored_path: stored_rel,
-                        source_sha256: hash,
-                        bytes: plain_len,
-                        encrypted,
-                    },
-                );
+                next.deduplicated.remove(&key);
+                if let Some(plain) = key.strip_suffix(".jsonl.zst") {
+                    next.deduplicated.remove(&format!("{plain}.jsonl"));
+                }
             }
 
             let mut emit = |stage: &str, batch: &Batch, synced_keys| {
@@ -314,6 +339,10 @@ impl Publication<'_> {
                     batch.number += 1;
                     emit("uploading", &batch, None);
                     let message = format!("sync({device_id}): batch {}/{}", index + 1, total_local);
+                    remove_superseded_storage(&self_dir, &previous_index, &next)?;
+                    if let Some(store) = store.as_mut() {
+                        store.checkpoint(sync_root, &previous_index, &next, cancel)?;
+                    }
                     commit_and_push_device(sync_root, device_id, branch, &message, cancel)?;
                     source_cache.save();
                     let committed = batch.confirm();
@@ -363,6 +392,9 @@ impl Publication<'_> {
                 } else {
                     format!("-{}", report.pushed_removed)
                 };
+                if let Some(store) = store.as_mut() {
+                    store.checkpoint(sync_root, &previous_index, &next, cancel)?;
+                }
                 let message = format!(
                     "sync({device_id}): +{} ~{} {suffix}",
                     report.pushed_added, report.pushed_updated
@@ -397,7 +429,7 @@ fn apply_removals(
             if cancel.load(Ordering::Relaxed) {
                 return Err("Sync cancelled.".into());
             }
-            if !mirror_file::is_chunked(&entry.stored_path) {
+            if entry.cas.is_none() && !mirror_file::is_chunked(&entry.stored_path) {
                 let stored = self_dir.join(safe_relative_path(&entry.stored_path)?);
                 match fs::remove_file(&stored) {
                     Ok(()) => {}

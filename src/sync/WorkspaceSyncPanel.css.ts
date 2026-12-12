@@ -16,3 +16,5 @@ export const match = style({
   padding: "5px 8px", fontSize: 12, color: theme.success.text, background: theme.success.surface,
   borderRadius: theme.radius.small,
 });
+
+export const body = style({ overflowWrap: "anywhere", fontSize: 13 });

@@ -675,3 +675,9 @@ export const reviewNote = style({
   fontSize: 13,
   lineHeight: 1.6,
 });
+
+export const syncPanel = style({
+  flex: 1, minHeight: 0, overflowY: "auto", padding: "16px 20px",
+  selectors: { "&[data-overview]": { padding: 0, display: "flex", flexDirection: "column" } },
+  "@media": { [windowWidth.narrow]: { padding: "12px 16px" } },
+});

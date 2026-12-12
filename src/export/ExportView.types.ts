@@ -76,10 +76,7 @@ export interface ExportViewProps {
   syncingRemote: boolean;
   remoteSyncCancelling: boolean;
   remoteSyncProgress?: AutoSyncProgress;
-  remoteSetupOpen: boolean;
   onSyncToRemote: () => void;
   onOpenRemoteSetup: () => void;
   onCancelRemoteSync: () => void;
-  onCloseRemoteSetup: () => void;
-  onRemoteSetupSaved: (config: AutoSyncConfig) => void;
 }

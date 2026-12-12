@@ -10,8 +10,8 @@ export const overlay = style({
   justifyContent: "center",
   padding: 24,
   background: "color-mix(in srgb, var(--mantine-color-black) 42%, transparent)",
-  backdropFilter: "blur(6px)",
-  WebkitBackdropFilter: "blur(6px)",
+  backdropFilter: "blur(4px)",
+  WebkitBackdropFilter: "blur(4px)",
   "@media": {
     [windowWidth.compact]: { padding: 12 },
   },
@@ -22,11 +22,11 @@ export const panel = style({
   width: "min(880px, calc(100vw - 48px))",
   height: "min(640px, calc(100vh - 48px))",
   minHeight: 460,
-  borderRadius: 12,
+  borderRadius: "var(--radius-lg)",
   overflow: "hidden",
   background: theme.surface.panel,
-  border: `1px solid ${theme.border.strong}`,
-  boxShadow: "var(--mantine-shadow-xl)",
+  border: `1px solid ${theme.border.subtle}`,
+  boxShadow: "var(--shadow-float)",
   "@media": {
     [windowWidth.compact]: {
       width: "calc(100vw - 24px)",
@@ -62,48 +62,7 @@ export const navGroupLabel = style({
   color: theme.text.muted,
 });
 
-export const navBtn = style({
-  display: "flex",
-  alignItems: "center",
-  gap: 9,
-  width: "100%",
-  padding: "7px 10px",
-  border: 0,
-  borderRadius: theme.radius.small,
-  background: "transparent",
-  color: theme.text.secondary,
-  fontSize: 13,
-  fontWeight: 500,
-  textAlign: "left",
-  cursor: "pointer",
-  transition: "background-color 100ms ease, color 100ms ease",
-  ":hover": {
-    background: theme.surface.hover,
-    color: theme.text.primary,
-  },
-  ":focus-visible": {
-    outline: `2px solid ${theme.accent.base}`,
-    outlineOffset: -1,
-  },
-  selectors: {
-    "&[data-active='true']": {
-      background: theme.surface.selected,
-      color: theme.text.primary,
-      fontWeight: 600,
-    },
-  },
-});
-
-export const navIcon = style({
-  flexShrink: 0,
-  color: theme.text.muted,
-  transition: "color 100ms ease",
-  selectors: {
-    [`${navBtn}[data-active='true'] &`]: {
-      color: theme.text.primary,
-    },
-  },
-});
+export { navButton as navBtn, navIcon } from "../shared/Workbench.css";
 
 export const main = style({
   flex: 1,
@@ -117,7 +76,7 @@ export const topBar = style({
   display: "flex",
   alignItems: "center",
   justifyContent: "space-between",
-  height: 46,
+  minHeight: 54,
   padding: "0 16px 0 24px",
   borderBottom: `1px solid ${theme.border.subtle}`,
   flexShrink: 0,
@@ -127,8 +86,8 @@ export const breadcrumb = style({
   display: "inline-flex",
   alignItems: "center",
   gap: 8,
-  fontSize: 13,
-  fontWeight: 500,
+  fontSize: 15,
+  fontWeight: 600,
   color: theme.text.primary,
 });
 
@@ -389,8 +348,8 @@ export const weekdayRow = style({
 });
 
 export const weekdayBtn = style({
-  minWidth: 28,
-  height: 26,
+  minWidth: "var(--control-height)",
+  height: "var(--control-height)",
   padding: "0 7px",
   borderRadius: theme.radius.small,
   border: `1px solid ${theme.border.subtle}`,

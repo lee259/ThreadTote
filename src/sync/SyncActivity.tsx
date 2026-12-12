@@ -16,7 +16,7 @@ import { SyncHistoryList } from "./SyncHistoryList";
 import { SyncPreviewFiles } from "./SyncPreviewFiles";
 import { useSyncItemPreview } from "./useSyncItemPreview";
 
-function HistoryContent() {
+export function HistoryContent() {
   const { t, errorText } = useLanguage();
   const [history, setHistory] = useState<AutoSyncHistoryEntry[]>();
   const [error, setError] = useState<string>();
@@ -34,7 +34,7 @@ function HistoryContent() {
   if (error) return (
     <Stack gap="xs" align="flex-start">
       <Text size="sm" role="alert">{error}</Text>
-      <Button size="compact-sm" variant="default" onClick={() => {
+      <Button variant="default" onClick={() => {
         setError(undefined);
         setRetry(value => value + 1);
       }}>{t("Retry")}</Button>
@@ -52,9 +52,7 @@ export type PendingView = {
   category?: string;
 };
 
-export function SyncActivity({ history, onCloseHistory, view, onViewChange, items, incoming = [], remoteUnknown, excluded, scopes, disabled, readPreview }: {
-  history: boolean;
-  onCloseHistory: () => void;
+export function SyncActivity({ view, onViewChange, items, incoming = [], remoteUnknown, excluded, scopes, disabled, readPreview }: {
   view?: PendingView;
   onViewChange: (view?: PendingView) => void;
   items?: AutoSyncStatusItem[];
@@ -66,7 +64,7 @@ export function SyncActivity({ history, onCloseHistory, view, onViewChange, item
   readPreview: Desktop["previewItem"];
 }) {
   const { t } = useLanguage();
-  const dialog = view ? "pending" : history ? "history" : null;
+  const opened = Boolean(view);
   const category = view?.category ?? "all";
   const { itemPreview, openItemPreview, loadMoreItemPreview, closeItemPreview } = useSyncItemPreview(readPreview);
   const search = useRef<HTMLInputElement>(null);
@@ -134,7 +132,7 @@ export function SyncActivity({ history, onCloseHistory, view, onViewChange, item
   }
 
   useLayoutEffect(() => {
-    if (dialog !== "pending") return;
+    if (!opened) return;
     if (showingPreview) {
       backButton.current?.focus();
     } else if (returnTo.current && list.current) {
@@ -144,19 +142,19 @@ export function SyncActivity({ history, onCloseHistory, view, onViewChange, item
       target.focus({ preventScroll: true });
       returnTo.current = null;
     }
-  }, [dialog, showingPreview]);
+  }, [opened, showingPreview]);
 
   return (
     <>
       <Group gap={4}>
         {items && (count > 0 ? (
-          <Button size="compact-sm" variant="light" className={styles.pending} onClick={() => onViewChange({ agent: "all", direction: "all" })}>
+          <Button variant="light" className={styles.pending} onClick={() => onViewChange({ agent: "all", direction: "all" })}>
             {t(remoteUnknown ? "{0} local pending" : "{0} pending sync", count)}
           </Button>
         ) : remoteUnknown ? null : <Text size="xs" c="dimmed">{t("No files pending sync.")}</Text>)}
         {excluded > 0 && <Text size="xs" c="dimmed">{t("{0} exceed the sync size limit", excluded)}</Text>}
       </Group>
-      <DesktopModal opened={dialog !== null} closeOnEscape={!query || showingPreview}
+      <DesktopModal opened={opened} closeOnEscape={!query || showingPreview}
       onKeyDown={event => {
         if (!event.nativeEvent.isComposing && event.key === "Escape" && query && !showingPreview) {
           event.stopPropagation();
@@ -167,18 +165,17 @@ export function SyncActivity({ history, onCloseHistory, view, onViewChange, item
         returnTo.current = null;
         closeItemPreview();
         onViewChange(undefined);
-        onCloseHistory();
         setQuery("");
         setLimit(50);
-      }} size={dialog === "pending" ? "xl" : "lg"} centered
-        title={t(dialog === "pending" ? showingPreview ? "Content preview" : "All pending sync items" : "Sync history")}
+      }} size="xl" centered
+        title={t(showingPreview ? "Content preview" : "All pending sync items")}
         closeButtonProps={{ "aria-label": t("Close") }}
-        classNames={dialog === "pending" ? {
+        classNames={{
           content: `${previewStyles.modalContent} ${styles.pendingContent}`,
           header: previewStyles.modalHeader,
           body: previewStyles.modalShellBody,
-        } : undefined}>
-        {dialog === "pending" ? <>
+        }}>
+        {opened && <>
           {view && !showingPreview && <Stack gap={6} mb="xs">
             <Group gap={8}>
               <TextInput ref={search} data-autofocus size="xs" type="search" style={{ flex: "1 1 160px" }}
@@ -194,26 +191,26 @@ export function SyncActivity({ history, onCloseHistory, view, onViewChange, item
                   onViewChange({ direction, agent: event.currentTarget.value as PendingView["agent"] });
                   resetList();
                 }} />
-              <Button size="compact-xs" variant="subtle" disabled={!filtered} onClick={() => {
+              <Button variant="subtle" disabled={!filtered} onClick={() => {
                 onViewChange({ agent: "all", direction: "all" });
                 clearQuery();
               }}>{t("Reset filters")}</Button>
             </Group>
             <Group gap={4}>
               {(["all", "incoming", "local"] as const).map(id =>
-                <Button key={id} size="compact-xs" aria-pressed={direction === id} variant={direction === id ? "light" : "subtle"}
+                <Button key={id} aria-pressed={direction === id} variant={direction === id ? "light" : "subtle"}
                   onClick={() => { onViewChange({ agent, direction: id }); resetList(); }}>
                   {id === "incoming" ? t("{0} incoming", remoteUnknown ? "—" : remote.length) : id === "local" ? t("Local pending {0}", outbound.length - removals.length)
                     : t("All {0}", remote.length + outbound.length)}
                 </Button>)}
-              {(removals.length > 0 || direction === "removals") && <Button size="compact-xs" aria-pressed={direction === "removals"}
+              {(removals.length > 0 || direction === "removals") && <Button aria-pressed={direction === "removals"}
                 variant={direction === "removals" ? "light" : "subtle"} onClick={() => {
                   onViewChange({ agent, direction: "removals" }); resetList();
                 }}>{t("Removals {0}", removals.length)}</Button>}
             </Group>
             <Group gap={4} aria-label={t("All categories")} role="group">
               {["all", ...new Set([...CATEGORIES.map(([id]) => id).filter(id => counts.has(id)), ...counts.keys(), ...(category === "all" ? [] : [category])])].map(key =>
-                <Button key={key} size="compact-xs" variant={category === key ? "light" : "subtle"} aria-pressed={category === key}
+                <Button key={key} variant={category === key ? "light" : "subtle"} aria-pressed={category === key}
                   onClick={() => { onViewChange({ ...view, category: key }); resetList(); }}>
                   {key === "all" ? t("All categories") : categoryName(key)} {key === "all" ? sources.length : counts.get(key) ?? 0}
                 </Button>)}
@@ -250,16 +247,16 @@ export function SyncActivity({ history, onCloseHistory, view, onViewChange, item
           </div>
           {!showingPreview && total > 0 && <Group className={styles.page} justify="space-between">
             <span role="status">{t("Showing {0} of {1} files", shown, total)}</span>
-            {shown < total && <Button variant="light" size="compact-xs" onClick={() => setLimit(n => n + 50)}>{t("Show more files")}</Button>}
+            {shown < total && <Button variant="light" onClick={() => setLimit(n => n + 50)}>{t("Show more files")}</Button>}
           </Group>}
           {itemPreview && <>
-            <Button ref={backButton} size="compact-sm" variant="subtle" className={styles.backButton}
+            <Button ref={backButton} variant="subtle" className={styles.backButton}
               leftSection={<IconArrowLeft size={14} />} onClick={closeItemPreview}>
               {t("Back to pending sync items")}
             </Button>
             <ItemPreviewContent preview={itemPreview} onLoadMore={limit => void loadMoreItemPreview(limit)} />
           </>}
-        </> : dialog === "history" ? <HistoryContent /> : null}
+        </>}
       </DesktopModal>
     </>
   );

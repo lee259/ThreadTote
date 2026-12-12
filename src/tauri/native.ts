@@ -89,6 +89,9 @@ export const desktop: Desktop = {
   getAutoSyncConfig: () => invoke<AutoSyncConfigResponse>("get_auto_sync_config"),
   saveAutoSyncConfig: config => invoke<AutoSyncConfigResponse>("save_auto_sync_config", { config }),
   configureWorkspaces: enabled => invoke("sync_workspaces", { request: { action: "configure", enabled } }),
+  syncCleanup: (request, onProgress) => invoke("sync_cleanup", {
+    request, progress: onProgress && new Channel(onProgress),
+  }),
   listSyncWorkspaces: search => invoke("sync_workspaces", { request: { action: "list", search } }),
   previewWorkspaceChanges: (root, include) => invoke("sync_workspaces", { request: { action: "preview", root, include } }),
   shareWorkspaceChanges: (root, include, plan) => invoke("sync_workspaces", { request: { action: "share", root, include, plan } }),

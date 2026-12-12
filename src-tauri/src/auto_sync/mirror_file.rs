@@ -11,7 +11,7 @@ use std::{
 
 pub(super) const SINGLE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub(super) const MAX_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
-const PART_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const PART_BYTES: usize = 8 * 1024 * 1024;
 const PARTS_ROOT: &str = ".threadtote-parts-v1";
 const PARTS_PREFIX: &str = ".threadtote-parts-v1/";
 
@@ -72,6 +72,9 @@ fn part_count(bytes: u64) -> usize {
 }
 
 pub(super) fn exists(root: &Path, entry: &SyncFileEntry) -> bool {
+    if entry.cas.is_some() {
+        return super::cas::exists(root, entry);
+    }
     if is_chunked(&entry.stored_path) {
         return entry.bytes > SINGLE_FILE_BYTES
             && entry.bytes <= MAX_SOURCE_BYTES
@@ -123,6 +126,9 @@ pub(super) fn read(
     config: &AutoSyncConfig,
     cancel: &AtomicBool,
 ) -> Result<Option<Vec<u8>>, String> {
+    if entry.cas.is_some() {
+        return super::cas::read(root, entry, config, cancel);
+    }
     let decryption_key =
         || {
             if entry.encrypted {

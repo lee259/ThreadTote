@@ -37,7 +37,7 @@ export function WorkbenchTask({ regionLabel, label, running, tone, percent, meta
           <Popover position="bottom-end" offset={4} trapFocus returnFocus
             transitionProps={{ duration: reducedMotion ? 0 : 100 }}>
             <Popover.Target>
-              <Button size="compact-xs" variant="subtle" className={styles.detailButton}>{t("Task details")}</Button>
+              <Button variant="subtle" className={styles.detailButton}>{t("Task details")}</Button>
             </Popover.Target>
             <Popover.Dropdown aria-label={t("Task details")} className={styles.detail}>
               <div tabIndex={0} data-autofocus>{detail}</div>

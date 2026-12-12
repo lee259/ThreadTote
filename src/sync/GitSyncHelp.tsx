@@ -15,7 +15,7 @@ function CommandLine({ value }: { value: string }) {
   return <Group gap="xs" wrap="nowrap">
     <Code style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", userSelect: "text" }}>{value}</Code>
     <CopyButton value={value}>
-      {({ copied, copy }) => <Button size="compact-xs" variant="light" onClick={copy}>
+      {({ copied, copy }) => <Button variant="light" onClick={copy}>
         {copied ? t("Copied") : t("Copy command")}
       </Button>}
     </CopyButton>
@@ -44,7 +44,7 @@ export function GitSyncHelp({ raw = "", repo, repairable = false }: {
   const valid = /^[1-9]\d{0,4}$/.test(port) && Number(port) <= 65535;
   const proxy = `http://127.0.0.1:${port}`;
   return <>
-    <Button size="compact-xs" variant="subtle" onClick={() => setOpened(true)}>{t("Troubleshoot")}</Button>
+    <Button variant="subtle" onClick={() => setOpened(true)}>{t("Troubleshoot")}</Button>
     <DesktopModal opened={opened} onClose={() => { setOpened(false); setPort(""); }}
       size="lg" centered title={t("Git sync troubleshooting")} closeButtonProps={{ "aria-label": t("Close") }}>
       <Stack gap="sm">
