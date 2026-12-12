@@ -1,7 +1,9 @@
+mod git_progress;
 mod incoming;
 mod mirror_file;
 mod paths;
 mod publish;
+mod receipts;
 mod receive;
 mod repair;
 mod scheduler;
@@ -23,7 +25,7 @@ pub use scheduler::{
     scheduler_status, set_autostart, uninstall_scheduler,
 };
 pub use transport::{can_repair_git_cache, test_connection};
-use transport::{open_sync_transport, read_sync_index};
+use transport::{open_with_progress, read_sync_index};
 
 use crate::agents::{self, Agent, Discovery, Roots};
 use crate::background_command;
@@ -316,6 +318,8 @@ pub struct AutoSyncProgress {
     pub report: Option<AutoSyncReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer: Option<String>,
     pub completed: Option<usize>,
     pub total: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -397,6 +401,15 @@ type LocalSyncFile = (Agent, String, String, PathBuf);
 pub const SYNC_REMOVAL_REVIEW_REQUIRED: &str = "Review remote removals before syncing.";
 
 const STALE_SYNC_PREVIEW: &str = "The sync preview is stale. Preview sync again.";
+
+// Codex may replace an applied transcript with its compressed sibling.
+// Treat this as an existing local file only for an already applied version.
+fn has_compressed_session(entry: &SyncFileEntry, path: &Path) -> bool {
+    entry.agent == Agent::Codex
+        && entry.category == "sessions"
+        && entry.relative_path.ends_with(".jsonl")
+        && path.with_extension("jsonl.zst").is_file()
+}
 
 fn source_is_missing(roots: &Roots, entry: &SyncFileEntry) -> Result<bool, String> {
     fn missing(path: &Path) -> bool {
@@ -557,7 +570,9 @@ fn inspect_auto_sync_snapshot(
 ) -> Result<AutoSyncStatusSnapshot, String> {
     let configured = config.has_destination();
     let sync_cfg_path = config_path(home);
-    let state = read_state(&state_path(&sync_cfg_path))?;
+    let mut state = read_state(&state_path(&sync_cfg_path))?;
+    let receipts =
+        receipts::Receipts::load(home, &roots, config, &mut state, &AtomicBool::new(false))?;
     let mut source_cache = SourceCache::load(&sync_cfg_path);
     let device_id = sanitize_device_id(&config.device_id);
     let encrypt_recipient = config
@@ -610,6 +625,13 @@ fn inspect_auto_sync_snapshot(
         let status = if bytes > MAX_SOURCE_BYTES {
             excluded_size += 1;
             AutoSyncItemStatus::ExcludedSize
+        } else if receipts.matches(
+            &disk_path,
+            &mut source_cache,
+            hashes.as_ref().and_then(|h| h.get(&key)),
+        ) {
+            synced += 1;
+            AutoSyncItemStatus::Synced
         } else {
             match previous_index.files.get(&key) {
                 None => {
@@ -1238,7 +1260,7 @@ pub fn push_selection_with_controls(
         ..Default::default()
     });
     let _state_lock = lock_state(&state_file)?;
-    let (sync_root, _lock) = open_sync_transport(home, &config.transport, cancel)?;
+    let (sync_root, _lock) = open_with_progress(home, &config.transport, cancel, on_progress)?;
     let mut state = read_state(&state_file)?;
     let devices_dir = transport::devices_dir(&sync_root)?;
 
@@ -1247,7 +1269,7 @@ pub fn push_selection_with_controls(
 
     let mut report = AutoSyncReport::new(timestamp, SyncDirection::Push, device_id);
 
-    Publication {
+    let published = Publication {
         home,
         config,
         sync_root: &sync_root,
@@ -1261,6 +1283,7 @@ pub fn push_selection_with_controls(
         &mut report,
         on_progress,
     )?;
+    receipts::mark_published(&mut state, published);
     finish_sync_report(&sync_cfg_path, &mut state, &mut report, SyncTrigger::Manual);
     Ok(report)
 }
@@ -1446,7 +1469,7 @@ fn run_sync(
     });
 
     let _state_lock = lock_state(&state_file)?;
-    let (sync_root, _lock) = open_sync_transport(home, &config.transport, cancel)?;
+    let (sync_root, _lock) = open_with_progress(home, &config.transport, cancel, on_progress)?;
     let mut state = read_state(&state_file)?;
     let mut source_cache = SourceCache::load(&sync_cfg_path);
     let devices_dir = transport::devices_dir(&sync_root)?;
@@ -1511,12 +1534,13 @@ fn run_sync(
                 &pre_ctx,
             )?);
         }
-        Publication {
+        let published = Publication {
             home,
             config,
             sync_root: &sync_root,
             cancel,
             scope: Scope::Device {
+                receipts: receipts::Receipts::load(home, &roots, config, &mut state, cancel)?,
                 roots: &roots,
                 removals,
                 approved_hashes,
@@ -1529,6 +1553,7 @@ fn run_sync(
             &mut report,
             on_progress,
         )?;
+        receipts::mark_published(&mut state, published);
         let post_ctx = HookContext {
             device_id: Some(device_id.clone()),
             dest: Some(sync_root.clone()),

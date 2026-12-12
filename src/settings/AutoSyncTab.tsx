@@ -8,7 +8,6 @@ import type {
   AutoSyncConfig,
   AutoSyncConflict,
   AutoSyncConflictResolution,
-  AutoSyncHistoryEntry,
   AutoSyncProgress,
   AutoSyncSchedulerStatus,
   AutostartStatus,
@@ -36,7 +35,6 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   const [syncProgress, setSyncProgress] = useState<AutoSyncProgress | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [status, setStatus] = useState<{ text: string; error?: boolean; raw?: string }>();
-  const [history, setHistory] = useState<AutoSyncHistoryEntry[]>([]);
   const [pendingConflicts, setPendingConflicts] = useState<AutoSyncConflict[]>([]);
   const [scheduler, setScheduler] = useState<AutoSyncSchedulerStatus>();
   const [autostart, setAutostart] = useState<AutostartStatus>();
@@ -68,9 +66,8 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
     }).catch(error => {
       if (active) reportLoadError(error);
     });
-    void desktop.getAutoSyncHistory?.(10)?.then(res => {
+    void desktop.getAutoSyncHistory?.(1)?.then(res => {
       if (!active || !res) return;
-      setHistory(res.history);
       setPendingConflicts(res.pending_conflicts);
     }).catch(() => {});
     void desktop.getAutoSyncScheduler?.()?.then(res => {
@@ -82,9 +79,8 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
     let disposeAutoSync: (() => void) | undefined;
     let disposeProgress: (() => void) | undefined;
     void desktop.onAutoSyncCompleted?.(() => {
-      void desktop.getAutoSyncHistory?.(10)?.then(res => {
+      void desktop.getAutoSyncHistory?.(1)?.then(res => {
         if (!active || !res) return;
-        setHistory(res.history);
         setPendingConflicts(res.pending_conflicts);
       }).catch(() => {});
     })?.then(unlisten => {
@@ -124,6 +120,7 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
     : config.transport.path.trim().length > 0;
 
   function updateConfig(updater: (prev: AutoSyncConfig) => AutoSyncConfig) {
+    setStatus(undefined);
     setConfig(prev => (prev ? updater(prev) : prev));
   }
 
@@ -150,6 +147,7 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
 
   function setTransportKind(kind: string) {
     if (!config || config.transport.kind === kind) return;
+    setStatus(undefined);
     if (config.transport.kind === "git") {
       setGitMemory({
         repo_url: config.transport.repo_url,
@@ -172,15 +170,14 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   }
 
   async function refreshHistoryAndReport(report: Awaited<ReturnType<typeof desktop.runAutoSync>>, suffix?: string) {
-    const nextHist = await desktop.getAutoSyncHistory?.(10)?.catch(() => undefined);
+    const nextHist = await desktop.getAutoSyncHistory?.(1)?.catch(() => undefined);
     if (nextHist) {
-      setHistory(nextHist.history);
       setPendingConflicts(nextHist.pending_conflicts);
     } else {
       setPendingConflicts(report.conflicts);
     }
     const base = t(
-      "Pushed +{0} ~{1} -{2}, pulled +{3} ~{4}.",
+      "Sent {0} new, {1} updated, {2} removed · Received {3} new, {4} updated",
       report.pushed_added,
       report.pushed_updated,
       report.pushed_removed,
@@ -424,27 +421,8 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   return (
     <>
       <div className={styles.groupSection}>
+        <h2 className={styles.groupTitle}>{t("Connection")}</h2>
         <div className={styles.card}>
-          <div className={styles.settingRow}>
-            <div className={styles.settingCopy}>
-              <span className={styles.label}>{t("Enable automatic file-level sync")}</span>
-              <span className={styles.desc}>
-                {(config.keep_running_in_background ?? true)
-                  ? t("Runs silently in the menu bar / system tray when you close the window — no CLI required.")
-                  : t("Automatically syncs sessions, memories, skills, and portable settings between your devices.")}
-              </span>
-            </div>
-            <Switch
-              size="xs"
-              checked={config.enabled}
-              disabled={controlsDisabled}
-              onChange={event => {
-                const enabled = event.currentTarget.checked;
-                updateConfig(prev => ({ ...prev, enabled }));
-              }}
-            />
-          </div>
-
           <div className={styles.settingRow}>
             <div className={styles.settingCopy}>
               <span className={styles.label}>{t("Sync location")}</span>
@@ -537,50 +515,83 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
           </div>
 
           <div className={styles.settingBlock}>
-            <div className={styles.actionRow}>
-              {!config.enabled ? (
-                <Button
+            <div className={styles.fieldGrid}>
+              <TextInput
+                size="xs"
+                label={t("Device ID")}
+                disabled={controlsDisabled}
+                value={config.device_id}
+                onChange={event => {
+                  const device_id = event.currentTarget.value;
+                  updateConfig(prev => ({ ...prev, device_id }));
+                }}
+              />
+              {config.transport.kind === "git" && (
+                <TextInput
                   size="xs"
-                  disabled={controlsDisabled || !hasDestination}
-                  onClick={() => void enableAndSync()}
-                >
-                  {busy ? t("Setting up…") : t("Enable & start syncing")}
-                </Button>
-              ) : (
-                <Button size="xs" disabled={controlsDisabled || !hasDestination} onClick={() => void syncNow()}>
-                  {busy ? t("Syncing…") : t("Sync now")}
-                </Button>
+                  label={t("Branch")}
+                  placeholder="main"
+                  disabled={controlsDisabled}
+                  value={config.transport.branch}
+                  onChange={event => {
+                    const branch = event.currentTarget.value;
+                    updateConfig(prev => prev.transport.kind === "git"
+                      ? { ...prev, transport: { ...prev.transport, branch } }
+                      : prev);
+                  }}
+                />
               )}
-              <Button size="xs" variant="default" disabled={controlsDisabled} onClick={() => void save()}>
-                {t("Save settings")}
-              </Button>
+            </div>
+            <span className={styles.desc}>{hasDestination
+              ? t("Use the same destination on both devices and a different ID for each device.")
+              : t("Enter a repository URL or choose a folder to test the connection.")}</span>
+            <div className={styles.actionRow}>
               <Button size="xs" variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void testConnection()}>
                 {t("Test connection")}
               </Button>
-              {busy && syncProgress && (
-                <Button size="xs" variant="subtle" color="red" disabled={cancelling} onClick={cancelSync}>
-                  {cancelling ? t("Cancelling…") : t("Cancel")}
-                </Button>
-              )}
             </div>
-            {busy && syncProgress && <RemoteSyncProgress progress={syncProgress} cancelling={cancelling} />}
           </div>
         </div>
       </div>
 
-      {status && (
-        <p className={status.error ? styles.statusError : styles.statusOk} role="status">
-          {status.text}
-          {status.raw && config?.transport.kind === "git" && <GitSyncHelp repo={config.transport.repo_url} raw={status.raw} />}
-        </p>
-      )}
-
       <AutoSyncExtras
         disabled={controlsDisabled}
-        history={history}
         pendingConflicts={pendingConflicts}
         onResolveConflict={(conflict, resolution) => void resolveConflict(conflict, resolution)}
       />
+
+      <div className={styles.groupSection}>
+        <h2 className={styles.groupTitle}>{t("Background & schedule")}</h2>
+        <div className={styles.card}>
+          <div className={styles.settingRow}>
+            <div className={styles.settingCopy}>
+              <span className={styles.label}>{t("Enable automatic file-level sync")}</span>
+              <span className={styles.desc}>
+                {(config.keep_running_in_background ?? true)
+                  ? t("Runs silently in the menu bar / system tray when you close the window — no CLI required.")
+                  : t("Automatically syncs sessions, memories, skills, and portable settings between your devices.")}
+              </span>
+            </div>
+            <Switch
+              size="xs"
+              aria-label={t("Enable automatic file-level sync")}
+              checked={config.enabled}
+              disabled={controlsDisabled}
+              onChange={event => {
+                const enabled = event.currentTarget.checked;
+                updateConfig(prev => ({ ...prev, enabled }));
+              }}
+            />
+          </div>
+
+          {!config.enabled && <div className={styles.settingRow}>
+            <span className={styles.desc}>{t("Enable sync, start at login and install Stop hooks for Codex and Claude Code.")}</span>
+            <Button size="xs" variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void enableAndSync()}>
+              {busy && syncProgress ? t("Setting up…") : t("Enable & start syncing")}
+            </Button>
+          </div>}
+        </div>
+      </div>
 
       <div className={styles.actionRow}>
         <Button
@@ -614,6 +625,29 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
           onInstallClaudeHook={() => void installClaudeHook()}
         />
       )}
+      <div className={styles.syncActions}>
+        {busy && syncProgress && <RemoteSyncProgress progress={syncProgress} cancelling={cancelling} />}
+        {status && (
+          <p className={status.error ? styles.statusError : styles.statusOk} role="status">
+            {status.text}
+            {status.raw && config?.transport.kind === "git" && <GitSyncHelp repo={config.transport.repo_url} raw={status.raw} />}
+          </p>
+        )}
+        <div className={styles.actionRow}>
+          {busy && syncProgress ? (
+            <Button size="xs" variant="subtle" color="red" disabled={cancelling} onClick={cancelSync}>
+              {cancelling ? t("Cancelling…") : t("Cancel")}
+            </Button>
+          ) : <>
+            {config.enabled && <Button size="xs" variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void syncNow()}>
+              {t("Save and sync")}
+            </Button>}
+            <Button size="xs" disabled={controlsDisabled} onClick={() => void save()}>
+              {t("Save settings")}
+            </Button>
+          </>}
+        </div>
+      </div>
     </>
   );
 }

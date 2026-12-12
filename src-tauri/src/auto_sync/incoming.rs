@@ -63,7 +63,9 @@ pub fn inspect_incoming(
                 {
                     continue;
                 }
-                if exists && applied == Some(&file.source_sha256) {
+                if applied == Some(&file.source_sha256)
+                    && (exists || super::has_compressed_session(&file, &path))
+                {
                     continue;
                 }
                 if exists

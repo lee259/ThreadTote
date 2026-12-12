@@ -16,9 +16,6 @@ export const sidebarContent = style({
 export const sidebarNav = style({
   display: "grid",
   gap: 2,
-  "@media": {
-    [windowWidth.compact]: { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" },
-  },
 });
 
 export const sidebarActionLabel = style({

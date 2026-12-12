@@ -13,6 +13,7 @@ import {
   Folder,
   FolderPlus,
   GitBranch,
+  History,
   Info,
   KeyRound,
   Lock,
@@ -68,6 +69,7 @@ export const IconFileText = decorativeIcon(FileText);
 export const IconFolder = decorativeIcon(Folder);
 export const IconFolderPlus = decorativeIcon(FolderPlus);
 export const IconGitBranch = decorativeIcon(GitBranch);
+export const IconHistory = decorativeIcon(History);
 export const IconInfo = decorativeIcon(Info);
 export const IconKey = decorativeIcon(KeyRound);
 export const IconLock = decorativeIcon(Lock);

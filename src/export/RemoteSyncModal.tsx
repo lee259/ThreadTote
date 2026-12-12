@@ -8,16 +8,15 @@ import type { AutoSyncConfig } from "../tauri/protocol";
 
 interface RemoteSyncModalProps {
   opened: boolean;
-  preserveBackgroundSetting?: boolean;
   onClose: () => void;
   onSavedAndStart: (config: AutoSyncConfig) => void;
 }
 
-export function RemoteSyncModal({ opened, onClose, onSavedAndStart, preserveBackgroundSetting }: RemoteSyncModalProps) {
+export function RemoteSyncModal({ opened, onClose, onSavedAndStart }: RemoteSyncModalProps) {
   const { t, errorText } = useLanguage();
   const [config, setConfig] = useState<AutoSyncConfig | null>(null);
   const [icloudFolder, setIcloudFolder] = useState<string | null>(null);
-  const [enableAutoBackground, setEnableAutoBackground] = useState(true);
+  const [enableAutoBackground, setEnableAutoBackground] = useState(false);
   const [gitMemory, setGitMemory] = useState({ repo_url: "", branch: "main", local_clone: "" });
   const [folderMemory, setFolderMemory] = useState("");
   const [saving, setSaving] = useState(false);
@@ -31,7 +30,7 @@ export function RemoteSyncModal({ opened, onClose, onSavedAndStart, preserveBack
       if (!active) return;
       setConfig(res.config);
       setIcloudFolder(res.icloud_folder ?? null);
-      setEnableAutoBackground(preserveBackgroundSetting ? res.config.enabled : true);
+      setEnableAutoBackground(res.config.enabled);
       if (res.config.transport.kind === "git") {
         setGitMemory({
           repo_url: res.config.transport.repo_url,
@@ -45,7 +44,7 @@ export function RemoteSyncModal({ opened, onClose, onSavedAndStart, preserveBack
       if (active) setError(errorText(String(err)));
     });
     return () => { active = false; };
-  }, [opened, errorText, preserveBackgroundSetting]);
+  }, [opened]);
 
   const hasDestination = Boolean(
     config && (config.transport.kind === "git"
@@ -107,7 +106,7 @@ export function RemoteSyncModal({ opened, onClose, onSavedAndStart, preserveBack
     >
       <div style={{ display: "grid", gap: 14 }}>
         <span className={settingsStyles.desc}>
-          {t("Set up once to push this preview directly and keep syncing automatically across your devices.")}
+          {t("Push the selected agent files to this destination. Save a bundle to include the Git history and working changes.")}
         </span>
 
         {config && (
@@ -215,7 +214,7 @@ export function RemoteSyncModal({ opened, onClose, onSavedAndStart, preserveBack
             {t("Cancel")}
           </Button>
           <Button size="xs" disabled={saving || !hasDestination} onClick={() => void handleSaveAndSync()}>
-            {saving ? t("Saving…") : t("Save & sync now")}
+            {saving ? t("Saving…") : t("Save and push files")}
           </Button>
         </div>
       </div>

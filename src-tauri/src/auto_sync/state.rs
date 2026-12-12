@@ -21,6 +21,9 @@ pub(super) struct LocalSyncState {
     #[serde(default)]
     pub(super) applied_local_hashes: BTreeMap<String, String>,
     #[serde(default)]
+    // None marks a local decision/edit. Missing keys are eligible for legacy verification.
+    pub(super) receipts: BTreeMap<String, Option<super::receipts::Receipt>>,
+    #[serde(default)]
     pub(super) pending_conflicts: Vec<SyncConflict>,
     #[serde(default)]
     pub(super) kept_local_deletions: BTreeMap<String, String>,

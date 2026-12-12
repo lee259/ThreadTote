@@ -444,6 +444,12 @@ fn tests_connection_records_history_and_resolves_conflicts() {
         fs::read_to_string(home_b.join(".codex/AGENTS.md")).unwrap(),
         "# From A\n"
     );
+    let push = || run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Push).unwrap();
+    assert_eq!(push().pushed_added, 0);
+    fs::write(home_b.join(".codex/AGENTS.md"), "# Edited\n").unwrap();
+    assert_eq!(push().pushed_added, 1);
+    fs::write(home_b.join(".codex/AGENTS.md"), "# From A\n").unwrap();
+    assert_eq!(push().pushed_updated, 1);
 }
 
 #[test]
@@ -659,8 +665,40 @@ fn remaps_paths_across_devices_without_ping_pong() {
         .join("memory/MEMORY.md")
         .is_file());
 
-    // Bob pushes his remapped files -> Alice pulls -> zero conflicts, zero overwrites (no ping-pong)
-    run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Push).unwrap();
+    // An unchanged receiver must not publish its own copy, even with rewritten paths.
+    let check_b = || {
+        let status = inspect_auto_sync_status(&home_b, Roots::new(&home_b), &cfg_b).unwrap();
+        assert_eq!((status.synced, status.pending_new), (3, 0));
+        assert!(inspect_incoming(&home_b, &Roots::new(&home_b), &cfg_b)
+            .unwrap()
+            .items
+            .is_empty());
+        let sent =
+            run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Both).unwrap();
+        assert!(sent.conflicts.is_empty());
+        assert_eq!((sent.pushed_added, sent.pushed_updated), (0, 0));
+        assert!(read_sync_index(&cfg_b, "mac-bob").files.is_empty());
+    };
+    check_b();
+    // Upgrade a state file written before receipts existed.
+    let path = state_path(&config_path(&home_b));
+    let mut legacy: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    legacy.as_object_mut().unwrap().remove("receipts");
+    fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    check_b();
+    assert_eq!(read_state(&path).unwrap().receipts.len(), 3);
+    let other = AutoSyncConfig {
+        transport: SyncTransport::Folder {
+            path: dir.path().join("another"),
+        },
+        ..cfg_b.clone()
+    };
+    assert_eq!(
+        inspect_auto_sync_status(&home_b, Roots::new(&home_b), &other)
+            .unwrap()
+            .pending_new,
+        3
+    );
     let pull_a = run_auto_sync(&home_a, Roots::new(&home_a), &cfg_a, SyncDirection::Pull).unwrap();
     assert!(pull_a.conflicts.is_empty());
     assert_eq!(pull_a.pulled_updated, 0);
@@ -683,6 +721,22 @@ fn remaps_paths_across_devices_without_ping_pong() {
         Some(repo_b.as_str())
     );
     assert!(bob_codex2.contains("next"));
+    let path = home_b.join(".codex").join(session_rel);
+    let compressed = path.with_extension("jsonl.zst");
+    fs::write(
+        &compressed,
+        zstd::stream::encode_all(bob_codex2.as_bytes(), 5).unwrap(),
+    )
+    .unwrap();
+    fs::remove_file(path).unwrap();
+    check_b();
+    fs::write(
+        &compressed,
+        zstd::stream::encode_all(format!("{bob_codex2}{turn2}").as_bytes(), 5).unwrap(),
+    )
+    .unwrap();
+    let sent = run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Push).unwrap();
+    assert_eq!(sent.pushed_added, 1);
 }
 
 #[test]
@@ -820,6 +874,13 @@ fn fast_forwards_and_preserves_ahead_zstd_sessions() {
     assert_eq!(p2.pulled_updated, 1);
     assert!(p2.conflicts.is_empty());
 
+    fs::write(
+        home_b.join(".codex").join(session_rel),
+        zstd::stream::encode_all(format!("{turn1}{turn2}").as_bytes(), 15).unwrap(),
+    )
+    .unwrap();
+    let push = run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Push).unwrap();
+    assert_eq!(push.pushed_added, 0);
     // B moves ahead to turn 3 while A is still at turn 2 -> B keeps turn 3 safely
     let b_ahead = format!("{turn1}{turn2}{turn3}");
     fs::write(
@@ -836,6 +897,8 @@ fn fast_forwards_and_preserves_ahead_zstd_sessions() {
     )
     .unwrap();
     assert_eq!(String::from_utf8(decoded_b).unwrap(), b_ahead);
+    let push = run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Push).unwrap();
+    assert_eq!(push.pushed_added, 1);
 }
 
 #[test]
@@ -1387,10 +1450,15 @@ fn remote_pending_before_first_sync_and_cache_repair() {
         "current fixture"
     );
 
-    // A shallow receiver must still be able to publish on top of the sender's history.
+    // A receiver must not echo the old base while pulling a newer version.
+    let report = run_auto_sync(&home, roots(&home), &cfg, SyncDirection::Both).unwrap();
+    assert_eq!(report.pushed_added, 0);
+    assert_eq!(report.pulled_updated, 1);
+    assert!(!cache.join("devices/windows/index.json").exists());
+    // A genuine edit can still be published from a shallow cache.
+    fs::write(home.join(".codex/AGENTS.md"), "receiver edit").unwrap();
     let report = run_auto_sync(&home, roots(&home), &cfg, SyncDirection::Both).unwrap();
     assert_eq!(report.pushed_added, 1);
-    assert_eq!(report.pulled_updated, 1);
     let remote_count = Command::new("git")
         .current_dir(&bare)
         .args(["rev-list", "--count", "main"])
@@ -1508,4 +1576,68 @@ fn git_checkout_with_converted_lines_recovers_only_verified_files() {
     );
     assert!(home.join(".claude").join(session).exists());
     assert!(!home.join(".claude/CLAUDE.md").exists());
+}
+
+#[test]
+fn git_downloads_only_the_current_branch_snapshot_and_emits_progress() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    let mirror = tmp.path().join("mirror");
+    fs::create_dir_all(&source).unwrap();
+    let git = |args: &[&str]| transport::run_git(&source, args).unwrap();
+    git(&["init", "-b", "sync"]);
+    let commit = |value: &str| {
+        fs::write(source.join("sample"), value).unwrap();
+        // Git can silently unpack small fetches without reporting object counts.
+        for i in 0..120 {
+            fs::write(source.join(format!("item-{i}")), format!("{value}-{i}")).unwrap();
+        }
+        git(&["add", "."]);
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.org",
+            "commit",
+            "-m",
+            value,
+        ]);
+        git(&["rev-parse", "HEAD:sample"])
+    };
+    let old = commit("superseded");
+    git(&["branch", "unrelated"]);
+    commit("current");
+    let transport = SyncTransport::Git {
+        repo_url: source.to_string_lossy().into(),
+        branch: "sync".into(),
+        local_clone: mirror.clone(),
+    };
+    let refresh = |missing: &str, expected: &str| {
+        let mut events = Vec::new();
+        let _guard = transport::open_with_progress(
+            tmp.path(),
+            &transport,
+            &AtomicBool::new(false),
+            &mut |event| events.push(event.stage),
+        )
+        .unwrap();
+        assert!(events.iter().any(|stage| stage == "git_fetching"));
+        assert!(
+            events.iter().any(|stage| stage == "git_receiving"),
+            "{events:?}"
+        );
+        assert_eq!(fs::read_to_string(mirror.join("sample")).unwrap(), expected);
+        assert_eq!(
+            transport::run_git(&mirror, &["rev-list", "--count", "HEAD"]).unwrap(),
+            "1"
+        );
+        assert!(transport::run_git(&mirror, &["cat-file", "-e", missing]).is_err());
+        assert!(
+            transport::run_git(&mirror, &["rev-parse", "--verify", "origin/unrelated"]).is_err()
+        );
+    };
+    refresh(&old, "current");
+    let middle = commit("skipped");
+    commit("latest");
+    refresh(&middle, "latest");
 }

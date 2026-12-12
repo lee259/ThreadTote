@@ -10,7 +10,7 @@ import { agentLogos, agentName } from "../shared/agents";
 import { pill } from "../shared/appearance.css";
 import { formatSize, pathName } from "../shared/format";
 import {
-  IconArrowRight, IconBot, IconBrain, IconCheck, IconCommand, IconFileText, IconFolder, IconGitBranch, IconLock, IconMessage,
+  IconHistory, IconArrowRight, IconBot, IconBrain, IconCheck, IconCommand, IconFileText, IconFolder, IconGitBranch, IconLock, IconMessage,
   IconPaperclip, IconPlug, IconPuzzle, IconRefresh, IconSearch, IconSettings, IconShieldCheck, IconSliders, IconSparkles, IconSync, IconWebhook,
 } from "../shared/icons";
 import type { Agent, AutoSyncConfig, AutoSyncItemStatus, AutoSyncStatusItem, AutoSyncProgress, AutoSyncReport, Dependency } from "../tauri/protocol";
@@ -67,11 +67,14 @@ const CATEGORY_ICONS: Record<Exclude<CategoryKey, "sessions">, typeof IconFolder
 export interface WorkspaceSyncMode {
   repairable?: boolean;
   localByAgent?: Partial<Record<Agent, number>>;
-  incomingByAgent?: Partial<Record<Agent, number>>;
+  overview: ReactNode;
+  overviewActive: boolean;
+  onOverview: () => void;
+  onBrowse: () => void;
+  onHistory: () => void;
+  deviceLabel: string;
   onWorkspaces?: () => void;
-  onShowIncoming?: (agent: Agent) => void;
   destinationLabel: string;
-  destinationKind: "git" | "folder";
   destinationWebUrl?: string | null;
   backgroundEnabled: boolean;
   activity: ReactNode;
@@ -147,8 +150,6 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   const terms = term ? term.split(/\s+/) : [];
   const active = (agent: Agent) => includedAgents.includes(agent);
   const matchesTerms = (haystack: string) => terms.every(part => haystack.includes(part));
-  const visiblePending = (item: AutoSyncStatusItem) => (filter === "all" || item.agent === filter)
-    && matchesTerms(`${agentName(item.agent)} ${item.relative_path}`.toLowerCase());
   const visible = (items: ScopeItem[], groupContext = "") => items.filter(item => {
     if (filter !== "all" && item.agent !== filter) return false;
     if (!terms.length) return true;
@@ -242,20 +243,21 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   }
 
   const activeTab = section;
-  const showSkeleton = scanning;
+  const overview = syncMode?.overviewActive && !isSyncPreview;
+  const showSkeleton = scanning && !overview && !isSyncPreview;
   const visibleTabGroups = activeTab === "workspaces" ? workspaceGroups : globalGroups;
   const filteredAgentScopes = agentScopes.filter(scope => scope.inventory && (filter === "all" || scope.agent === filter));
-  const depGroupSummaries = DEP_GROUPS.map(group => {
+  const depGroupSummaries = syncMode ? [] : DEP_GROUPS.map(group => {
     const { rows, unreadable } = buildPluginRows(filteredAgentScopes, includedAgents, query, group.kind);
     const total = buildPluginRows(filteredAgentScopes, includedAgents, "", group.kind).rows.length;
     const selectedTotal = buildPluginRows(filteredAgentScopes, includedAgents, "", group.kind).rows.filter(row => row.included).length;
     return { ...group, rows, unreadable, total, selectedTotal };
   }).filter(group => group.total > 0);
 
-  const showingOptions = activeTab === "global" && activeGroup === OPTIONS_KEY;
-  const activeDepGroup = activeTab === "global" ? depGroupSummaries.find(group => group.key === activeGroup) : undefined;
+  const showingOptions = !syncMode && activeTab === "global" && activeGroup === OPTIONS_KEY;
+  const activeDepGroup = !syncMode && activeTab === "global" ? depGroupSummaries.find(group => group.key === activeGroup) : undefined;
   const showingCustomPanel = showingOptions || Boolean(activeDepGroup);
-  const currentGroup = showingCustomPanel ? undefined : (visibleTabGroups.find(group => group.key === activeGroup) ?? visibleTabGroups[0]);
+  const currentGroup = showingCustomPanel || overview || isSyncPreview ? undefined : (visibleTabGroups.find(group => group.key === activeGroup) ?? visibleTabGroups[0]);
 
   const selectablePluginRows = (activeDepGroup?.rows ?? []).filter(row => row.agentActive);
   const visibleSelectedPluginCount = selectablePluginRows.filter(row => row.included).length;
@@ -265,12 +267,14 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   const excludedVisibleAgents = filteredAgentScopes.filter(scope => !active(scope.agent)).map(scope => scope.agent);
 
   function selectTab(next: "workspaces" | "global") {
+    syncMode?.onBrowse();
     scopeScroll.current = 0;
-    const nextFirst = next === "workspaces" ? workspaceGroups[0]?.key : (globalGroups[0]?.key ?? OPTIONS_KEY);
+    const nextFirst = next === "workspaces" ? workspaceGroups[0]?.key : (globalGroups[0]?.key ?? (syncMode ? undefined : OPTIONS_KEY));
     onScopeEditorChange(previous => ({ ...previous, section: next, activeGroup: nextFirst }));
   }
 
   function selectGroup(key: string) {
+    syncMode?.onBrowse();
     scopeScroll.current = 0;
     onScopeEditorChange(previous => ({ ...previous, activeGroup: key }));
   }
@@ -289,7 +293,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   }
 
   function renderNavGroup(group: SidebarGroup) {
-    const selectedCount = group.items.filter(item => item.selected && active(item.agent)).length;
+    const selectedCount = syncMode ? group.items.length : group.items.filter(item => item.selected && active(item.agent)).length;
     const isCurrent = currentGroup?.key === group.key;
     const partial = selectedCount > 0 && selectedCount < group.items.length;
     const NavIcon = group.icon
@@ -326,12 +330,15 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
       ? currentGroup.items
       : currentSections.find(item => item.key === activeSectionKey)?.items ?? currentGroup.items)
     : [];
+  const isPending = (item: ScopeItem) => {
+    const status = syncMode?.itemStatus(item.agent, item.category, item.path);
+    return Boolean(status && status !== "synced" && status !== "excluded_size");
+  };
   const displayedItems = syncMode
     ? sectionItems.filter(item => {
       if (syncMode.statusFilter === "all") return true;
-      const st = syncMode.itemStatus(item.agent, item.category, item.path);
-      if (syncMode.statusFilter === "synced") return st === "synced";
-      return st !== "synced";
+      if (syncMode.statusFilter === "synced") return syncMode.itemStatus(item.agent, item.category, item.path) === "synced";
+      return isPending(item);
     })
     : sectionItems;
   const currentSelectable = displayedItems.filter(item => active(item.agent));
@@ -372,14 +379,23 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
       <WorkbenchLayout>
         <aside className={styles.sidebar} aria-label={t("Scope groups")}>
           {modeNav}
-          <div className={styles.agentPanel} role="group" aria-label={syncMode ? t("Sync scope") : t("Bundle scope")}>
+          {syncMode && !isSyncPreview && <nav className={styles.syncNav} aria-label={t("Device sync")}>
+            <button type="button" className={styles.navButton} aria-current={overview ? "page" : undefined}
+              data-active={overview || undefined} onClick={syncMode.onOverview}>
+              <IconSync size={15} className={styles.navIcon} />{t("Sync overview")}
+            </button>
+            <button type="button" className={styles.navButton} disabled={disabled || effectiveSyncing} onClick={syncMode.onWorkspaces}>
+              <IconGitBranch size={15} className={styles.navIcon} />{t("Git workspaces")}
+            </button>
+            <button type="button" className={styles.navButton} onClick={syncMode.onHistory}>
+              <IconHistory size={15} className={styles.navIcon} />{t("Sync history")}
+            </button>
+          </nav>}
+          {isSyncPreview && <p className={styles.reviewNote}>{t("These files are absent locally. Confirm to remove their copies at the sync destination.")}</p>}
+          {!isSyncPreview && <div className={styles.agentPanel} role="group" aria-label={syncMode ? t("Local files") : t("Bundle scope")}>
             <div className={styles.agentPanelHead}>
-              <span>{syncMode ? t("Sync scope") : t("Bundle scope")}</span>
+              <span>{syncMode ? t("Local files") : t("Bundle scope")}</span>
               <div className={styles.agentPanelActions}>
-                {syncMode?.onWorkspaces && <Button size="compact-xs" variant="subtle"
-                  disabled={disabled || effectiveSyncing || isSyncPreview} onClick={syncMode.onWorkspaces}>
-                  {t("Git workspaces")}
-                </Button>}
                 {!syncMode && filteredActiveAgents.length > 0 && (
                   <Button size="compact-xs" variant="subtle" color="gray" disabled={disabled}
                     onClick={() => filteredSelectedTotal > 0 ? onClearAgents(filteredActiveAgents) : onSelectAllAgents(filteredActiveAgents)}>
@@ -396,7 +412,6 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
               const name = agentName(scope.agent);
               const included = includedAgents.includes(scope.agent);
               const focused = filter === scope.agent;
-              const incomingCount = syncMode?.incomingByAgent?.[scope.agent] ?? 0;
               return (
                 <div key={scope.agent} className={styles.agentRow} data-active={focused || undefined}>
                   {!syncMode && (
@@ -411,21 +426,18 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                   <button
                     type="button"
                     className={styles.agentFilterBtn}
-                    data-incoming={!isSyncPreview && incomingCount > 0 || undefined}
                     aria-pressed={focused}
                     title={focused ? t("All agents") : t("Filter by agent")}
-                    onClick={() => onScopeEditorChange(previous => ({
-                      ...previous,
-                      filter: previous.filter === scope.agent ? "all" : scope.agent,
-                    }))}
+                    onClick={() => {
+                      syncMode?.onBrowse();
+                      onScopeEditorChange(previous => ({
+                        ...previous, filter: previous.filter === scope.agent ? "all" : scope.agent,
+                      }));
+                    }}
                   >
                     <img className={styles.agentLogo} width={16} height={16} src={agentLogos[scope.agent]} alt="" />
                     <span>{name}</span>
                     {(() => {
-                      if (isSyncPreview) {
-                        const pending = syncMode.previewItems?.filter(item => item.agent === scope.agent).length ?? 0;
-                        return <span className={styles.agentCount}>{pending}</span>;
-                      }
                       const agentProg = agentProgressMap?.[scope.agent];
                       const isDone = Boolean(
                         remoteSyncDone && included
@@ -471,17 +483,10 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                       );
                     })()}
                   </button>
-                  {syncMode && !isSyncPreview && incomingCount > 0 && (
-                    <Button size="compact-xs" variant="light" px={5}
-                      aria-label={t("{0} · {1} incoming files", name, incomingCount)}
-                      onClick={() => syncMode.onShowIncoming?.(scope.agent)}>
-                      {t("{0} incoming", incomingCount)}
-                    </Button>
-                  )}
                 </div>
               );
             })}
-          </div>
+          </div>}
 
           {!isSyncPreview && <>
           <div className={styles.sidebarTabs} role="tablist" aria-label={t("Scope groups")}>
@@ -494,7 +499,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
             <button type="button" role="tab" aria-selected={activeTab === "global"}
               className={styles.sidebarTab} data-active={activeTab === "global" || undefined}
               onClick={() => selectTab("global")}>
-              {t("Global")}
+              {syncMode ? t("Global files") : t("Global")}
             </button>
           </div>
           <div className={styles.sidebarScroll}>
@@ -510,10 +515,12 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
               </div>
             ) : activeTab === "workspaces" ? (
               <div className={styles.sidebarSection}>
+                {syncMode && !workspaceGroups.length && <div className={styles.sectionLabel}>{t("No local sessions")}</div>}
                 {workspaceGroups.map(renderNavGroup)}
               </div>
             ) : (
               <div className={styles.sidebarSection}>
+                {syncMode && !globalGroups.length && <div className={styles.sectionLabel}>{t("No global files")}</div>}
                 {globalGroups.map(renderNavGroup)}
                 {!syncMode && depGroupSummaries.map(group => {
                   const isCurrent = activeDepGroup?.key === group.key;
@@ -566,7 +573,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                 ) : (
                   <>
                     <h2 className={styles.mainTitle}>
-                      {isSyncPreview ? t("Pending remote removals") : showingOptions ? t("Options & extra files")
+                      {overview ? t("Sync overview") : isSyncPreview ? t("Pending remote removals") : showingOptions ? t("Options & extra files")
                         : activeDepGroup ? t(activeDepGroup.label)
                           : currentGroup?.label ?? t("No matching content")}
                     </h2>
@@ -622,12 +629,12 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                     )}
                   </>
                 ))}
-                {syncMode && syncMode.destinationWebUrl && syncMode.onOpenRepo && (
+                {syncMode && !isSyncPreview && syncMode.destinationWebUrl && syncMode.onOpenRepo && (
                   <Button size="compact-xs" variant="subtle" onClick={syncMode.onOpenRepo}>
                     {t("Open repo ↗")}
                   </Button>
                 )}
-                {!showingOptions && searchControl}
+                {!showingOptions && !overview && !isSyncPreview && searchControl}
               </div>
             </div>
             {!syncMode && !showSkeleton && !showingCustomPanel && currentGroup?.workspace && (
@@ -669,7 +676,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                     >
                       <span>{t("Pending sync")}</span>
                       <span className={styles.sectionPillCount}>
-                        {sectionItems.filter(item => syncMode.itemStatus(item.agent, item.category, item.path) !== "synced").length}
+                        {sectionItems.filter(isPending).length}
                       </span>
                     </button>
                     <button
@@ -715,9 +722,9 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                 )}
               </div>
             )}
-            {!showSkeleton && <WorkbenchRoute
-              source={{ label: t("Source"), value: syncMode ? t("This device and other devices") : t("Local agent files") }}
-              destination={{ label: t("Destination"), value: syncMode?.destinationLabel || t("Choose when saving"), path: Boolean(syncMode) }}
+            {!showSkeleton && syncMode && <WorkbenchRoute
+              source={{ label: t("This device"), value: syncMode.deviceLabel }}
+              destination={{ label: t("Sync location"), value: syncMode.destinationLabel, path: true }}
             />}
           </div>
 
@@ -725,12 +732,12 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
             : syncMode?.previewing ? <WorkbenchTask label={t("Checking remote removals…")} running />
               : syncMode?.previewPending !== undefined ? <WorkbenchTask label={t("Review remote removals")}
                 meta={t("{0} files to remove from {1}", syncMode.previewPending, syncMode.destinationLabel)}
-                detail={t("These files are absent locally. Confirm to remove their copies at the sync destination.")} />
+                tone="warning" />
                 : syncMode?.result ?? task}
 
-          {isSyncPreview ? (
+          {overview ? syncMode.overview : isSyncPreview ? (
             <div className={styles.mainScroll}>
-              <SyncPreviewFiles items={(syncMode?.previewItems ?? []).filter(visiblePending)} disabled={disabled} onPreview={onPreviewItem} />
+              <SyncPreviewFiles items={syncMode?.previewItems ?? []} disabled={disabled} onPreview={onPreviewItem} />
             </div>
           ) : showSkeleton ? (
             <div className={styles.mainScroll} role="status" aria-live="polite">
@@ -776,7 +783,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
           ) : currentGroup ? (
             <div className={styles.mainScroll} ref={restoreScroll}
               onScroll={event => { scopeScroll.current = event.currentTarget.scrollTop; }}>
-              {excludedVisibleAgents.length > 0 && (
+              {!syncMode && excludedVisibleAgents.length > 0 && (
                 <div className={styles.notice} role="status">
                   <span>{t("{0} is excluded from the bundle. Include it to select its items.", excludedVisibleAgents.map(agentName).join(" · "))}</span>
                   <div>
@@ -824,7 +831,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                               <span className={styles.warning}>{t("Workspace needed to resume")}</span>
                             )}
                           </>}
-                          status={syncMode ? syncStatus ?? "pending_new" : undefined}
+                          status={syncStatus}
                           selection={syncMode ? undefined : {
                             checked: isChecked,
                             disabled: disabled || !active(item.agent),
@@ -900,10 +907,10 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                   variant="subtle"
                   color="gray"
                   disabled={disabled}
-                  leftSection={syncMode.destinationKind === "git" ? <IconGitBranch size={13} /> : <IconFolder size={13} />}
+                  leftSection={<IconSettings size={13} />}
                   onClick={syncMode.onConfigure}
                 >
-                  {syncMode.destinationLabel}
+                  {t("Sync settings")}
                 </Button>
                 <Button
                   leftSection={<IconSync size={14} />}

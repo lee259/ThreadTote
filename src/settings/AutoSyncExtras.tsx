@@ -1,23 +1,19 @@
 import { Button } from "@mantine/core";
-import { SyncHistoryList } from "../sync/SyncHistoryList";
 import { useLanguage } from "../i18n/i18n";
 import type {
   AutoSyncConflict,
   AutoSyncConflictResolution,
-  AutoSyncHistoryEntry,
 } from "../tauri/protocol";
 import * as styles from "./SettingsModal.css";
 
 interface AutoSyncExtrasProps {
   disabled: boolean;
-  history: AutoSyncHistoryEntry[];
   pendingConflicts: AutoSyncConflict[];
   onResolveConflict: (conflict: AutoSyncConflict, resolution: AutoSyncConflictResolution) => void;
 }
 
 export function AutoSyncExtras({
   disabled,
-  history,
   pendingConflicts,
   onResolveConflict,
 }: AutoSyncExtrasProps) {
@@ -65,12 +61,6 @@ export function AutoSyncExtras({
         </div>
       )}
 
-      {history.length > 0 && (
-        <div className={styles.groupSection}>
-          <h2 className={styles.groupTitle}>{t("Recent sync runs")}</h2>
-          <SyncHistoryList entries={history.slice(0, 4)} />
-        </div>
-      )}
     </>
   );
 }

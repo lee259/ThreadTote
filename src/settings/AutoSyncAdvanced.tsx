@@ -74,7 +74,6 @@ export function AutoSyncAdvanced({
   return (
     <>
       <div className={styles.groupSection}>
-        <h2 className={styles.groupTitle}>{t("Schedule & device")}</h2>
         <div className={styles.card}>
           <div className={styles.settingRow}>
             <div className={styles.settingCopy}>
@@ -96,16 +95,6 @@ export function AutoSyncAdvanced({
 
           <div className={styles.settingBlock}>
             <div className={styles.fieldGrid}>
-              <TextInput
-                size="xs"
-                label={t("Device ID")}
-                disabled={disabled}
-                value={config.device_id}
-                onChange={event => {
-                  const device_id = event.currentTarget.value;
-                  onConfigChange(prev => ({ ...prev, device_id }));
-                }}
-              />
               {schedule.mode === "interval" && (
                 <NumberInput
                   size="xs"
@@ -173,21 +162,6 @@ export function AutoSyncAdvanced({
                 </div>
               )}
             </div>
-            {config.transport.kind === "git" && (
-              <TextInput
-                size="xs"
-                label={t("Branch")}
-                placeholder="main"
-                disabled={disabled}
-                value={config.transport.branch}
-                onChange={event => {
-                  const branch = event.currentTarget.value;
-                  onConfigChange(prev => prev.transport.kind === "git"
-                    ? { ...prev, transport: { ...prev.transport, branch } }
-                    : prev);
-                }}
-              />
-            )}
             {schedule.mode === "weekly" && (
               <div className={styles.weekdayRow} role="group" aria-label={t("Weekdays")}>
                 {WEEKDAYS.map(({ day, label }) => {

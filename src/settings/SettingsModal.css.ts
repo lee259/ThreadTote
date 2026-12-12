@@ -141,6 +141,7 @@ export const body = style({
   minHeight: 0,
   overflowY: "auto",
   padding: "24px 36px 36px",
+  selectors: { "&[data-sync]": { paddingBottom: 0, scrollPaddingBottom: 84 } },
   scrollbarWidth: "thin",
   "@media": {
     [windowWidth.compact]: { padding: "16px 20px 28px" },
@@ -342,6 +343,9 @@ export const statusOk = style({
 });
 
 export const statusError = style({
+  maxHeight: "18vh",
+  overflowY: "auto",
+  overflowWrap: "anywhere",
   margin: 0,
   fontSize: 12,
   color: theme.danger.text,
@@ -412,4 +416,18 @@ export const weekdayBtn = style({
       fontWeight: 600,
     },
   },
+});
+
+export const syncActions = style({
+  position: "sticky",
+  bottom: 0,
+  zIndex: 2,
+  maxHeight: "40vh",
+  overflowY: "auto",
+  display: "grid",
+  gap: 8,
+  padding: "12px 0",
+  borderTop: `1px solid ${theme.border.subtle}`,
+  background: theme.surface.panel,
+  overflowWrap: "anywhere",
 });

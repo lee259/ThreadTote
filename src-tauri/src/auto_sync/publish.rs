@@ -8,7 +8,7 @@ use super::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -53,6 +53,7 @@ fn remove_superseded_storage(
 pub(super) enum Scope<'a> {
     Selection,
     Device {
+        receipts: super::receipts::Receipts,
         roots: &'a Roots,
         removals: BTreeSet<String>,
         approved_hashes: Option<BTreeMap<String, String>>,
@@ -101,7 +102,8 @@ impl Publication<'_> {
         source_cache: &mut SourceCache,
         report: &mut AutoSyncReport,
         on_progress: &mut dyn FnMut(AutoSyncProgress),
-    ) -> Result<(), String> {
+    ) -> Result<BTreeSet<PathBuf>, String> {
+        let mut published = BTreeSet::new();
         let Self {
             home,
             config,
@@ -187,7 +189,8 @@ impl Publication<'_> {
                             &entry.source_sha256,
                         )
                 });
-            if unchanged_compressed_copy {
+            let received = matches!(&scope, Scope::Device { receipts, .. } if receipts.matches(&disk_path, source_cache, approved_hashes.and_then(|h| h.get(&key))));
+            if unchanged_compressed_copy || received {
                 if let Some(approved) = approved_hashes {
                     let source = source_cache.read(&disk_path, None).map_err(|error| {
                         format!(
@@ -199,7 +202,7 @@ impl Publication<'_> {
                         return Err(STALE_SYNC_PREVIEW.into());
                     }
                 }
-                // Keep the already-confirmed plain entry in the destination index.
+                // Preserve the existing index without publishing a second copy.
                 report.pushed_unchanged += 1;
             } else {
                 let existing = previous_index.files.get(&key).filter(|prev| {
@@ -266,6 +269,7 @@ impl Publication<'_> {
                     }
 
                     batch.bytes = batch.bytes.saturating_add(written);
+                    published.insert(disk_path);
                     batch.keys.push(key.clone());
                 }
 
@@ -335,6 +339,10 @@ impl Publication<'_> {
         let changed = next.changes.len() != previous_index.changes.len()
             || next.workspaces != previous_index.workspaces
             || report.pushed_added + report.pushed_updated + report.pushed_removed > 0;
+        // Receiving alone must not create an empty device commit.
+        if !selected && !changed && !index_path.exists() && next.files.is_empty() {
+            return Ok(published);
+        }
         if changed || !index_path.exists() || previous_index.home_dir != next.home_dir {
             save_index(&index_path, &next)?;
             remove_superseded_storage(&self_dir, &previous_index, &next)?;
@@ -369,7 +377,7 @@ impl Publication<'_> {
                 });
             }
         }
-        Ok(())
+        Ok(published)
     }
 }
 

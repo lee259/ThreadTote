@@ -321,7 +321,7 @@ export function ExportPreviewPanel({
                     disabled={disabled}
                     onClick={onSyncToRemote}
                   >
-                    {t("Sync to remote")}
+                    {t("Push selected files")}
                   </Button>
                 )}
                 <Button

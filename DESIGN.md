@@ -55,6 +55,13 @@ Keep task status in a compact row with the detail action at the end. During a ru
 
 File-level sync stores files over 64 MiB as verified parts, up to 256 MiB per source file. Show pending chunked sync for those files and an explicit size-limit status above that ceiling. Receivers must support chunked sync and verify the complete file before applying it.
 
+## Daily sync
+
+- Default to a per-agent overview of incoming and outgoing files. Show the local device and configured destination together. Open the matching pending list when a count is clicked. Keep the full list in the footer. Align category rows across agents. Distinguish unavailable remote counts from zero and label local-only totals while the remote is unknown.
+- Separate local browsing from transfer actions. Workspace and global filters never limit a sync or hide items in a removal confirmation.
+- Keep Git workspaces and sync history in the sidebar. Use one settings form for device sync setup and edits. Make changes to login and hooks explicit.
+- Use **Update from bundle** under Import for an incremental restore. Use **Push selected files** in Export for the one-way action.
+
 ## Move out
 
 - Open directly into the unified Move out workbench (no separate empty overview card or intermediate inventory page). Place agent include toggles (`Codex` / `Claude Code` with logos, counts, and a compact rescan control) at the top of the left sidebar, followed by a two-tab sidebar switch (`Workspaces` | `Global & options`) paired with a high-density right-hand content list.
@@ -97,6 +104,6 @@ Keep native button, checkbox, and dialog interactions available by keyboard. Giv
 ## UI checks
 
 - Review light and dark themes, English and Chinese labels, and both a typical window and the `720 × 560` minimum. Check lists, long paths, statuses, and footer actions.
-- The Windows Verify job launches the installed app and checks navigation bounds and pointer hit targets in WebView2 at typical, narrow-sidebar, and minimum viewport sizes across both languages and themes.
+- The Windows Release job launches the installed app and checks navigation bounds and pointer hit targets in WebView2 at typical, narrow-sidebar, and minimum viewport sizes across both languages and themes.
 - Walk through default selection, removing a session or workspace, creating and saving a bundle, restoring it, verifying with Codex, and copying the resume command. Check the primary action at each stage.
 - Check archive-only sessions, expired previews, sync conflicts, and verification failures. Confirm that the reasons and next actions are visible. Use the keyboard to select items, confirm, close dialogs, and copy a command.

@@ -141,7 +141,7 @@ export function RestoreView({
                   </button>
                   <button type="button" className={workbench.navButton} disabled={disabled} onClick={onOpenSync}>
                     <IconSync size={14} className={workbench.navIcon} />
-                    <span className={styles.sidebarActionLabel}>{t("Sync sessions")}</span>
+                    <span className={styles.sidebarActionLabel}>{t("Update from bundle")}</span>
                   </button>
                   <button type="button" className={workbench.navButton} disabled={disabled} onClick={onOpenRestoreFolder}>
                     <IconFolder size={14} className={workbench.navIcon} />

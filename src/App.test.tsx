@@ -174,7 +174,7 @@ async function openSyncPreview(plan: SyncReport) {
   await screen.findByRole("region", { name: "导出清单" });
   await waitFor(() => expect(screen.getByRole("button", { name: "导入" })).toHaveProperty("disabled", false));
   await user.click(screen.getByRole("button", { name: "导入" }));
-  await user.click(screen.getByRole("button", { name: "同步会话" }));
+  await user.click(screen.getByRole("button", { name: "从迁移包更新" }));
   await user.click(await screen.findByRole("button", { name: "选择文件" }));
   await screen.findByText("new.zip");
   await user.click(screen.getByRole("button", { name: "设置位置" }));
@@ -1066,7 +1066,7 @@ describe("桌面迁移", () => {
     await user.click(screen.getByRole("button", { name: "打开已有恢复目录" }));
     await screen.findByRole("heading", { name: "恢复完成" });
     expect(localStorage.getItem("agent-move.last-sync-destination")).toBe("/tmp/codex-recovery");
-    await user.click(screen.getByRole("button", { name: "同步会话" }));
+    await user.click(screen.getByRole("button", { name: "从迁移包更新" }));
     expect(await screen.findByText("/tmp/codex-recovery")).toBeTruthy();
   });
 
@@ -1479,15 +1479,15 @@ describe("桌面迁移", () => {
     expect(tabNames()).toEqual(["同步", "导出", "导入"]);
     const restoreTools = within(restore.getByRole("complementary", { name: "恢复工具" }));
     expect(restoreTools.getAllByRole("button").map(button => button.textContent)).toEqual([
-      "导入迁移包", "同步会话", "打开已有恢复目录",
+      "导入迁移包", "从迁移包更新", "打开已有恢复目录",
     ]);
-    await user.click(restoreTools.getByRole("button", { name: "同步会话" }));
-    await screen.findByRole("heading", { name: "同步会话" });
+    await user.click(restoreTools.getByRole("button", { name: "从迁移包更新" }));
+    await screen.findByRole("heading", { name: "从迁移包更新" });
     expect(tabNames()).toEqual(["同步", "导出", "导入"]);
     expect(moveIn().getAttribute("aria-pressed")).toBe("true");
     const syncTools = within(screen.getByRole("complementary", { name: "恢复工具" }));
     expect(syncTools.getAllByRole("button").map(button => button.textContent)).toEqual([
-      "导入迁移包", "同步会话", "打开已有恢复目录",
+      "导入迁移包", "从迁移包更新", "打开已有恢复目录",
     ]);
 
     await user.click(syncTools.getByRole("button", { name: "导入迁移包" }));
@@ -1610,13 +1610,13 @@ describe("桌面迁移", () => {
     await user.click(await screen.findByRole("button", { name: /将迁移包拖到这里/ }));
     await screen.findByText("clicked.zip");
 
-    await user.click(screen.getByRole("button", { name: "同步会话" }));
-    await screen.findByRole("heading", { name: "同步会话" });
+    await user.click(screen.getByRole("button", { name: "从迁移包更新" }));
+    await screen.findByRole("heading", { name: "从迁移包更新" });
     await waitFor(() => expect(api.onBundleDrag).toHaveBeenCalled());
     const [drag] = api.onBundleDrag.mock.lastCall!;
     act(() => drag({ type: "drop", paths: ["/tmp/sync-drop.zip"] }));
     await screen.findByText("sync-drop.zip");
-    expect(screen.getByRole("heading", { name: "同步会话" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "从迁移包更新" })).toBeTruthy();
   });
 
   it("工作台提示已排除的 Agent、支持清空搜索并可直达选项面板", async () => {
@@ -1656,7 +1656,7 @@ describe("桌面迁移", () => {
     render(<DesktopApp />);
     await screen.findByRole("region", { name: "导出清单" });
     await user.click(screen.getByRole("button", { name: "导入" }));
-    await user.click(screen.getByRole("button", { name: "同步会话" }));
+    await user.click(screen.getByRole("button", { name: "从迁移包更新" }));
     await user.click(await screen.findByRole("button", { name: "查看记录" }));
     await user.click(await screen.findByRole("button", { name: "预览同步回滚" }));
     await screen.findByRole("heading", { name: /同步回滚预览/ });
@@ -1691,7 +1691,7 @@ describe("桌面迁移", () => {
     await user.click(screen.getByRole("button", { name: "导入" }));
     await user.click(await screen.findByRole("button", { name: "选择文件" }));
     await screen.findByText("请先选择匹配的本机私钥后再预览。");
-    await user.click(screen.getByRole("button", { name: "同步会话" }));
+    await user.click(screen.getByRole("button", { name: "从迁移包更新" }));
     await screen.findByText("请先选择匹配的本机私钥后再预览。");
   });
 });
@@ -1749,7 +1749,7 @@ it("handles native menu actions and syncs menu language", async () => {
   await act(async () => {
     dispatchMenu?.("view-sync");
   });
-  await screen.findByRole("heading", { name: "同步会话" });
+  await screen.findByRole("heading", { name: "从迁移包更新" });
 
   await act(async () => {
     dispatchMenu?.("open-bundle");
@@ -1992,12 +1992,15 @@ it("configures remote sync once from Export Preview and pushes selected items", 
   render(<DesktopApp />);
   await previewBundle(user);
 
-  await user.click(await screen.findByRole("button", { name: "同步到远端" }));
+  await user.click(await screen.findByRole("button", { name: "推送选中文件" }));
   await screen.findByRole("dialog", { name: "配置远端同步目标" });
 
   await user.click(screen.getByRole("radio", { name: "共享目录" }));
   await user.click(screen.getByRole("button", { name: "iCloud Drive" }));
-  await user.click(screen.getByRole("button", { name: "保存并立即同步" }));
+  const background = screen.getByRole("checkbox", { name: "同时开启后台自动同步与开机自启" });
+  expect(background).toHaveProperty("checked", false);
+  await user.click(background);
+  await user.click(screen.getByRole("button", { name: "保存并推送文件" }));
 
   await waitFor(() => expect(api.saveAutoSyncConfig).toHaveBeenCalledWith(expect.objectContaining({
     enabled: true,
@@ -2058,7 +2061,7 @@ it("shows synced and pending items in the Sync workbench tab", async () => {
   render(<DesktopApp />);
   await screen.findByRole("region", { name: "自动同步" });
 
-  await user.click(await screen.findByRole("tab", { name: "全局与选项" }));
+  await user.click(await screen.findByRole("tab", { name: "全局文件" }));
   await user.click(await screen.findByRole("button", { name: /共享 Skill/ }));
   await screen.findByText("keep-skill");
   expect(screen.getByText("待分片同步")).toBeTruthy();
@@ -2101,7 +2104,7 @@ it("shows completed writes and incoming issues together in the sync result", asy
   expect(screen.getByText("无法写入同步历史：fixture")).toBeTruthy();
 });
 
-it("opens cross-workspace pending files and sync history from the Sync footer", async () => {
+it("opens cross-workspace pending files and sync history from the Sync workbench", async () => {
   const user = userEvent.setup();
   const existing = await desktop.getAutoSyncConfig();
   api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: {
@@ -2171,7 +2174,7 @@ it("opens cross-workspace pending files and sync history from the Sync footer", 
 
   await user.click(screen.getByRole("button", { name: "同步记录" }));
   const history = within(await screen.findByRole("dialog", { name: "同步记录" }));
-  expect(await history.findByText(/已推送 \+3/)).toBeTruthy();
+  expect(await history.findByText(/上传新增 3、更新 0、移除 0 · 接收新增 0、更新 0/)).toBeTruthy();
   expect(history.getByText("手动同步")).toBeTruthy();
   expect(history.getByText("自动同步")).toBeTruthy();
   expect(history.getByText("命令行 / Hook")).toBeTruthy();
@@ -2213,6 +2216,12 @@ it("starts workbench sync directly, keeps progress across tabs, and preserves co
   expect(api.runWorkbenchSync).toHaveBeenCalledWith(undefined, expect.any(String));
   expect(api.getAutoSyncStatus).not.toHaveBeenCalledWith(true);
   await act(async () => { finishRefresh(); });
+  await act(async () => progress({ stage: "git_fetching" }));
+  expect(screen.getByRole("progressbar", { name: "正在拉取 Git 最新快照…" }).hasAttribute("aria-valuenow")).toBe(false);
+  await act(async () => progress({ stage: "git_receiving", completed: 3, total: 25, transfer: "1.23 MiB · 90.00 KiB/s" }));
+  expect(screen.getByRole("progressbar", { name: "正在接收 Git 对象…" }).getAttribute("aria-valuenow")).toBe("12");
+  expect(screen.getByText("3/25 · 1.23 MiB · 90.00 KiB/s")).toBeTruthy();
+  expect(screen.queryByText("本轮已确认推送 0 个文件")).toBeNull();
   await act(async () => progress({ stage: "pushing", completed: 1, total: 2 }));
   expect(screen.getByRole("progressbar", { name: "正在检查本地文件变更…" }).getAttribute("aria-valuenow")).toBe("50");
   const runningDetails = screen.getByRole("button", { name: "任务详情" });
@@ -2412,6 +2421,25 @@ it("explains a Git HTTPS connection failure without another automatic remote req
   expect(api.getIncomingSync).toHaveBeenCalledTimes(2);
 });
 
+it("keeps retry visible and the complete diagnostic accessible when the remote fails", async () => {
+  const user = userEvent.setup();
+  const existing = await desktop.getAutoSyncConfig();
+  const raw = "fatal: " + "nested/".repeat(100) + "fixture.jsonl";
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: { ...existing.config,
+    transport: { kind: "folder", path: "/shared" } } });
+  api.getAutoSyncStatus.mockResolvedValue({ ...await desktop.getAutoSyncStatus(), configured: true,
+    items: [{ key: "demo", category: "sessions", agent: "codex", relative_path: "session.jsonl", bytes: 12, status: "pending_new" }] });
+  api.getIncomingSync.mockRejectedValue(new Error(raw));
+  render(<DesktopApp />);
+  await waitForExportReady();
+  await user.click(screen.getByRole("button", { name: "同步" }));
+  await screen.findByRole("button", { name: "重试" });
+  expect(screen.getByRole("button", { name: "本机 1 项待同步" })).toBeTruthy();
+  expect(screen.queryByText(raw)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "任务详情" }));
+  expect(await screen.findByText(raw)).toBeTruthy();
+});
+
 it("keeps the Git long-path error visible without flooding the workbench with checkout progress", async () => {
   const user = userEvent.setup();
   const existing = await desktop.getAutoSyncConfig();
@@ -2522,6 +2550,20 @@ describe("Git workspace sync", () => {
     return { user, modal };
   }
 
+  it("backs out of workspace confirmation and clears the search before closing", async () => {
+    api.listSyncWorkspaces.mockResolvedValue(listing);
+    const { user, modal } = await open();
+    await user.type(modal.getByRole("textbox"), "demo");
+    await user.click(modal.getByRole("button", { name: "克隆到新目录" }));
+    await user.keyboard("{Escape}");
+    expect(modal.getByRole("textbox")).toHaveProperty("value", "demo");
+    await user.keyboard("{Escape}");
+    expect(modal.getByRole("textbox")).toHaveProperty("value", "");
+    expect(api.restoreSyncWorkspace).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("requires a destination and explicit opt-in for changes before cloning", async () => {
     api.listSyncWorkspaces.mockResolvedValue(listing);
     api.pick.mockResolvedValue("D:\\Projects");
@@ -2574,4 +2616,67 @@ describe("Git workspace sync", () => {
     await user.click(modal.getByRole("button", { name: "分享选中的改动" }));
     expect(api.shareWorkspaceChanges).toHaveBeenCalledWith(project.source, ["chosen.txt"], "new-plan");
   });
+});
+
+it("connects from Sync using one settings form and does not start a transfer on save", async () => {
+  const user = userEvent.setup();
+  api.saveAutoSyncConfig.mockImplementation(async config => {
+    const saved = { config, config_path: "/tmp/test.toml" };
+    api.getAutoSyncConfig.mockResolvedValue(saved);
+    return saved;
+  });
+  render(<DesktopApp />);
+  await waitForExportReady();
+  await user.click(screen.getByRole("button", { name: "同步" }));
+  await user.click(await screen.findByRole("button", { name: "设置同步目标" }));
+  const settings = within(screen.getByRole("dialog", { name: "设置" }));
+  const address = settings.getByLabelText("仓库地址");
+  await user.type(address, "https://example.invalid/team/repo.git");
+  expect(address).toHaveProperty("value", "https://example.invalid/team/repo.git");
+  await user.click(settings.getByRole("button", { name: "保存设置" }));
+  await user.click(settings.getByRole("button", { name: "关闭设置" }));
+  expect(await screen.findByRole("heading", { name: "同步概览" })).toBeTruthy();
+  expect(screen.getByText("team/repo · main")).toBeTruthy();
+  expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+  expect(api.runAutoSync).not.toHaveBeenCalled();
+  expect(api.setAutostartEnabled).not.toHaveBeenCalled();
+});
+
+it("drills into a remote category, searches beyond the first page and keeps local browsing separate", async () => {
+  const user = userEvent.setup();
+  const current = await desktop.getAutoSyncConfig();
+  api.saveAutoSyncConfig.mockImplementation(async config => ({ config, config_path: "/tmp/sync.toml" }));
+  api.getAutoSyncConfig.mockResolvedValue({ ...current, config: { ...current.config, enabled: true,
+    transport: { kind: "folder", path: "/shared" } } });
+  api.getIncomingSync.mockResolvedValue({ devices: ["studio"], items: Array.from({ length: 65 }, (_, i) => ({
+    agent: "claude-code", category: "memories", device_id: "studio", bytes: 10, relative_path: `notes/topic-${i}.md`, review: false,
+  })) });
+  render(<DesktopApp />);
+  await user.click(await screen.findByRole("button", { name: "待接收 · Claude Code · 记忆 65" }));
+  const pending = within(await screen.findByRole("dialog", { name: "全部待同步" }));
+  expect(pending.getByRole("button", { name: "记忆 65" }).getAttribute("aria-pressed")).toBe("true");
+  expect(pending.getByText("已显示 50 / 65 个文件")).toBeTruthy();
+  await user.click(pending.getByRole("button", { name: "显示更多文件" }));
+  expect(pending.getByText("已显示 65 / 65 个文件")).toBeTruthy();
+  await user.type(pending.getByRole("searchbox"), "no-match");
+  await user.click(pending.getByRole("button", { name: "清除搜索" }));
+  expect(pending.getByRole("searchbox")).toBe(document.activeElement);
+  expect(pending.getByText("已显示 50 / 65 个文件")).toBeTruthy();
+  await user.type(pending.getByRole("searchbox"), "topic-64");
+  expect(pending.getByText("notes/topic-64.md")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(pending.getByRole("searchbox")).toHaveProperty("value", "");
+  await user.click(pending.getByRole("button", { name: "重置筛选" }));
+  expect(pending.getByRole("combobox")).toHaveProperty("value", "all");
+  expect(pending.getByRole("button", { name: "记忆 65" }).getAttribute("aria-pressed")).toBe("false");
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("tab", { name: "全局文件" }));
+  expect(screen.queryByRole("heading", { name: "同步概览" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "同步概览" }));
+  await user.click(screen.getByRole("switch", { name: "后台自动同步" }));
+  await waitFor(() => expect(api.saveAutoSyncConfig).toHaveBeenCalledWith(expect.objectContaining({ enabled: false })));
+  await user.click(screen.getByRole("switch", { name: "后台自动同步" }));
+  await waitFor(() => expect(api.saveAutoSyncConfig).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: true })));
+  expect(api.setAutostartEnabled).not.toHaveBeenCalled();
+  expect(api.runWorkbenchSync).not.toHaveBeenCalled();
 });

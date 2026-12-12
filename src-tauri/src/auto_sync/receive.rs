@@ -1,6 +1,7 @@
 use super::paths::{
     decode_session_bytes, encode_session_bytes, local_destination_path, remap_session_jsonl,
 };
+use super::receipts::Receipt;
 use super::state::{
     lock_state, read_state, save_state, state_path, LocalSyncState, PendingReceive,
 };
@@ -199,6 +200,8 @@ impl Receiver<'_> {
             let current_hash = destination_hash(&destination)?;
             if current_hash.as_deref() == Some(&pending.intended_hash) {
                 self.state.pending_receives.remove(&state_key);
+                // Rebuild from the recovered source on the next pass.
+                self.state.receipts.remove(&state_key);
                 self.state
                     .applied
                     .insert(state_key.clone(), pending.source_hash.clone());
@@ -240,6 +243,14 @@ impl Receiver<'_> {
         let relocating = rebind
             && file.agent == Agent::ClaudeCode
             && !self.state.kept_local_deletions.contains_key(&state_key);
+        if !exists
+            && !rebind
+            && self.state.applied.get(&state_key) == Some(&file.source_sha256)
+            && super::has_compressed_session(file, &destination)
+        {
+            self.report.pulled_skipped += 1;
+            return Ok(());
+        }
         if !exists && !relocating && self.state.applied.contains_key(&state_key) {
             if self.state.kept_local_deletions.get(&state_key) == Some(&file.source_sha256) {
                 self.report.pulled_skipped += 1;
@@ -293,13 +304,13 @@ impl Receiver<'_> {
                 file,
                 destination,
                 pending.expected_hash.clone(),
-                &incoming.local_bytes,
+                &incoming,
             );
         }
 
         if !exists {
             if self.config.auto_merge {
-                self.write_received(device, key, file, destination, None, &incoming.local_bytes)?;
+                self.write_received(device, key, file, destination, None, &incoming)?;
             } else {
                 self.report.pulled_skipped += 1;
             }
@@ -314,6 +325,15 @@ impl Receiver<'_> {
         })?;
         let local_hash = sha256_hex(&local);
         if local == incoming.local_bytes {
+            self.state.receipts.insert(
+                state_key.clone(),
+                Some(Receipt::new(
+                    &destination,
+                    &self.transport_hash,
+                    &local_hash,
+                    incoming.session.as_deref(),
+                )),
+            );
             self.record_applied(state_key, file, local_hash);
             self.report.pulled_skipped += 1;
             return Ok(());
@@ -333,6 +353,12 @@ impl Receiver<'_> {
         let sessions = local_session.as_deref().zip(incoming.session.as_deref());
         // Retain the local session if it already contains all the remote turns.
         if sessions.is_some_and(|(local, remote)| local.starts_with(remote)) {
+            let receipt = sessions
+                .filter(|(local, remote)| local == remote)
+                .map(|(data, _)| {
+                    Receipt::new(&destination, &self.transport_hash, &local_hash, Some(data))
+                });
+            self.state.receipts.insert(state_key.clone(), receipt);
             self.record_applied(state_key, file, local_hash);
             self.report.pulled_skipped += 1;
             return Ok(());
@@ -349,14 +375,7 @@ impl Receiver<'_> {
         let clean_base = self.state.applied.get(&state_key) == Some(&local_hash)
             || self.state.applied_local_hashes.get(&state_key) == Some(&local_hash);
         if (fast_forward || clean_base) && self.config.auto_merge {
-            self.write_received(
-                device,
-                key,
-                file,
-                destination,
-                Some(local_hash),
-                &incoming.local_bytes,
-            )?;
+            self.write_received(device, key, file, destination, Some(local_hash), &incoming)?;
         } else {
             self.report_conflict(device, file, false);
         }
@@ -370,8 +389,9 @@ impl Receiver<'_> {
         file: &SyncFileEntry,
         destination: PathBuf,
         expected_hash: Option<String>,
-        bytes: &[u8],
+        incoming: &ReceivedContents,
     ) -> Result<(), String> {
+        let bytes = &incoming.local_bytes;
         let state_key = format!("{device}:{key}");
         let intended_hash = sha256_hex(bytes);
         let backup_directory = expected_hash.as_ref().map(|_| self.backup_dir.clone());
@@ -410,6 +430,15 @@ impl Receiver<'_> {
         }
         write_if_expected(&destination, expected_hash.as_deref(), bytes)?;
         self.state.pending_receives.remove(&state_key);
+        self.state.receipts.insert(
+            state_key.clone(),
+            Some(Receipt::new(
+                &destination,
+                &self.transport_hash,
+                &intended_hash,
+                incoming.session.as_deref(),
+            )),
+        );
         self.record_applied(state_key, file, intended_hash);
         if expected_hash.is_some() {
             self.report.pulled_updated += 1;
@@ -455,13 +484,13 @@ impl Receiver<'_> {
     }
 }
 
-struct ReceivedContents {
-    local_bytes: Vec<u8>,
-    session: Option<Vec<u8>>,
+pub(super) struct ReceivedContents {
+    pub(super) local_bytes: Vec<u8>,
+    pub(super) session: Option<Vec<u8>>,
 }
 
 impl ReceivedContents {
-    fn prepare(
+    pub(super) fn prepare(
         bytes: Vec<u8>,
         category: &str,
         relative_path: &str,
@@ -593,21 +622,34 @@ pub fn resolve_conflict(
         let plain_bytes =
             mirror_file::read(&remote_device_dir, entry, config, &AtomicBool::new(false))?
                 .ok_or_else(|| format!("Could not read remote file {}.", entry.relative_path))?;
-        let bytes_to_write =
-            ReceivedContents::prepare(plain_bytes, category, relative_path, &mappings)?.local_bytes;
+        let incoming = ReceivedContents::prepare(plain_bytes, category, relative_path, &mappings)?;
+        let bytes_to_write = incoming.local_bytes;
         if dest_path.is_file() {
             let backup_dir =
                 default_backup_root(home).join(format!("conflict-resolve-{}", unix_now()));
             backup_path = Some(backup_file(&backup_dir, &key, &dest_path)?);
         }
         atomic_write(&dest_path, &bytes_to_write)?;
-        written_hash = Some(sha256_hex(&bytes_to_write));
+        let hash = sha256_hex(&bytes_to_write);
+        let transport =
+            sha256_hex(&serde_json::to_vec(&config.transport).map_err(|e| e.to_string())?);
+        state.receipts.insert(
+            state_key.clone(),
+            Some(Receipt::new(
+                &dest_path,
+                &transport,
+                &hash,
+                incoming.session.as_deref(),
+            )),
+        );
+        written_hash = Some(hash);
     }
 
     if let Some(hash) = written_hash {
         state.applied_local_hashes.insert(state_key.clone(), hash);
         state.kept_local_deletions.remove(&state_key);
     } else {
+        state.receipts.insert(state_key.clone(), None);
         match fs::read(&dest_path) {
             Ok(local_bytes) => {
                 state.kept_local_deletions.remove(&state_key);

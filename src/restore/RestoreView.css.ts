@@ -2,9 +2,9 @@ import { globalStyle, style } from "@vanilla-extract/css";
 import { theme, windowWidth } from "../shared/theme.css";
 
 export const dropArea = style({
-  display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left",
+  display: "grid", alignContent: "center", justifyItems: "center", gap: 12, width: "100%", textAlign: "center",
   font: "inherit", color: "inherit", background: theme.surface.panel, cursor: "pointer",
-  minHeight: 88, padding: 16,
+  minHeight: "clamp(160px, 32vh, 300px)", padding: 24,
   border: `1px dashed ${theme.border.strong}`, borderRadius: theme.radius.medium,
   transition: "border-color 120ms ease, background-color 120ms ease",
   selectors: {
@@ -37,9 +37,6 @@ export const sidebarContent = style({
 export const secondaryActions = style({
   display: "grid",
   gap: 2,
-  "@media": {
-    [windowWidth.compact]: { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" },
-  },
 });
 
 export const sidebarActionLabel = style({

@@ -1,20 +1,19 @@
+import { SyncOverview } from "./SyncOverview";
 import { WorkspaceSyncModal } from "./WorkspaceSyncModal";
 import { SyncPullIssues } from "./SyncPullIssues";
 import { GitSyncHelp } from "./GitSyncHelp";
 import { SyncActivity, type PendingView } from "./SyncActivity";
 import { WorkbenchLayout } from "../shared/Workbench";
 import { WorkbenchTask } from "../shared/WorkbenchTask";
-import { Button, Checkbox, SegmentedControl, TextInput } from "@mantine/core";
+import { Button } from "@mantine/core";
 import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { AgentScopeSummary, ScopeEditorState } from "../export/ExportView.types";
 import { ItemPreviewModal } from "../export/ItemPreviewModal";
-import { RemoteSyncModal } from "../export/RemoteSyncModal";
 import type { CategoryKey } from "../export/selection";
 import { WorkspaceScope, type WorkspaceSyncMode } from "../export/WorkspaceScope";
 import { useLanguage } from "../i18n/i18n";
 import { pathName } from "../shared/format";
 import * as workbench from "../shared/Workbench.css";
-import * as settingsStyles from "../settings/SettingsModal.css";
 import { desktop } from "../tauri/native";
 import type {
   Agent,
@@ -46,11 +45,9 @@ interface AutoSyncWorkbenchProps {
 
 const cachedSyncState: {
   config: AutoSyncConfig | null;
-  icloudFolder: string | null;
   snapshot: AutoSyncStatusSnapshot | null;
 } = {
   config: null,
-  icloudFolder: null,
   snapshot: null,
 };
 
@@ -99,7 +96,6 @@ export function AutoSyncWorkbench({
 }: AutoSyncWorkbenchProps) {
   const { t, errorText } = useLanguage();
   const [config, setConfig] = useState<AutoSyncConfig | null>(cachedSyncState.config);
-  const [icloudFolder, setIcloudFolder] = useState<string | null>(cachedSyncState.icloudFolder);
   const [snapshot, setSnapshot] = useState<AutoSyncStatusSnapshot | null>(cachedSyncState.snapshot);
   const [loadingConfig, setLoadingConfig] = useState(!cachedSyncState.config);
   const [syncing, setSyncing] = useState(false);
@@ -120,7 +116,9 @@ export function AutoSyncWorkbench({
   const [cancelling, setCancelling] = useState(false);
   const [progress, setProgress] = useState<AutoSyncProgress | null>(null);
   const [liveSyncedKeys, setLiveSyncedKeys] = useState<Set<string>>(() => new Set());
-  const [setupModalOpen, setSetupModalOpen] = useState(false);
+  const [savingBackground, setSavingBackground] = useState(false);
+  const [overview, setOverview] = useState(true);
+  const [history, setHistory] = useState(false);
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "synced">("all");
   const [scopeEditor, setScopeEditor] = useState<ScopeEditorState>({
     filter: "all",
@@ -129,12 +127,6 @@ export function AutoSyncWorkbench({
   });
   const scopeScroll = useRef(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
-
-  // Inline first-time setup state
-  const [setupAutoBg, setSetupAutoBg] = useState(false);
-  const [setupSaving, setSetupSaving] = useState(false);
-  const [gitMemory, setGitMemory] = useState({ repo_url: "", branch: "main", local_clone: "" });
-  const [folderMemory, setFolderMemory] = useState("");
 
   const { itemPreview, openItemPreview, loadMoreItemPreview, closeItemPreview } = useSyncItemPreview(onPreviewItem);
 
@@ -149,18 +141,7 @@ export function AutoSyncWorkbench({
       ]);
       if (request !== snapshotRequest.current) return;
       cachedSyncState.config = cfgRes.config;
-      cachedSyncState.icloudFolder = cfgRes.icloud_folder ?? null;
       setConfig(cfgRes.config);
-      setIcloudFolder(cfgRes.icloud_folder ?? null);
-      if (cfgRes.config.transport.kind === "git") {
-        setGitMemory({
-          repo_url: cfgRes.config.transport.repo_url,
-          branch: cfgRes.config.transport.branch || "main",
-          local_clone: cfgRes.config.transport.local_clone,
-        });
-      } else {
-        setFolderMemory(cfgRes.config.transport.path);
-      }
       if (statusRes) {
         cachedSyncState.snapshot = statusRes;
         setSnapshot(statusRes);
@@ -238,12 +219,16 @@ export function AutoSyncWorkbench({
   }, []);
 
   useEffect(() => {
-    if (active && !manualRun.current && !observedRun.current && !previewing && !previewSnapshot) void refreshSyncStatus();
+    if (active && !manualRun.current && !observedRun.current && !previewing) void refreshSyncStatus();
   }, [active, configVersion]);
 
   useEffect(() => {
     setBackup(undefined);
     setOutcome(undefined);
+    setPreviewSnapshot(undefined);
+    setScopeEditor({ filter: "all", query: "", section: "workspaces" });
+    setStatusFilter("all");
+    setOverview(true);
   }, [configVersion]);
 
   const configured = Boolean(
@@ -387,7 +372,8 @@ export function AutoSyncWorkbench({
   }
 
   async function toggleBackgroundAutoSync(enabled: boolean) {
-    if (!config) return;
+    if (!config || savingBackground) return;
+    setSavingBackground(true);
     try {
       const saved = await desktop.saveAutoSyncConfig({
         ...config,
@@ -396,161 +382,26 @@ export function AutoSyncWorkbench({
       });
       cachedSyncState.config = saved.config;
       setConfig(saved.config);
-      if (enabled) {
-        await desktop.setAutostartEnabled?.(true)?.catch(() => {});
-      }
     } catch (err) {
       onNotify?.(errorText(err instanceof Error ? err.message : String(err)), true);
-    }
-  }
-
-  async function saveInlineSetupAndSync() {
-    if (!config || !configured) return;
-    setSetupSaving(true);
-    try {
-      const saved = await desktop.saveAutoSyncConfig({
-        ...config,
-        enabled: setupAutoBg,
-        keep_running_in_background: setupAutoBg ? true : config.keep_running_in_background,
-      });
-      cachedSyncState.config = saved.config;
-      setConfig(saved.config);
-      if (setupAutoBg) {
-        await desktop.setAutostartEnabled?.(true)?.catch(() => {});
-      }
-      const fresh = await desktop.getAutoSyncStatus?.();
-      if (fresh) {
-        cachedSyncState.snapshot = fresh;
-        setSnapshot(fresh);
-      }
-      setSetupSaving(false);
-      void runSyncNow();
-    } catch (err) {
-      setSetupSaving(false);
-      onNotify?.(errorText(err instanceof Error ? err.message : String(err)), true);
+    } finally {
+      setSavingBackground(false);
     }
   }
 
   if (!active) return null;
 
-  // First-time unconfigured setup card
-  if (!loadingConfig && config && !configured) {
+  if (!loadingConfig && !configured) {
     return (
       <section className="view-shell" aria-label={t("Auto-sync")}>
         <WorkbenchLayout>
-          <aside className={workbench.sidebar} aria-label={t("Auto-sync")}>
-            {modeNav}
-          </aside>
+          <aside className={workbench.sidebar}>{modeNav}</aside>
           <div className={styles.setupShell}>
             <div className={styles.setupCard}>
-              <h1 className={styles.setupTitle}>{t("Configure sync destination")}</h1>
-              <p className={styles.setupDesc}>
-                {t("Configure once to keep your coding agents continuously synced across devices.")}
-              </p>
-
-              <SegmentedControl
-                size="xs"
-                fullWidth
-                disabled={setupSaving}
-                value={config.transport.kind}
-                onChange={kind => {
-                  if (config.transport.kind === kind) return;
-                  if (config.transport.kind === "git") {
-                    setGitMemory({
-                      repo_url: config.transport.repo_url,
-                      branch: config.transport.branch || "main",
-                      local_clone: config.transport.local_clone,
-                    });
-                  } else {
-                    setFolderMemory(config.transport.path);
-                  }
-                  setConfig(prev => !prev ? prev : kind === "folder"
-                    ? { ...prev, transport: { kind: "folder", path: folderMemory } }
-                    : { ...prev, transport: { kind: "git", ...gitMemory } });
-                }}
-                data={[
-                  { value: "git", label: t("Private Git repo") },
-                  { value: "folder", label: t("Shared folder") },
-                ]}
-              />
-
-              {config.transport.kind === "git" ? (
-                <div className={settingsStyles.inlineField}>
-                  <TextInput
-                    size="xs"
-                    style={{ flex: 1 }}
-                    label={t("Repository URL")}
-                    placeholder="git@github.com:user/threadtote-sync.git"
-                    disabled={setupSaving}
-                    value={config.transport.repo_url}
-                    onChange={e => {
-                      const repo_url = e.currentTarget.value;
-                      setConfig(prev => prev && prev.transport.kind === "git"
-                        ? { ...prev, transport: { ...prev.transport, repo_url } }
-                        : prev);
-                    }}
-                  />
-                  <Button
-                    size="xs"
-                    variant="default"
-                    disabled={setupSaving}
-                    onClick={() => void desktop.openExternalUrl("https://github.com/new?name=threadtote-sync&visibility=private").catch(() => {})}
-                  >
-                    {t("New repo ↗")}
-                  </Button>
-                </div>
-              ) : (
-                <div className={settingsStyles.inlineField}>
-                  <TextInput
-                    size="xs"
-                    style={{ flex: 1 }}
-                    label={t("Sync folder")}
-                    placeholder="/Users/.../Library/Mobile Documents/com~apple~CloudDocs/ThreadTote"
-                    disabled={setupSaving}
-                    value={config.transport.path}
-                    onChange={e => {
-                      const path = e.currentTarget.value;
-                      setConfig(prev => prev && prev.transport.kind === "folder"
-                        ? { ...prev, transport: { kind: "folder", path } }
-                        : prev);
-                    }}
-                  />
-                  {icloudFolder && config.transport.path !== icloudFolder && (
-                    <Button
-                      size="xs"
-                      variant="default"
-                      disabled={setupSaving}
-                      onClick={() => setConfig(prev => prev ? { ...prev, transport: { kind: "folder", path: icloudFolder } } : prev)}
-                    >
-                      {t("iCloud Drive")}
-                    </Button>
-                  )}
-                  <Button
-                    size="xs"
-                    variant="default"
-                    disabled={setupSaving}
-                    onClick={() => void desktop.pick("syncDestination").then(path => {
-                      if (path) setConfig(prev => prev ? { ...prev, transport: { kind: "folder", path } } : prev);
-                    })}
-                  >
-                    {t("Choose folder")}
-                  </Button>
-                </div>
-              )}
-
-              <Checkbox
-                size="xs"
-                disabled={setupSaving}
-                checked={setupAutoBg}
-                onChange={e => setSetupAutoBg(e.currentTarget.checked)}
-                label={t("Also enable background auto-sync & launch at login")}
-              />
-
-              <div className={settingsStyles.actionRow} style={{ justifyContent: "flex-end" }}>
-                <Button size="xs" disabled={setupSaving || !configured} onClick={() => void saveInlineSetupAndSync()}>
-                  {setupSaving ? t("Saving…") : t("Save & sync now")}
-                </Button>
-              </div>
+              <h1 className={styles.setupTitle}>{t("Connect your devices")}</h1>
+              <p className={styles.setupDesc}>{t("Choose the same private Git repository or shared folder on both devices. Test the connection and save before your first sync.")}</p>
+              {remoteError && <p role="alert">{errorText(remoteError)}</p>}
+              <div><Button size="sm" onClick={onOpenSyncSettings} disabled={disabled}>{t("Set up sync")}</Button></div>
             </div>
           </div>
         </WorkbenchLayout>
@@ -573,6 +424,12 @@ export function AutoSyncWorkbench({
   const repo = config?.transport.kind === "git" ? config.transport.repo_url : "";
   const repairable = Boolean(snapshot?.can_repair_cache && repo);
   const failure = outcome?.kind === "failed" ? outcome.message : undefined;
+  const remoteMessage = remoteError?.toLowerCase().includes("publickey")
+    ? t("SSH authentication failed. Check your key or use HTTPS in sync settings.")
+    : remoteError && errorText(remoteError);
+  const failureMessage = failure && errorText(failure);
+  const summarize = (message?: string) => message && message.length > 96
+    ? `${message.slice(0, 63)}…${message.slice(-30)}` : message;
   const result = report ? <WorkbenchTask
     label={needsAttention ? t("Sync needs attention") : conflicts.length ? t("Sync completed with conflicts") : t("Sync complete")}
     tone={needsAttention || conflicts.length ? "warning" : "success"}
@@ -598,8 +455,9 @@ export function AutoSyncWorkbench({
   /> : outcome && outcome.kind !== "complete" ? <WorkbenchTask
     label={outcome.kind === "cancelled" ? t("Sync cancelled") : t("Sync needs attention")}
     tone="warning"
+    detail={failureMessage && failureMessage.length > 96 ? <code>{failureMessage}</code> : undefined}
     meta={<>{[
-      failure ? errorText(failure) : undefined,
+      summarize(failureMessage),
       liveSyncedKeys.size ? t(isFolder ? "Written to sync folder: {0}" : "{0} files confirmed pushed this run", liveSyncedKeys.size) : undefined,
       t("{0} local files pending", pending),
     ].filter(Boolean).join(" · ")}
@@ -620,19 +478,18 @@ export function AutoSyncWorkbench({
   const remoteTask = repair ? <WorkbenchTask regionLabel={t("Remote sync status")} running
     label={repairLabels[repair.stage]} percent={repairPercent}
     meta={repairPercent === undefined ? undefined : `${repairPercent}%`} />
-    : repairable || remoteError || !incoming || incoming.items.length || backup || noPeers ? <WorkbenchTask
+    : repairable || remoteError || backup || (noPeers && !outcome) ? <WorkbenchTask
       regionLabel={t("Remote sync status")}
       label={repairable ? t("Git sync cache needs repair") : remoteError ? t("Could not check other devices")
-        : !incoming ? t("Checking other devices…") : noPeers ? t("No other devices found on this branch") : t("{0} incoming from other devices", incoming.items.length)}
+        : backup ? t("Cache repaired") : t("No other devices found on this branch")}
       tone={repairable || remoteError ? "warning" : undefined}
+      detail={remoteMessage && remoteMessage.length > 96 ? <code>{remoteMessage}</code> : undefined}
       meta={<>
         {repairable && <>{t("The old cache will be kept as a backup.")}{" "}</>}
         {remoteError ? <>
-          {remoteError.includes("publickey") ? t("SSH authentication failed. Check your key or use HTTPS in sync settings.") : errorText(remoteError)}{" "}
+          {summarize(remoteMessage)}{" "}
           <Button size="compact-xs" variant="subtle" onClick={() => void refreshSyncStatus()}>{t("Retry")}</Button>
-          <Button size="compact-xs" variant="subtle" onClick={onOpenSyncSettings}>{t("Sync settings")}</Button>
-        </> : noPeers ? t("Sync the source device first and check that both devices use the same branch and different device IDs.") : incoming && incoming.items.length > 0 ? (repairable
-          ? t("{0} incoming from other devices", incoming.items.length) : t("Open pending sync to see devices and files.")) : null}
+        </> : noPeers && !backup ? t("Sync the source device first and check that both devices use the same branch and different device IDs.") : null}
         {repo && (remoteError || !failure) && <GitSyncHelp repo={repo} raw={remoteError} repairable={repairable} />}
         {backup && <span> {t("Cache backup: {0}", backup)}</span>}
       </>}
@@ -641,21 +498,27 @@ export function AutoSyncWorkbench({
   for (const item of snapshot?.items ?? []) {
     if (item.status !== "pending_removal") localByAgent[item.agent]++;
   }
-  const incomingByAgent: Partial<Record<Agent, number>> = {};
-  for (const item of incoming?.items ?? []) {
-    incomingByAgent[item.agent] = (incomingByAgent[item.agent] ?? 0) + 1;
-  }
   const syncMode: WorkspaceSyncMode = {
     localByAgent: snapshot ? localByAgent : undefined,
-    incomingByAgent,
+    deviceLabel: config?.device_id ?? "…",
+    overviewActive: overview,
+    overview: <SyncOverview showEmpty={!syncing && !repairable && !failure && !needsAttention && !conflicts.length && !snapshot?.excluded_size}
+      lastSync={snapshot?.last_sync_at} onHistory={() => setHistory(true)} agents={config?.agents ?? []} incoming={incoming} failed={Boolean(remoteError)}
+      local={snapshot ? pendingItems : undefined} onOpen={setPendingView} />,
+    onOverview: () => {
+      setOverview(true);
+      setScopeEditor({ filter: "all", query: "", section: "workspaces" });
+      setStatusFilter("all");
+      scopeScroll.current = 0;
+    },
+    onBrowse: () => setOverview(false),
     onWorkspaces: () => setShowProjects(true),
-    onShowIncoming: agent => setPendingView({ agent, direction: "incoming" }),
+    onHistory: () => setHistory(true),
     repairable,
-    destinationLabel: config ? destShortName(config) : "",
-    destinationKind: config?.transport.kind ?? "git",
+    destinationLabel: config ? [destShortName(config), config.transport.kind === "git" && config.transport.branch].filter(Boolean).join(" · ") : "…",
     destinationWebUrl: webUrl,
     backgroundEnabled: Boolean(config?.enabled),
-    activity: <SyncActivity view={pendingView} onViewChange={setPendingView} incoming={incoming?.items} remoteUnknown={!incoming} items={snapshot ? pendingItems : undefined} excluded={snapshot?.excluded_size ?? 0}
+    activity: <SyncActivity history={history} onCloseHistory={() => setHistory(false)} view={pendingView} onViewChange={setPendingView} incoming={incoming?.items} remoteUnknown={!incoming} items={snapshot ? pendingItems : undefined} excluded={snapshot?.excluded_size ?? 0}
       scopes={agentScopes} disabled={disabled} readPreview={onPreviewItem} />,
     statusFilter,
     onStatusFilterChange: setStatusFilter,
@@ -664,11 +527,11 @@ export function AutoSyncWorkbench({
     cancelling,
     progress,
     previewing,
-    previewPending: previewSnapshot ? previewSnapshot.pending_new + previewSnapshot.pending_update + (previewSnapshot.pending_removal ?? 0) : undefined,
-    previewItems: previewSnapshot?.items.filter(item => item.status !== "synced"),
+    previewPending: previewSnapshot?.pending_removal,
+    previewItems: previewSnapshot?.items.filter(item => item.status === "pending_removal"),
     confirmedPushes,
     result: <>{remoteTask}{result}</>,
-    onBackToSync: () => setPreviewSnapshot(undefined),
+    onBackToSync: () => { setPreviewSnapshot(undefined); void refreshSyncStatus(); },
     onSyncNow: () => repairable && !previewSnapshot ? void repairAndSync() : void runSyncNow(),
     onCancelSync: () => {
       setCancelling(true);
@@ -677,7 +540,7 @@ export function AutoSyncWorkbench({
         onNotify?.(errorText(err instanceof Error ? err.message : String(err)), true);
       });
     },
-    onConfigure: () => { setPreviewSnapshot(undefined); setSetupModalOpen(true); },
+    onConfigure: onOpenSyncSettings,
     onToggleBackground: enabled => void toggleBackgroundAutoSync(enabled),
     onOpenRepo: webUrl ? () => void desktop.openExternalUrl(webUrl).catch(() => {}) : undefined,
   };
@@ -688,11 +551,11 @@ export function AutoSyncWorkbench({
         modeNav={modeNav}
         syncMode={syncMode}
         agentScopes={agentScopes}
-        includedAgents={includedAgents}
+        includedAgents={config?.agents ?? includedAgents}
         scopeEditor={scopeEditor}
         scopeScroll={scopeScroll}
         onScopeEditorChange={setScopeEditor}
-        disabled={disabled || repairing}
+        disabled={disabled || repairing || savingBackground}
         scanning={scanning}
         canExport={false}
         bundleCount={0}
@@ -724,19 +587,7 @@ export function AutoSyncWorkbench({
       />
 
       {showProjects && <WorkspaceSyncModal onClose={() => { setShowProjects(false); void refreshSyncStatus(); }}
-        onPull={() => { setShowProjects(false); void runSyncNow(true); }} disabled={disabled || syncing} />}
-      <RemoteSyncModal
-        opened={setupModalOpen}
-        preserveBackgroundSetting
-        onClose={() => setSetupModalOpen(false)}
-        onSavedAndStart={saved => {
-          cachedSyncState.config = saved;
-          setConfig(saved);
-          setSetupModalOpen(false);
-          void runSyncNow();
-        }}
-      />
-
+        onPull={() => { setShowProjects(false); setOverview(true); void runSyncNow(true); }} disabled={disabled || syncing} />}
       <ItemPreviewModal
         preview={itemPreview}
         onLoadMore={nextLimit => void loadMoreItemPreview(nextLimit)}

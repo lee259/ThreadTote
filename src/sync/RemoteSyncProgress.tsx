@@ -12,6 +12,10 @@ export function RemoteSyncProgress({ progress, cancelling, confirmed }: {
   let label = t("Syncing…");
   switch (progress?.stage) {
     case "connecting": label = t("Connecting to sync destination…"); break;
+    case "git_fetching": label = t("Fetching the latest Git snapshot…"); break;
+    case "git_receiving": label = t("Receiving Git objects…"); break;
+    case "git_resolving": label = t("Resolving Git deltas…"); break;
+    case "git_checkout": label = t("Updating the local Git cache…"); break;
     case "scanning": label = t("Scanning local sessions, memories, and skills…"); break;
     case "pushing": label = t("Checking local files for changes…"); break;
     case "uploading": label = progress.batch_index
@@ -20,19 +24,21 @@ export function RemoteSyncProgress({ progress, cancelling, confirmed }: {
     case "pushed": label = t("Git push confirmed"); break;
     case "pulling": label = t("Pulling changes from other devices…"); break;
   }
-  const count = !cancelling && progress?.stage === "pushing" && progress.total && progress.completed != null
+  const downloading = progress?.stage.startsWith("git_");
+  const count = !cancelling && (downloading || progress?.stage === "pushing") && progress?.total && progress.completed != null
     ? { done: progress.completed, total: progress.total }
     : undefined;
   const file = progress?.stage === "pushing" ? progress.current_file : undefined;
-  const checked = count && t("Checked {0} of {1}", count.done, count.total);
-  const pushed = confirmed !== undefined ? t("{0} files confirmed pushed this run", confirmed) : undefined;
+  const checked = count && (downloading ? `${count.done}/${count.total}` : t("Checked {0} of {1}", count.done, count.total));
+  const pushed = confirmed !== undefined && (confirmed > 0 || (!downloading && progress?.stage !== "connecting")) ? t("{0} files confirmed pushed this run", confirmed) : undefined;
   return <WorkbenchTask
     label={cancelling ? t("Cancelling sync…") : label}
     running
     percent={count ? count.done / count.total * 100 : undefined}
-    meta={[checked, pushed].filter(Boolean).join(" · ")}
+    meta={[checked, !cancelling && progress?.transfer, pushed].filter(Boolean).join(" · ")}
     detail={file && !cancelling
       ? <><span>{progress?.current_agent && agentName(progress.current_agent)} </span><code>{file}</code></>
+      : downloading && !cancelling ? t("Git progress measures the current step. Session and file counts are checked after download.")
       : t("No file details for this step.")}
   />;
 }

@@ -1,7 +1,7 @@
 //! Local mirrors, Git publication and shared-folder connectivity.
 use super::{
-    default_clone_dir, sanitize_device_id, state::DirLock, AutoSyncConfig, ConnectionTestResult,
-    DeviceIndex, SyncTransport,
+    default_clone_dir, sanitize_device_id, state::DirLock, AutoSyncConfig, AutoSyncProgress,
+    ConnectionTestResult, DeviceIndex, SyncTransport,
 };
 use crate::background_command;
 use std::{
@@ -69,10 +69,20 @@ pub(super) fn sync_git_command() -> Command {
 }
 
 fn run_git_cancellable(dir: &Path, args: &[&str], cancel: &AtomicBool) -> Result<String, String> {
+    run_git_progress(dir, args, cancel, &mut |_| {})
+}
+
+fn run_git_progress(
+    dir: &Path,
+    args: &[&str],
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(AutoSyncProgress),
+) -> Result<String, String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("Sync cancelled.".into());
     }
     let mut child = sync_git_command()
+        .env("LC_ALL", "C")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         // Each sync batch can invoke Git maintenance. Keep those background jobs
@@ -103,15 +113,22 @@ fn run_git_cancellable(dir: &Path, args: &[&str], cancel: &AtomicBool) -> Result
             buf
         })
     });
-    let stderr_handle = child.stderr.take().map(|mut pipe| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = pipe.read_to_end(&mut buf);
-            buf
-        })
-    });
+    let (tx, rx) = std::sync::mpsc::channel();
+    let stderr_handle = child
+        .stderr
+        .take()
+        .map(|pipe| std::thread::spawn(move || super::git_progress::read(pipe, tx)));
 
+    let mut drain = || {
+        let mut events = rx.try_iter().peekable();
+        while let Some(event) = events.next() {
+            if events.peek().is_none_or(|next| next.stage != event.stage) {
+                emit(event);
+            }
+        }
+    };
     let status = loop {
+        drain();
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill();
             let _ = child.wait();
@@ -144,6 +161,7 @@ fn run_git_cancellable(dir: &Path, args: &[&str], cancel: &AtomicBool) -> Result
         .and_then(|h| h.join().ok())
         .unwrap_or_default();
 
+    drain();
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_owned();
         let stdout = String::from_utf8_lossy(&stdout_bytes).trim().to_owned();
@@ -182,7 +200,18 @@ pub(super) fn verify_worktree(local_clone: &Path, cancel: &AtomicBool) -> Result
     Ok(())
 }
 
+#[cfg(test)]
 fn prepare_git_workspace(
+    repo_url: &str,
+    branch: &str,
+    local_clone: &Path,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    prepare_with_progress(&mut |_| {}, repo_url, branch, local_clone, cancel)
+}
+
+fn prepare_with_progress(
+    emit: &mut dyn FnMut(AutoSyncProgress),
     repo_url: &str,
     branch: &str,
     local_clone: &Path,
@@ -194,69 +223,114 @@ fn prepare_git_workspace(
     if cancel.load(Ordering::Relaxed) {
         return Err("Sync cancelled.".into());
     }
+    if branch.starts_with('-') || repo_url.starts_with('-') || branch.is_empty() {
+        return Err("Invalid Git sync repository or branch.".into());
+    }
     if !local_clone.join(".git").exists() {
+        let tip = branch_tip_cancellable(repo_url, branch, cancel)?;
         if let Some(parent) = local_clone.parent() {
             fs::create_dir_all(parent)
                 .map_err(|error| format!("Could not create clone parent directory: {error}"))?;
         }
         let parent = local_clone.parent().unwrap_or_else(|| Path::new("."));
-        run_git_cancellable(
-            parent,
-            &["clone", repo_url, &local_clone.to_string_lossy()],
-            cancel,
-        )
-        .map_err(|error| format!("Could not clone sync repository: {error}"))?;
-        // Checkout or create target branch.
-        if run_git(local_clone, &["rev-parse", "--verify", branch]).is_ok() {
-            let _ = run_git(local_clone, &["checkout", branch]);
-        } else if run_git(
-            local_clone,
-            &["rev-parse", "--verify", &format!("origin/{branch}")],
-        )
-        .is_ok()
-        {
-            let _ = run_git(
-                local_clone,
-                &["checkout", "-b", branch, &format!("origin/{branch}")],
-            );
+        if tip.is_some() {
+            emit(AutoSyncProgress {
+                stage: "git_fetching".into(),
+                ..Default::default()
+            });
+            run_git_progress(
+                parent,
+                &[
+                    "clone",
+                    "--progress",
+                    "--depth=1",
+                    "--single-branch",
+                    "--no-tags",
+                    "--no-local",
+                    "--branch",
+                    branch,
+                    "--",
+                    repo_url,
+                    &local_clone.to_string_lossy(),
+                ],
+                cancel,
+                emit,
+            )
+            .map_err(|error| format!("Could not clone sync repository: {error}"))?;
         } else {
-            let _ = run_git(local_clone, &["checkout", "-B", branch]);
+            // An unborn sync branch must not inherit another branch's data.
+            fs::create_dir_all(local_clone).map_err(|e| e.to_string())?;
+            if fs::read_dir(local_clone)
+                .map_err(|e| e.to_string())?
+                .next()
+                .is_some()
+            {
+                return Err("The Git sync cache directory is not empty.".into());
+            }
+            run_git_cancellable(local_clone, &["init", "-q", "-b", branch], cancel)?;
+            run_git(
+                local_clone,
+                &["remote", "add", "-t", branch, "origin", repo_url],
+            )?;
         }
         return Ok(());
     }
 
     verify_worktree(local_clone, cancel)?;
     let _ = run_git(local_clone, &["config", "core.autocrlf", "false"]);
-    let _ = run_git(local_clone, &["remote", "set-url", "origin", repo_url]);
+    run_git(local_clone, &["remote", "set-url", "origin", repo_url])?;
     // Clean any uncommitted leftovers from an earlier interrupted run so they never bloat the next batch.
     if run_git(local_clone, &["rev-parse", "--verify", "HEAD"]).is_ok() {
         let _ = run_git(local_clone, &["reset", "--hard", "HEAD"]);
     }
     let _ = run_git(local_clone, &["clean", "-fd", "--", "devices"]);
 
-    // A repaired shallow clone tracks one branch. Follow later settings changes.
-    if local_clone.join(".git/shallow").is_file() {
-        let wanted = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
-        if run_git(local_clone, &["config", "--get", "remote.origin.fetch"]).as_deref()
-            != Ok(&wanted)
-        {
-            run_git(
-                local_clone,
-                &["check-ref-format", &format!("refs/heads/{branch}")],
-            )?;
-            run_git(
-                local_clone,
-                &[
-                    "config",
-                    "--local",
-                    "--replace-all",
-                    "remote.origin.fetch",
-                    &wanted,
-                ],
-            )?;
-        }
+    // Only the selected branch's current tree is used by sync. Keep the
+    // tracking refspec aligned so push updates the confirmed preview too.
+    let wanted = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
+    if run_git(local_clone, &["config", "--get", "remote.origin.fetch"]).as_deref() != Ok(&wanted) {
+        run_git(
+            local_clone,
+            &["check-ref-format", &format!("refs/heads/{branch}")],
+        )?;
+        run_git(
+            local_clone,
+            &[
+                "config",
+                "--local",
+                "--replace-all",
+                "remote.origin.fetch",
+                &wanted,
+            ],
+        )?;
     }
-    run_git_cancellable(local_clone, &["fetch", "--prune", "origin"], cancel)?;
+    emit(AutoSyncProgress {
+        stage: "git_fetching".into(),
+        ..Default::default()
+    });
+    if let Err(error) = run_git_progress(
+        local_clone,
+        &[
+            "fetch",
+            "--depth=1",
+            "--no-tags",
+            "--progress",
+            "origin",
+            &wanted,
+        ],
+        cancel,
+        emit,
+    ) {
+        if !error.contains("couldn't find remote ref")
+            || branch_tip_cancellable(repo_url, branch, cancel)?.is_some()
+        {
+            return Err(error);
+        }
+        run_git(
+            local_clone,
+            &["update-ref", "-d", &format!("refs/remotes/origin/{branch}")],
+        )?;
+    }
     if cancel.load(Ordering::Relaxed) {
         return Err("Sync cancelled.".into());
     }
@@ -266,19 +340,34 @@ fn prepare_git_workspace(
     )
     .is_ok()
     {
+        emit(AutoSyncProgress {
+            stage: "git_checkout".into(),
+            ..Default::default()
+        });
         // Always align the mirror clone to origin/<branch> so an unpushed commit left behind
         // by an abrupt app restart/crash never blocks future small-batch pushes.
-        run_git(
+        run_git_progress(
             local_clone,
-            &["checkout", "-B", branch, &format!("origin/{branch}")],
+            &[
+                "checkout",
+                "--progress",
+                "-B",
+                branch,
+                &format!("origin/{branch}"),
+            ],
+            cancel,
+            emit,
         )?;
         let _ = run_git(local_clone, &["clean", "-fd", "--", "devices"]);
-    } else if run_git(local_clone, &["rev-parse", "--verify", "HEAD"]).is_ok() {
-        // Remote branch does not exist yet, so any local HEAD is from a failed/aborted initial push.
-        // Drop the stale local branch and leftover files so the next push starts cleanly in small batches.
-        let _ = run_git(local_clone, &["update-ref", "-d", "HEAD"]);
-        let _ = run_git(local_clone, &["rm", "-rf", "--cached", "."]);
-        let _ = run_git(local_clone, &["clean", "-fd", "--", "devices"]);
+    } else {
+        // Start a new branch without inheriting a previously selected branch's files.
+        run_git(
+            local_clone,
+            &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
+        )?;
+        run_git(local_clone, &["update-ref", "-d", "HEAD"])?;
+        run_git(local_clone, &["read-tree", "--empty"])?;
+        run_git(local_clone, &["clean", "-fd", "--", "devices"])?;
     }
     Ok(())
 }
@@ -287,6 +376,15 @@ pub(super) fn open_sync_transport(
     home: &Path,
     transport: &SyncTransport,
     cancel: &AtomicBool,
+) -> Result<(PathBuf, DirLock), String> {
+    open_with_progress(home, transport, cancel, &mut |_| {})
+}
+
+pub(super) fn open_with_progress(
+    home: &Path,
+    transport: &SyncTransport,
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(AutoSyncProgress),
 ) -> Result<(PathBuf, DirLock), String> {
     match transport {
         SyncTransport::Folder { path } => {
@@ -312,7 +410,7 @@ pub(super) fn open_sync_transport(
             } else {
                 None
             };
-            prepare_git_workspace(repo_url, branch, &clone_dir, cancel)?;
+            prepare_with_progress(emit, repo_url, branch, &clone_dir, cancel)?;
             let lock = match existing_lock {
                 Some(lock) => lock,
                 None => DirLock::acquire(&clone_dir)?,
@@ -496,6 +594,14 @@ impl RemoteTree {
 }
 
 pub(super) fn branch_tip(url: &str, branch: &str) -> Result<Option<String>, String> {
+    branch_tip_cancellable(url, branch, &AtomicBool::new(false))
+}
+
+fn branch_tip_cancellable(
+    url: &str,
+    branch: &str,
+    cancel: &AtomicBool,
+) -> Result<Option<String>, String> {
     if url.trim().is_empty() || url.starts_with('-') || branch.is_empty() || branch.starts_with('-')
     {
         return Err("Invalid Git sync repository or branch.".into());
@@ -510,17 +616,21 @@ pub(super) fn branch_tip(url: &str, branch: &str) -> Result<Option<String>, Stri
     {
         return Err("Invalid Git branch name".into());
     }
-    let output = sync_git_command()
-        .args(["ls-remote", "--heads", "--", url, &reference])
-        .output()
-        .map_err(|error| format!("Failed to run git ls-remote: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "Could not reach Git repository: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout)
+    let output = run_git_cancellable(
+        Path::new("."),
+        &["ls-remote", "--heads", "--", url, &reference],
+        cancel,
+    )
+    .map_err(|error| {
+        if cancel.load(Ordering::Relaxed) {
+            return "Sync cancelled.".into();
+        }
+        let detail = error
+            .split_once(" failed: ")
+            .map_or(error.as_str(), |(_, detail)| detail);
+        format!("Could not reach Git repository: {detail}")
+    })?;
+    Ok(output
         .lines()
         .filter_map(|line| line.split_once('\t'))
         .find(|(hash, name)| *name == reference && hash.bytes().all(|b| b.is_ascii_hexdigit()))

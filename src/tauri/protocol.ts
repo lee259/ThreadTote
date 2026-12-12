@@ -374,6 +374,7 @@ export interface AutoSyncProgress {
   stage: "idle" | "completed" | "cancelled" | "failed" | "connecting" | "scanning" | "pushing" | "uploading" | "pushed" | "pulling" | string;
   completed?: number | null;
   total?: number | null;
+  transfer?: string | null;
   current_agent?: Agent | null;
   current_category?: string | null;
   current_file?: string | null;

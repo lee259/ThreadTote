@@ -75,7 +75,7 @@ export function RemoteSyncCard({
               <span className={pill()}>{t("Not configured yet")}</span>
             </div>
             <span className={previewStyles.remoteCardSubtitle}>
-              {t("Set up once to push this preview directly and keep syncing automatically across your devices.")}
+              {t("Push the selected agent files to this destination. Save a bundle to include the Git history and working changes.")}
             </span>
           </div>
           <div className={previewStyles.remoteCardActions}>

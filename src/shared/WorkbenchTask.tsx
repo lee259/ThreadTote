@@ -21,7 +21,7 @@ export function WorkbenchTask({ regionLabel, label, running, tone, percent, meta
     <Paper component="section" className={styles.panel} aria-label={regionLabel ?? t("Task status")}>
       <Group gap={8} wrap="nowrap">
         <Group className={styles.summary} gap="2px 10px">
-          <Group className={styles.status} gap={6} wrap="nowrap" role="status">
+          <Group className={styles.status} data-tone={tone} gap={6} wrap="nowrap" role="status">
             {running && !bounded && (
               <span role="progressbar" aria-label={label}>
                 {reducedMotion ? <span aria-hidden="true">●</span> : <Loader size={12} aria-hidden="true" />}

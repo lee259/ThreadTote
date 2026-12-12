@@ -26,7 +26,7 @@ export function RestoreSetup({
         disabled={disabled}
         onClick={onPickBundle}
       >
-        <span className={surfaceIcon({ shape: "route", tone: "neutral" })}><IconPackage size={19} /></span>
+        <span className={surfaceIcon({ shape: "route", tone: "accent" })}><IconPackage size={18} /></span>
         <span className={styles.setupText}>
           <strong>{t("Drop a migration bundle here")}</strong>
           <span className={stage.metadata}>{t("Select a .zip or .age migration bundle")}</span>

@@ -174,7 +174,7 @@ export async function verifyInstalledSync({ call, evaluate, waitFor }, root) {
   await waitFor("the incremental push to appear in history as manual", () =>
     evaluate(dialog => {
       const labels = [...document.querySelectorAll(`${dialog} span`)];
-      return labels.some(label => label.textContent === "Pushed +24 ~1 -0, pulled +0 ~0."
+      return labels.some(label => label.textContent === "Sent 24 new, 1 updated, 0 removed · Received 0 new, 0 updated"
         && label.parentElement.innerText.includes("Manual sync"));
     }, dialog));
   console.log("Installed sync: preview returned to the original row, only changed files reached Git, and history showed Manual sync");

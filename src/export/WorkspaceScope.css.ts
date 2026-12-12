@@ -105,12 +105,6 @@ export const agentFilterBtn = style({
   textAlign: "left",
   cursor: "pointer",
   selectors: {
-    '&[data-incoming="true"]': {
-      display: "grid",
-      gridTemplateColumns: "16px minmax(0, 1fr)",
-      rowGap: 0,
-      height: "auto",
-    },
     "&:focus-visible": {
       outline: `2px solid ${theme.accent.base}`,
       outlineOffset: 2,
@@ -125,9 +119,6 @@ export const agentLogo = style({
 });
 
 export const agentCount = style({
-  selectors: {
-    [`${agentFilterBtn}[data-incoming="true"] &`]: { gridColumn: 2, marginInlineStart: 0 },
-  },
   marginInlineStart: "auto",
   fontSize: 11,
   fontVariantNumeric: "tabular-nums",
@@ -472,7 +463,7 @@ export const itemCheckbox = {
 };
 
 export const itemTitle = style({
-  display: "block",
+  display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 2, overflow: "hidden",
   fontSize: 13,
   fontWeight: 500,
   color: theme.text.primary,
@@ -506,11 +497,10 @@ export const warning = style({
 
 export const previewBtn = style({
   flexShrink: 0,
-  opacity: 0.4,
-  transition: "opacity 120ms ease",
+  color: theme.text.secondary,
   selectors: {
     [`${itemRow}:hover &, ${itemRow}:focus-within &, &:focus-visible`]: {
-      opacity: 1,
+      color: theme.accent.text,
     },
   },
 });
@@ -670,4 +660,18 @@ export const syncPreviewEmpty = style({ margin: "8px 16px", color: theme.text.mu
 export const readOnlyItem = style({
   flex: 1,
   minWidth: 0,
+});
+
+export const syncNav = style({
+  padding: "10px 12px",
+  display: "grid",
+  gap: 2,
+  borderBottom: `1px solid ${theme.border.subtle}`,
+});
+
+export const reviewNote = style({
+  margin: 16,
+  color: theme.text.secondary,
+  fontSize: 13,
+  lineHeight: 1.6,
 });

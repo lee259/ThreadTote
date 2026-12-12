@@ -1,6 +1,9 @@
-import { Button, Checkbox, Divider, Group, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
-import { useEffect, useState } from "react";
+import { Button, Checkbox, CloseButton, Group, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
+import { IconGitBranch, IconMonitor, IconSearch } from "../shared/icons";
+import { pill } from "../shared/appearance.css";
+import * as styles from "./WorkspaceSyncModal.css";
 import { DesktopModal } from "../shared/DesktopModal";
 import { formatSize, pathName } from "../shared/format";
 import { desktop } from "../tauri/native";
@@ -9,10 +12,13 @@ import type { PeerProject, SyncProject, WorkspaceList, WorkspacePreview } from "
 function ProjectInfo({ project }: { project: SyncProject }) {
   const { t } = useLanguage();
   return <Stack gap={2}>
-    <Text size="sm" fw={600}>{pathName(project.source)} · {t("{0} sessions", project.sessions)}</Text>
-    <Text size="xs" c="dimmed">{project.source}</Text>
+    <Group gap={8}>
+      <Text size="sm" fw={600}>{pathName(project.source)} · {t("{0} sessions", project.sessions)}</Text>
+      <span className={`${pill({ tone: "neutral" })} ${styles.branch}`}><IconGitBranch size={12} /><span className={styles.branchName} title={project.branch || undefined}>{project.branch || t("Detached HEAD")}</span></span>
+      <code className={styles.commit} title={project.head}>{project.head.slice(0, 12)}</code>
+    </Group>
+    <code className={styles.source}>{project.source}</code>
     <code>{project.origin || t("No portable Git remote")}</code>
-    <Text size="xs">{project.branch || t("Detached HEAD")} · <code title={project.head}>{project.head.slice(0, 12)}</code></Text>
   </Stack>;
 }
 
@@ -25,6 +31,11 @@ export function WorkspaceSyncModal({ onClose, onPull, disabled }: {
   disabled: boolean;
 }) {
   const { t, errorText } = useLanguage();
+  const search = useRef<HTMLInputElement>(null);
+  const locationInput = useRef<HTMLInputElement>(null);
+  const reviewHeading = useRef<HTMLElement>(null);
+  const previousStep = useRef("list");
+  const [query, setQuery] = useState("");
   const [scope, setScope] = useState("remote");
   const [listing, setListing] = useState<WorkspaceList>();
   const [busy, setBusy] = useState(true);
@@ -34,6 +45,14 @@ export function WorkspaceSyncModal({ onClose, onPull, disabled }: {
   const [target, setTarget] = useState<Target>();
   const [linked, setLinked] = useState(false);
   const blocked = disabled || busy;
+  const step = target ? "destination" : review ? "review" : "list";
+  useLayoutEffect(() => {
+    if (step === previousStep.current) return;
+    previousStep.current = step;
+    if (step === "destination") locationInput.current?.focus();
+    else if (step === "review") reviewHeading.current?.focus();
+    else search.current?.focus();
+  }, [step]);
   const message = (err: unknown) => errorText(err instanceof Error ? err.message : String(err));
 
   useEffect(() => {
@@ -74,10 +93,29 @@ export function WorkspaceSyncModal({ onClose, onPull, disabled }: {
     setError("");
   }
 
+  function clearSearch() {
+    setQuery("");
+    search.current?.focus();
+  }
+
   const project = target?.item;
-  return <DesktopModal opened centered size="lg" title={t("Git workspaces")} onClose={onClose}
-    closeButtonProps={{ "aria-label": t("Close"), disabled: busy && Boolean(target || review) }} closeOnClickOutside={false} closeOnEscape={!busy || !(target || review)}>
-    <Stack gap="sm" style={{ overflowWrap: "anywhere" }}>
+  const matches = (item: SyncProject) => [item.source, item.origin, item.branch, item.head, "device" in item && item.device]
+    .filter(Boolean).join(" ").toLowerCase().includes(query.trim().toLowerCase());
+  const remote = listing?.remote.filter(matches);
+  const local = listing?.local.filter(matches);
+  const title = review ? t("Review workspace changes") : target
+    ? t(target.action === "link" ? "Confirm workspace link" : "Clone and link") : t("Git workspaces");
+  return <DesktopModal opened centered size="lg" title={title} onClose={onClose}
+    closeButtonProps={{ "aria-label": t("Close"), disabled: busy && Boolean(target || review) }} closeOnClickOutside={false} closeOnEscape={!query && !target && !review}
+    onKeyDown={event => {
+      if (event.nativeEvent.isComposing || event.key !== "Escape" || !(target || review || query)) return;
+      event.stopPropagation();
+      event.preventDefault();
+      if (target || review) {
+        if (!busy) back();
+      } else clearSearch();
+    }}>
+    <Stack gap="sm" style={{ overflowWrap: "anywhere", fontSize: 13 }}>
       {busy && <Text size="sm" role="status">{t("Working with Git workspaces…")}</Text>}
       {error && <Text size="sm" c="red" role="alert">{error}</Text>}
       {notice && <Text size="sm" role="status">{notice}</Text>}
@@ -92,7 +130,7 @@ export function WorkspaceSyncModal({ onClose, onPull, disabled }: {
             label={t("Copy the matched repository instead of downloading it again")}
             onChange={event => setTarget({ ...target, useLocal: event.currentTarget.checked })} />}
         {target.useLocal && target.action === "clone" && <code>{project.matched}</code>}
-        <TextInput size="xs" label={target.action === "link" ? t("Existing repository") : t("New checkout folder")}
+        <TextInput ref={locationInput} size="xs" label={target.action === "link" ? t("Existing repository") : t("New checkout folder")}
           disabled={blocked} value={target.path} onChange={event => setTarget({ ...target, path: event.currentTarget.value })} />
         <Button size="xs" variant="default" disabled={blocked} onClick={() => void run(async () => {
           const folder = await desktop.pick("project");
@@ -104,6 +142,7 @@ export function WorkspaceSyncModal({ onClose, onPull, disabled }: {
         {target.action === "clone" && Boolean(project.changes) &&
           <Checkbox checked={target.changes} disabled={blocked} label={t("Restore shared changes in this new checkout ({0})", formatSize(project.changes!))}
             onChange={event => setTarget({ ...target, changes: event.currentTarget.checked })} />}
+        {!target.path.trim() && <Text size="xs" c="dimmed">{t(target.action === "link" ? "Choose an existing repository to continue." : "Choose a new destination folder to continue.")}</Text>}
         <Group justify="space-between">
           <Button variant="default" disabled={busy} onClick={back}>{t("Back")}</Button>
           <Button disabled={blocked || !target.path.trim()} onClick={() => void run(async () => {
@@ -116,9 +155,12 @@ export function WorkspaceSyncModal({ onClose, onPull, disabled }: {
           })}>{target.action === "link" ? t("Confirm link") : t("Clone and link")}</Button>
         </Group>
       </> : review ? <>
-        <code>{review.root} · {review.preview.head.slice(0, 12)}</code>
+        <code ref={reviewHeading} tabIndex={-1}>{review.root} · {review.preview.head.slice(0, 12)}</code>
         <Text size="sm">{t("Tracked changes include staged and unstaged edits. Select any additional files below. Review them for secrets before sharing.")}</Text>
         <Text size="xs" fw={600}>{t("Tracked files ({0})", review.preview.files.length)}</Text>
+        {!review.preview.files.length && !review.include.length && <Text size="sm" c="dimmed">
+          {t(review.preview.untracked.length ? "Select an untracked file to include it." : "No changes to share.")}
+        </Text>}
         {review.preview.files.map(name => <code key={name}>{name}</code>)}
         {review.preview.untracked.length > 0 && <Text size="xs" fw={600}>{t("Untracked files (optional)")}</Text>}
         {review.preview.untracked.map(name => <Checkbox key={name} disabled={blocked} label={name} checked={review.include.includes(name)}
@@ -134,11 +176,15 @@ export function WorkspaceSyncModal({ onClose, onPull, disabled }: {
           })}>{t("Share selected changes")}</Button>
         </Group>
       </> : <>
-        <SegmentedControl size="xs" value={scope} disabled={busy} onChange={setScope} data={[
+        <SegmentedControl size="xs" value={scope} disabled={busy} onChange={value => { setScope(value); setQuery(""); setError(""); }} data={[
           { value: "remote", label: t("Other devices ({0})", listing?.remote.length ?? 0) },
           { value: "local", label: t("This device ({0})", listing?.local.length ?? 0) },
         ]} />
         <Group gap={6}>
+          <TextInput ref={search} size="xs" leftSection={<IconSearch size={14} />}
+            rightSection={query && <CloseButton size="sm" aria-label={t("Clear search")} onClick={clearSearch} />}
+            style={{ flex: "1 1 158px" }} placeholder={t("Search repositories")} aria-label={t("Search repositories")}
+            value={query} onChange={event => setQuery(event.currentTarget.value)} />
           <Button size="compact-xs" variant="subtle" disabled={blocked} onClick={() => void run(async () => {
             setListing(await desktop.listSyncWorkspaces());
           })}>{t("Refresh")}</Button>
@@ -147,22 +193,22 @@ export function WorkspaceSyncModal({ onClose, onPull, disabled }: {
             if (path) setListing(await desktop.listSyncWorkspaces(path));
           })}>{t("Find repositories in a folder")}</Button>}
         </Group>
+        {query && !(scope === "remote" ? remote : local)?.length && <Text size="sm" c="dimmed">{t("No matching repositories")}</Text>}
         {scope === "remote" ? <>
           {listing?.remote_error && <Text size="sm" c="red" role="alert">{errorText(listing.remote_error)}</Text>}
           {listing && !listing.remote_error && (!listing.remote.length || listing.legacy.length > 0) &&
             <Text size="sm" c="dimmed">{t("Missing a workspace? Update ThreadTote on the source device and sync its sessions again.")}</Text>}
-          {listing?.remote.map(item => <Stack key={item.token} gap={6}>
-            <Divider />
-            <Text size="xs" c="dimmed">{item.device}</Text>
+          {remote?.map(item => <Stack key={item.token} gap={7} className={styles.project}>
+            <span className={styles.device}><IconMonitor size={13} />{item.device}</span>
             <ProjectInfo project={item} />
-            {item.matched && <Text size="sm">{t("Matched checkout: {0}", item.matched)}</Text>}
+            {item.matched && <span className={styles.match}>{t("Matched checkout: {0}", item.matched)}</span>}
             {item.local_head && item.local_head !== item.head &&
               <Text size="xs" c="orange">{t("The local commit differs. Linking preserves your checkout.")}</Text>}
-            {item.changes && <Text size="xs">{t("Shared changes: {0}", formatSize(item.changes))}</Text>}
+            {Boolean(item.changes) && <Text size="xs">{t("Shared changes: {0}", formatSize(item.changes!))}</Text>}
             <Group gap="xs">
-              <Button size="compact-xs" disabled={blocked} variant="default" onClick={() => choose(item, "link")}>
+              <Button size="compact-xs" disabled={blocked} variant={item.matched ? "light" : "default"} onClick={() => choose(item, "link")}>
                 {item.matched ? t("Use matched checkout") : t("Link existing repository")}</Button>
-              {(item.origin || item.matched) && <Button size="compact-xs" disabled={blocked} variant="light" onClick={() => choose(item, "clone")}>{t("Clone into a new folder")}</Button>}
+              {(item.origin || item.matched) && <Button size="compact-xs" disabled={blocked} variant={item.matched ? "subtle" : "light"} onClick={() => choose(item, "clone")}>{t("Clone into a new folder")}</Button>}
             </Group>
           </Stack>)}
         </> : <>
@@ -176,10 +222,10 @@ export function WorkspaceSyncModal({ onClose, onPull, disabled }: {
               });
             }} />}
           <Text size="sm" c="dimmed">{t("Sync sessions first to share repository details. Code changes are shared only after a separate confirmation.")}</Text>
-          {listing?.local.map(item => <Stack key={item.source} gap={6}>
-            <Divider />
+          {listing && !listing.local.length && <Text size="sm" c="dimmed">{t("No local Git workspaces were found for the synced sessions.")}</Text>}
+          {local?.map(item => <Stack key={item.source} gap={7} className={styles.project}>
             <ProjectInfo project={item} />
-            <Button size="compact-xs" variant="default" disabled={blocked || !listing.enabled} onClick={() => preview(item.source, [])}>{t("Preview changes")}</Button>
+            <Button size="compact-xs" variant="default" disabled={blocked || !listing?.enabled} onClick={() => preview(item.source, [])}>{t("Preview changes")}</Button>
           </Stack>)}
         </>}
       </>}

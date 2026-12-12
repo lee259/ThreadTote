@@ -49,15 +49,15 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-Download the desktop app or the standalone CLI from the [v0.4.21 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.21). The desktop app and CLI use the same bundle format.
+Download the desktop app or the standalone CLI from the [v0.4.22 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.22). The desktop app and CLI use the same bundle format.
 
 | Download | Install |
 | --- | --- |
-| `ThreadTote-0.4.21-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
-| `ThreadTote-0.4.21-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
-| `threadtote-0.4.21-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
-| `threadtote-0.4.21-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
-| `threadtote-0.4.21-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `ThreadTote-0.4.22-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
+| `ThreadTote-0.4.22-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
+| `threadtote-0.4.22-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `threadtote-0.4.22-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
+| `threadtote-0.4.22-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
 
 ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**.
 
@@ -198,7 +198,7 @@ On the receiving device, open **Codex reconnect checklist** in the restore resul
 
 ## Sync an existing restore
 
-To bring later Codex history to an existing Codex restore, export the relevant sessions again. In the app, open **Sync sessions** and preview the change, or run:
+To bring later Codex history to an existing Codex restore, export the relevant sessions again. In the app, open **Import → Update from bundle** and preview the change, or run:
 
 ```sh
 threadtote sync next.zip --dest restored
@@ -221,11 +221,17 @@ If a sync partially succeeds, preview again before retrying. In the app, open **
 
 ## Daily device sync
 
-On both devices, open **Settings → Auto-sync**, select the same private Git repository or shared folder, and run **Test connection**. Run **Sync now** on the source, then on the receiving device. Check the received count and open a known session on the receiver before enabling the background schedule or Agent Stop hook. The [CLI setup](../README.md#set-up-automatic-cross-device-sync) covers the same workflow.
+On both devices, open **Settings → Auto-sync**, select the same private Git repository or shared folder, and run **Test connection** followed by **Save settings**. Saving alone does not transfer files. Run **Sync now** on the source, then on the receiving device. Check the received count and open a known session on the receiver before enabling the background schedule or Agent Stop hook. The [CLI setup](../README.md#set-up-automatic-cross-device-sync) covers the same workflow.
 
 Open **Sync** or refresh its status to check other devices on the configured branch or in the shared folder. **Pending sync** lists incoming items by source device and path separately from local work. The preview reads indexes without applying incoming files. Sync checks the actual content and handles conflicts. Each device needs a distinct device ID.
 
-The agent sidebar counts local inventory separately from incoming files. Click an incoming count to see that agent’s files, or open **Pending sync** to filter by agent, transfer direction and category. Each skill can contain many files. Use **Global** for local settings and skills. **Sync history** retains incoming errors after the task banner closes.
+Daily sync skips uploading unchanged files received from another device. Remapping paths or recompressing a session alone does not trigger an upload. Local edits are uploaded on the next sync. Existing copies are preserved. Git downloads the latest snapshot of the selected branch. Progress counts refer to the current Git step. Download size and speed appear when Git reports them.
+
+**Sync overview** separates incoming files from local uploads. Click an agent or category count for its files. The footer opens the full pending list. Search by device, path or local session title. Search covers the entire list, including files beyond the first page. Press Escape to clear a search or use **Reset filters** to see all pending items. Click the last sync time to open history. Filters change only the view. **Sync now** checks all enabled agents and requires confirmation for remote removals.
+
+Use **Local files** to browse workspaces or global files. A skill can contain multiple files. **Git workspaces** handles linking and cloning. **Sync history** retains error details. The footer background switch leaves login settings alone. **Enable & start syncing** in Settings also attempts to enable launch at login and install Stop hooks.
+
+**Push selected files** in Export sends the selected agent files. Save a bundle to include Git history and working changes.
 
 Choose **Troubleshoot** beside a Git error in Sync or Auto-sync settings for steps specific to the failure. For a GitHub HTTPS timeout, enter your local proxy port to generate a one-time connection test. Review each command before running it. Saving a proxy applies to all GitHub HTTPS repositories for your user account.
 

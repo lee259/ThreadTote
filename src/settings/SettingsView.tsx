@@ -145,7 +145,7 @@ export function SettingsView({
             </ActionIcon>
           </header>
 
-          <div className={styles.body}>
+          <div className={styles.body} data-sync={section === "auto-sync" || undefined}>
             <div className={styles.container}>
               {section === "general" && (
                 <>

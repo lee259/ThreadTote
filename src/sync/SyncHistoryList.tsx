@@ -1,3 +1,5 @@
+import { Button } from "@mantine/core";
+import { useState } from "react";
 import { SyncPullIssues } from "./SyncPullIssues";
 import { useLanguage } from "../i18n/i18n";
 import type { AutoSyncHistoryEntry } from "../tauri/protocol";
@@ -12,12 +14,13 @@ const triggerLabels = {
 
 export function SyncHistoryList({ entries }: { entries: AutoSyncHistoryEntry[] }) {
   const { t, language, errorText } = useLanguage();
+  const [expanded, setExpanded] = useState<number>();
   return (
     <div className={styles.card}>
       {entries.map((entry, index) => {
         const when = new Date(entry.timestamp * 1000);
         const summary = t(
-          "Pushed +{0} ~{1} -{2}, pulled +{3} ~{4}.",
+          "Sent {0} new, {1} updated, {2} removed · Received {3} new, {4} updated",
           entry.pushed_added,
           entry.pushed_updated,
           entry.pushed_removed,
@@ -40,7 +43,18 @@ export function SyncHistoryList({ entries }: { entries: AutoSyncHistoryEntry[] }
                 {entry.conflicts.length > 0 ? ` · ${t("{0} conflicts", entry.conflicts.length)}` : ""}
                 {entry.pending_removals ? ` · ${t("{0} remote removals pending confirmation.", entry.pending_removals)}` : ""}
               </span>
-              {entry.pull_issues?.length ? <div className={styles.desc}><SyncPullIssues issues={entry.pull_issues} /></div> : null}
+              {Boolean(entry.pull_issues?.length || entry.conflicts.length) && <div className={styles.desc}>
+                <Button variant="subtle" size="compact-xs" aria-expanded={expanded === index}
+                  onClick={() => setExpanded(expanded === index ? undefined : index)}>
+                  {t(expanded === index ? "Hide details" : "Show details")}
+                </Button>
+                {expanded === index && <>
+                  {entry.pull_issues?.length ? <SyncPullIssues issues={entry.pull_issues} /> : null}
+                  {entry.conflicts.map(item => <div key={JSON.stringify([item.device_id, item.agent, item.category, item.relative_path])}>
+                    <code>{item.device_id} · {item.relative_path}</code> · {errorText(item.reason)}
+                  </div>)}
+                </>}
+              </div>}
             </div>
           </div>
         );

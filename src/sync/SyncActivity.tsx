@@ -1,14 +1,14 @@
-import { Button, Group, Loader, NativeSelect, Stack, Text } from "@mantine/core";
+import { Button, CloseButton, Group, Loader, NativeSelect, Stack, Text, TextInput } from "@mantine/core";
 import { DesktopModal } from "../shared/DesktopModal";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentScopeSummary } from "../export/ExportView.types";
 import { CATEGORIES } from "../export/selection";
 import { ItemPreviewContent } from "../export/ItemPreviewModal";
 import * as previewStyles from "../export/ItemPreviewModal.css";
-import { formatSize } from "../shared/format";
+import { formatSize, pathName } from "../shared/format";
 import { agentName } from "../shared/agents";
 import { useLanguage } from "../i18n/i18n";
-import { IconArrowLeft } from "../shared/icons";
+import { IconArrowLeft, IconSearch } from "../shared/icons";
 import { desktop } from "../tauri/native";
 import type { Agent, AutoSyncHistoryEntry, AutoSyncStatusItem, Desktop, IncomingStatus } from "../tauri/protocol";
 import * as styles from "./SyncActivity.css";
@@ -48,10 +48,13 @@ function HistoryContent() {
 
 export type PendingView = {
   agent: Agent | "all";
-  direction: "all" | "incoming" | "local";
+  direction: "all" | "incoming" | "local" | "removals";
+  category?: string;
 };
 
-export function SyncActivity({ view, onViewChange, items, incoming = [], remoteUnknown, excluded, scopes, disabled, readPreview }: {
+export function SyncActivity({ history, onCloseHistory, view, onViewChange, items, incoming = [], remoteUnknown, excluded, scopes, disabled, readPreview }: {
+  history: boolean;
+  onCloseHistory: () => void;
   view?: PendingView;
   onViewChange: (view?: PendingView) => void;
   items?: AutoSyncStatusItem[];
@@ -63,28 +66,67 @@ export function SyncActivity({ view, onViewChange, items, incoming = [], remoteU
   readPreview: Desktop["previewItem"];
 }) {
   const { t } = useLanguage();
-  const [history, setHistory] = useState(false);
   const dialog = view ? "pending" : history ? "history" : null;
-  const [category, setCategory] = useState("all");
+  const category = view?.category ?? "all";
   const { itemPreview, openItemPreview, loadMoreItemPreview, closeItemPreview } = useSyncItemPreview(readPreview);
+  const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const returnTo = useRef<{ trigger: HTMLButtonElement; scrollTop: number }>(null);
   const showingPreview = Boolean(itemPreview);
   const count = (items?.length ?? 0) + incoming.length;
   const [limit, setLimit] = useState(50);
+  const [query, setQuery] = useState("");
   const agent = view?.agent ?? "all";
   const direction = view?.direction ?? "all";
-  const matchesAgent = (item: { agent: Agent }) => agent === "all" || item.agent === agent;
+  const sessionDetails = useMemo(() => {
+    const details = new Map<string, { title?: string; workspace?: string }>();
+    for (const { agent, inventory } of scopes) {
+      if (!inventory) continue;
+      const projects = new Map<string, string>();
+      for (const { project, sessions } of inventory.session_projects) {
+        if (project) for (const path of sessions) projects.set(path, project);
+      }
+      for (const path of inventory.sessions) {
+        details.set(`${agent}:${path}`, {
+          title: inventory.session_titles?.[path],
+          workspace: projects.get(path) ?? inventory.session_locations?.[path]?.git_root ?? undefined,
+        });
+      }
+    }
+    return details;
+  }, [scopes]);
+
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matchesAgent = (item: { agent: Agent; relative_path: string; device_id?: string }) => {
+    if (agent !== "all" && item.agent !== agent) return false;
+    if (!terms.length) return true;
+    const info = sessionDetails.get(`${item.agent}:${item.relative_path}`);
+    const text = [item.relative_path, item.device_id, info?.title, info?.workspace].join(" ").toLowerCase();
+    return terms.every(term => text.includes(term));
+  };
   const remote = incoming.filter(matchesAgent);
-  const local = (items ?? []).filter(matchesAgent);
+  const outbound = (items ?? []).filter(matchesAgent);
+  const removals = outbound.filter(item => item.status === "pending_removal");
+  const local = direction === "removals" ? removals : direction === "local"
+    ? outbound.filter(item => item.status !== "pending_removal") : outbound;
   const counts = new Map<string, number>();
-  const sources = direction === "incoming" ? remote : direction === "local" ? local : [...remote, ...local];
+  const sources = direction === "incoming" ? remote : direction !== "all" ? local : [...remote, ...local];
   for (const item of sources) counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
   const matchesCategory = (item: { category: string }) => category === "all" || category === item.category;
-  const visibleIncoming = direction === "local" ? [] : remote.filter(matchesCategory);
+  const visibleIncoming = direction === "local" || direction === "removals" ? [] : remote.filter(matchesCategory);
   const visibleLocal = direction === "incoming" ? [] : local.filter(matchesCategory);
   const categoryName = (key: string) => t(CATEGORIES.find(([id]) => id === key)?.[1] ?? key);
+
+  const filtered = Boolean(query || agent !== "all" || direction !== "all" || category !== "all");
+  const shown = Math.min(limit, visibleIncoming.length) + Math.min(limit, visibleLocal.length);
+  const total = visibleIncoming.length + visibleLocal.length;
+
+  function clearQuery() {
+    setQuery("");
+    resetList();
+    search.current?.focus();
+  }
 
   function resetList() {
     setLimit(50);
@@ -104,43 +146,29 @@ export function SyncActivity({ view, onViewChange, items, incoming = [], remoteU
     }
   }, [dialog, showingPreview]);
 
-  const sessionDetails = useMemo(() => {
-    const details = new Map<string, { title?: string; workspace?: string }>();
-    for (const { agent, inventory } of scopes) {
-      if (!inventory) continue;
-      const projects = new Map<string, string>();
-      for (const { project, sessions } of inventory.session_projects) {
-        if (project) for (const path of sessions) projects.set(path, project);
-      }
-      for (const path of inventory.sessions) {
-        details.set(`${agent}:${path}`, {
-          title: inventory.session_titles?.[path],
-          workspace: projects.get(path) ?? inventory.session_locations?.[path]?.git_root ?? undefined,
-        });
-      }
-    }
-    return details;
-  }, [scopes]);
-
   return (
     <>
       <Group gap={4}>
         {items && (count > 0 ? (
           <Button size="compact-sm" variant="light" className={styles.pending} onClick={() => onViewChange({ agent: "all", direction: "all" })}>
-            {t("{0} pending sync", count)}
+            {t(remoteUnknown ? "{0} local pending" : "{0} pending sync", count)}
           </Button>
         ) : remoteUnknown ? null : <Text size="xs" c="dimmed">{t("No files pending sync.")}</Text>)}
         {excluded > 0 && <Text size="xs" c="dimmed">{t("{0} exceed the sync size limit", excluded)}</Text>}
-        <Button size="compact-sm" variant="subtle" className={styles.history} onClick={() => setHistory(true)}>
-          {t("Sync history")}
-        </Button>
       </Group>
-      <DesktopModal opened={dialog !== null} onClose={() => {
+      <DesktopModal opened={dialog !== null} closeOnEscape={!query || showingPreview}
+      onKeyDown={event => {
+        if (!event.nativeEvent.isComposing && event.key === "Escape" && query && !showingPreview) {
+          event.stopPropagation();
+          event.preventDefault();
+          clearQuery();
+        }
+      }} onClose={() => {
         returnTo.current = null;
         closeItemPreview();
         onViewChange(undefined);
-        setHistory(false);
-        setCategory("all");
+        onCloseHistory();
+        setQuery("");
         setLimit(50);
       }} size={dialog === "pending" ? "xl" : "lg"} centered
         title={t(dialog === "pending" ? showingPreview ? "Content preview" : "All pending sync items" : "Sync history")}
@@ -153,37 +181,56 @@ export function SyncActivity({ view, onViewChange, items, incoming = [], remoteU
         {dialog === "pending" ? <>
           {view && !showingPreview && <Stack gap={6} mb="xs">
             <Group gap={8}>
+              <TextInput ref={search} data-autofocus size="xs" type="search" style={{ flex: "1 1 160px" }}
+                leftSection={<IconSearch size={14} />} aria-label={t("Search files or devices")}
+                rightSection={query && <CloseButton size="sm" aria-label={t("Clear search")} onClick={clearQuery} />}
+                placeholder={t("Search files or devices")} value={query}
+                onChange={event => { setQuery(event.currentTarget.value); resetList(); }}
+                />
               <NativeSelect size="xs" aria-label={t("Filter by agent")} value={agent}
                 data={[{ value: "all", label: t("All agents") }, ...(["codex", "claude-code"] as const).map(id => ({
                   value: id, label: agentName(id),
                 }))]} onChange={event => {
-                  onViewChange({ ...view, agent: event.currentTarget.value as PendingView["agent"] });
-                  setCategory("all");
+                  onViewChange({ direction, agent: event.currentTarget.value as PendingView["agent"] });
                   resetList();
                 }} />
+              <Button size="compact-xs" variant="subtle" disabled={!filtered} onClick={() => {
+                onViewChange({ agent: "all", direction: "all" });
+                clearQuery();
+              }}>{t("Reset filters")}</Button>
+            </Group>
+            <Group gap={4}>
               {(["all", "incoming", "local"] as const).map(id =>
                 <Button key={id} size="compact-xs" aria-pressed={direction === id} variant={direction === id ? "light" : "subtle"}
-                  onClick={() => { onViewChange({ ...view, direction: id }); setCategory("all"); resetList(); }}>
-                  {id === "incoming" ? t("{0} incoming", remote.length) : id === "local" ? t("Local pending {0}", local.length)
-                    : t("All {0}", remote.length + local.length)}
+                  onClick={() => { onViewChange({ agent, direction: id }); resetList(); }}>
+                  {id === "incoming" ? t("{0} incoming", remoteUnknown ? "—" : remote.length) : id === "local" ? t("Local pending {0}", outbound.length - removals.length)
+                    : t("All {0}", remote.length + outbound.length)}
                 </Button>)}
+              {(removals.length > 0 || direction === "removals") && <Button size="compact-xs" aria-pressed={direction === "removals"}
+                variant={direction === "removals" ? "light" : "subtle"} onClick={() => {
+                  onViewChange({ agent, direction: "removals" }); resetList();
+                }}>{t("Removals {0}", removals.length)}</Button>}
             </Group>
             <Group gap={4} aria-label={t("All categories")} role="group">
-              {["all", ...counts.keys()].map(key =>
+              {["all", ...new Set([...CATEGORIES.map(([id]) => id).filter(id => counts.has(id)), ...counts.keys(), ...(category === "all" ? [] : [category])])].map(key =>
                 <Button key={key} size="compact-xs" variant={category === key ? "light" : "subtle"} aria-pressed={category === key}
-                  onClick={() => { setCategory(key); resetList(); }}>
-                  {key === "all" ? t("All categories") : categoryName(key)} {key === "all" ? sources.length : counts.get(key)}
+                  onClick={() => { onViewChange({ ...view, category: key }); resetList(); }}>
+                  {key === "all" ? t("All categories") : categoryName(key)} {key === "all" ? sources.length : counts.get(key) ?? 0}
                 </Button>)}
             </Group>
           </Stack>}
           <div ref={list} className={styles.pendingList} hidden={showingPreview} tabIndex={-1}>
-            {!visibleIncoming.length && !visibleLocal.length && <Text size="sm" c="dimmed">{t("No matching content")}</Text>}
-            {visibleIncoming.length > 0 && <Stack gap={6} mb="sm">
+            {!total && <Text size="sm" ta="center" py="xl" c="dimmed" role="status">{t("No matching content")}</Text>}
+            {visibleIncoming.length > 0 && <Stack gap={0} mb="sm">
               <Text size="sm" fw={600}>{t("{0} incoming from other devices", visibleIncoming.length)}</Text>
               {visibleIncoming.slice(0, limit).map(item => (
                 <div key={JSON.stringify([item.device_id, item.agent, item.category, item.relative_path])} className={styles.incomingRow}>
-                  <Text size="xs" c="dimmed">{item.device_id} · {agentName(item.agent)} · {item.review ? t("Review on sync") : t("Pending download")} · {categoryName(item.category)} · {formatSize(item.bytes)}</Text>
-                  <code>{item.relative_path}</code>
+                  <div className={styles.fileHeading}>
+                    <strong className={styles.filename} title={item.relative_path}>{pathName(item.relative_path)}</strong>
+                    <span>{formatSize(item.bytes)}</span>
+                  </div>
+                  <span className={item.review ? styles.review : undefined}>{item.device_id} · {agentName(item.agent)} · {item.review ? t("Review on sync") : t("Pending download")} · {categoryName(item.category)}</span>
+                  {pathName(item.relative_path) !== item.relative_path && <code className={styles.filePath} title={item.relative_path}>{item.relative_path}</code>}
                 </div>
               ))}
             </Stack>}
@@ -200,9 +247,11 @@ export function SyncActivity({ view, onViewChange, items, incoming = [], remoteU
                 void openItemPreview(item, agent);
               }}
             />}
-            {Math.max(visibleIncoming.length, visibleLocal.length) > limit &&
-              <Button variant="subtle" size="compact-xs" onClick={() => setLimit(n => n + 50)}>{t("Show more files")}</Button>}
           </div>
+          {!showingPreview && total > 0 && <Group className={styles.page} justify="space-between">
+            <span role="status">{t("Showing {0} of {1} files", shown, total)}</span>
+            {shown < total && <Button variant="light" size="compact-xs" onClick={() => setLimit(n => n + 50)}>{t("Show more files")}</Button>}
+          </Group>}
           {itemPreview && <>
             <Button ref={backButton} size="compact-sm" variant="subtle" className={styles.backButton}
               leftSection={<IconArrowLeft size={14} />} onClick={closeItemPreview}>

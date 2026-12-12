@@ -104,7 +104,7 @@ export function SyncView({
   const showConfirmAction = Boolean(syncPreview && (canWriteSync || syncUnchangedCount > 0));
   const configuration = (syncPreview ?? syncResult)?.configuration;
   return (
-    <section className="view-shell" aria-label={t("Sync sessions")}>
+    <section className="view-shell" aria-label={t("Update from bundle")}>
       <div className={workbench.workbench}>
         <div className={workbench.sidebar}>
           {modeNav}
@@ -118,7 +118,7 @@ export function SyncView({
                 </button>
                 <button type="button" className={workbench.navButton} data-active="true" aria-current="page" disabled={disabled}>
                   <IconSync size={14} className={workbench.navIcon} />
-                  <span className={styles.sidebarActionLabel}>{t("Sync sessions")}</span>
+                  <span className={styles.sidebarActionLabel}>{t("Update from bundle")}</span>
                 </button>
                 <button type="button" className={workbench.navButton} disabled={disabled} onClick={onOpenRestoreFolder}>
                   <IconFolder size={14} className={workbench.navIcon} />
@@ -133,7 +133,7 @@ export function SyncView({
             <div className={workbench.mainHeaderTop} data-tauri-drag-region>
               <div className={workbench.mainTitleGroup}>
                 <h1 tabIndex={-1} className={workbench.mainTitle} ref={syncPreview || syncResult || syncError ? undefined : syncHeading}>
-                  {t("Sync sessions")}
+                  {t("Update from bundle")}
                 </h1>
                 <p className="view-subtitle">{t("Incremental update: merge newer sessions into an existing restore folder without overwriting conflicts (Codex & Claude Code).")}</p>
               </div>

@@ -147,6 +147,8 @@ export function App() {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      // Let the foreground dialog handle Escape and shortcuts before the workbench.
+      if (document.querySelector(".mantine-Modal-content[role=dialog]")) return;
       if (event.key === "Escape" && operation?.kind === "work" && operation.onCancel) {
         event.preventDefault();
         cancelActiveWork();

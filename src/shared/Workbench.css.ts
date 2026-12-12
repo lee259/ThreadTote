@@ -9,10 +9,6 @@ export const workbench = style({
   overflow: "hidden",
   "@media": {
     [windowWidth.narrow]: { gridTemplateColumns: "228px minmax(0, 1fr)" },
-    [windowWidth.compact]: {
-      gridTemplateColumns: "minmax(0, 1fr)",
-      gridTemplateRows: "auto minmax(0, 1fr)",
-    },
   },
 });
 
@@ -23,13 +19,6 @@ export const sidebar = style({
   background: "var(--bg-sidebar)",
   borderRight: `1px solid ${theme.border.subtle}`,
   overflow: "hidden",
-  "@media": {
-    [windowWidth.compact]: {
-      borderRight: 0,
-      borderBottom: `1px solid ${theme.border.subtle}`,
-      maxHeight: 220,
-    },
-  },
 });
 
 export const footerContent = style({
@@ -147,7 +136,8 @@ export const mainTitleGroup = style({
 
 export const mainTitle = style({
   margin: 0,
-  fontSize: 15.5,
+  fontSize: 20,
+  overflowWrap: "anywhere",
   fontWeight: 650,
   letterSpacing: "-0.02em",
   color: theme.text.primary,
@@ -175,7 +165,7 @@ export const route = style({
 export const routeItem = style({
   minWidth: 0,
   color: theme.text.muted,
-  fontSize: 11,
+  fontSize: 12,
 });
 
 export const routeValue = style({

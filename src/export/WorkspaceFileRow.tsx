@@ -29,7 +29,7 @@ export function WorkspaceFileRow({ title, path, metadata, selection, status, onP
 }) {
   const { t } = useLanguage();
   const content = <>
-    <span className={styles.itemTitle} title={path}>{title}</span>
+    <span className={styles.itemTitle} title={title === path ? path : `${title}\n${path}`}>{title}</span>
     <span className={styles.itemMeta}>{metadata}</span>
   </>;
   const badge = status && fileStatus[status];

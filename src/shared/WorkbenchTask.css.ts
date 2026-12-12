@@ -2,8 +2,12 @@ import { style } from "@vanilla-extract/css";
 import { theme } from "./theme.css";
 
 export const panel = style({
-  margin: "6px 16px",
-  padding: "4px 8px",
+  margin: "8px 16px",
+  flexShrink: 0,
+  maxHeight: "20vh",
+  overflowY: "auto",
+  fontVariantNumeric: "tabular-nums",
+  padding: "7px 10px",
   border: `1px solid ${theme.border.subtle}`,
   borderRadius: theme.radius.small,
   background: theme.surface.panel,
@@ -14,7 +18,11 @@ export const panel = style({
 
 export const status = style({
   color: theme.text.primary,
-  fontWeight: 650,
+  fontWeight: 600,
+  selectors: {
+    '&[data-tone="success"]': { color: theme.success.text },
+    '&[data-tone="warning"]': { color: theme.warning.text },
+  },
 });
 
 export const summary = style({
@@ -38,4 +46,4 @@ export const detail = style({
   fontSize: 12,
 });
 
-export const bar = style({ marginTop: 3 });
+export const bar = style({ marginTop: 6 });

@@ -51,13 +51,13 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-桌面端和独立 CLI 可从 [v0.4.21 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.21) 下载，两者可以互读迁移包。
+桌面端和独立 CLI 可从 [v0.4.22 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.22) 下载，两者可以互读迁移包。
 
-- **macOS 桌面端**下载 `ThreadTote-0.4.21-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
-- **Windows 桌面端**运行 `ThreadTote-0.4.21-windows-x64-setup.exe`，安装到当前用户。
-- **macOS CLI** 下载 `threadtote-0.4.21-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
-- **Windows CLI** 下载 `threadtote-0.4.21-windows-x64.zip`，解压出 `threadtote.exe` 并加入 `PATH` 后运行 `threadtote --version`。
-- **Linux CLI** 下载 `threadtote-0.4.21-linux-x64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
+- **macOS 桌面端**下载 `ThreadTote-0.4.22-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
+- **Windows 桌面端**运行 `ThreadTote-0.4.22-windows-x64-setup.exe`，安装到当前用户。
+- **macOS CLI** 下载 `threadtote-0.4.22-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
+- **Windows CLI** 下载 `threadtote-0.4.22-windows-x64.zip`，解压出 `threadtote.exe` 并加入 `PATH` 后运行 `threadtote --version`。
+- **Linux CLI** 下载 `threadtote-0.4.22-linux-x64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
 
 下载安装包无需 Node.js 或 Rust。迁移 Git 项目时需要本机 Git。续接会话时，请在新设备安装对应的 Agent。Release 同时提供 `SHA256SUMS`，可用 `shasum -a 256` 计算下载文件的摘要，与清单核对。
 
@@ -210,7 +210,7 @@ threadtote verify restored
 
 同步会话目前适用于 Codex 迁移包和恢复目录。
 
-首次导入时正常恢复到新目录。来源电脑继续工作后，重新导出所选会话，把迁移包交给接收电脑。在接收端打开「同步会话」，选择或沿用上次的恢复目录，先预览，再确认。
+首次导入时正常恢复到新目录。来源电脑继续工作后，重新导出所选会话，把迁移包交给接收电脑。在接收端打开「导入 → 从迁移包更新」，选择或沿用上次的恢复目录，先预览，再确认。
 
 - 相同的会话跳过。目标历史是来源历史的前缀时，先备份目标会话，再更新同一个会话文件。
 - 只在来源存在且能映射工作目录的会话会新增。目标领先或两边各自续写时保留目标，预览会标出原因。
@@ -249,11 +249,17 @@ Codex 迁移包会恢复到新的隔离目录。受支持的本地图片和 Mark
 
 ## 日常双机同步
 
-在两台设备上打开「设置 → 自动同步」，选择同一个私有 Git 仓库或共享目录，再点「测试连接」。先在来源设备点「立即同步」，再在接收设备执行一次。在接收端核对接收数量并打开一条已知会话，然后按需开启后台计划或 Agent Stop Hook。也可以用 [CLI 配置同步](../README.zh-CN.md#配置多设备自动同步)。
+在两台设备上打开「设置 → 自动同步」，选择同一个私有 Git 仓库或共享目录，再点「测试连接」和「保存设置」。保存不会开始传输。先在来源设备点「立即同步」，再在接收设备执行一次。在接收端核对接收数量并打开一条已知会话，然后按需开启后台计划或 Agent Stop Hook。也可以用 [CLI 配置同步](../README.zh-CN.md#配置多设备自动同步)。
 
 打开「同步」或刷新同步状态时，应用会检查当前 Git 分支或共享目录中的其他设备。点击「待同步」可分别查看本机条目和待接收条目，后者会列出来源设备和路径。预览根据索引判断，不会写入本机会话。实际同步时会核对内容并处理冲突。两端应使用不同的设备 ID。
 
-左侧 Agent 分别显示本机清单数量和待接收文件数。点击「待接收」查看该 Agent 的远端文件，或点击底部「待同步」，按 Agent、传输方向和类别筛选。一个 Skill 目录可能包含多个文件。本机的配置和 Skill 可在「全局与选项」中查看。任务提示消失后，可在「同步记录」中查看接收错误。
+日常同步时，接收到的文件若未修改，就不会再上传一份。仅改写本机路径或重新压缩会话也不会触发上传。编辑后会在下一轮同步上传，已有副本会保留。Git 只拉取所选分支的最新快照，进度对应当前 Git 步骤。Git 提供下载量和速度时，界面会同步显示。
+
+「同步概览」分列待接收和待上传文件。点击 Agent 或类别的数量查看对应文件，底部「待同步」打开完整清单。搜索可匹配所有页的设备、路径或本机会话标题。按 Esc 清空搜索，点击「重置筛选」恢复全部待同步项。点击上次同步时间可打开同步记录。筛选只改变显示范围，「立即同步」仍会检查所有已启用的 Agent。远端移除需另行确认。
+
+左侧「本机文件」按工作区或全局文件浏览。一个 Skill 可能包含多个文件。「Git 工作区」用于关联和克隆仓库，「同步记录」可展开查看失败原因。底部的后台同步开关不会修改登录启动设置。「设置 → 自动同步」中的一键开启操作还会尝试设置登录启动和 Stop Hook。
+
+「导出」里的「推送选中文件」只推送所选 Agent 文件。需要 Git 历史和工作区改动时，请保存迁移包。
 
 在「同步」或「自动同步」设置中，点击 Git 错误旁的「排查建议」，查看对应的处理步骤。GitHub HTTPS 连接超时时，可手动填写本地代理端口，生成一次性测试命令。复制不会执行命令，请逐条核对。保存代理的命令会影响当前用户的所有 GitHub HTTPS 仓库。
 
