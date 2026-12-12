@@ -1,7 +1,11 @@
 use super::{
     claude::project_key, configuration, continuation::ProjectPaths, disk_file, parent, parts,
-    path_name, relative_name, Manifest, Result,
+    path_name, Manifest, Result,
 };
+pub(super) use crate::agents::claude::{
+    inventory, library_file, memory_file, sanitized_mcp, USER_CONFIG,
+};
+use crate::agents::claude::{key_supported, memory_files, user_mcp_text};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::{
@@ -10,23 +14,13 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
 };
-use walkdir::WalkDir;
 use zip::ZipArchive;
 
 pub(super) const SETTINGS: &str = "claude/settings.json";
 pub(super) const MEMORY: &str = "original/claude-memory/";
-pub(super) const USER_CONFIG: &str = ".claude.json";
 pub(super) const STAGED_MCP: &str = "configuration/.claude.json";
 const INDEX: &str = "MEMORY.md";
-const LIBRARY_FOLDERS: [&str; 4] = ["agents", "commands", "output-styles", "rules"];
 pub(super) const LIBRARY_LIMIT: u64 = 1024 * 1024;
-
-pub(super) fn library_file(path: &[&str]) -> bool {
-    matches!(path, [folder, files @ ..]
-        if LIBRARY_FOLDERS.contains(folder)
-            && files.last().is_some_and(|name| name.ends_with(".md"))
-            && files.iter().all(|name| !name.starts_with('.')))
-}
 
 pub(super) fn bundle_library_file(path: &[&str]) -> bool {
     matches!(path, ["claude", relative @ ..] if library_file(relative))
@@ -43,18 +37,6 @@ pub(super) fn workspace_key(workspace: &Path) -> Result<String> {
         .ok_or("Could not locate the primary Git worktree for Claude Code memory")?;
     let root = Path::new(root).canonicalize()?;
     Ok(project_key(&path_name(&root)?))
-}
-
-fn key_supported(key: &str) -> bool {
-    !key.is_empty()
-        && key
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-}
-
-pub(super) fn memory_file(path: &[&str]) -> bool {
-    matches!(path, ["projects", key, "memory", rest @ ..]
-        if key_supported(key) && rest.last().is_some_and(|file| file.ends_with(".md")))
 }
 
 pub(super) fn bundle_memory(path: &[&str]) -> bool {
@@ -96,44 +78,6 @@ fn settings_text(home: &Path) -> Result<String> {
     ))
 }
 
-pub(super) fn sanitized_mcp(raw: &str) -> Result<String> {
-    let config: Value =
-        serde_json::from_str(raw).map_err(|_| "Invalid Claude Code user configuration JSON")?;
-    let servers = config["mcpServers"]
-        .as_object()
-        .ok_or("No portable Claude Code MCP servers were found")?;
-    let portable: Map<String, Value> = servers
-        .iter()
-        .filter_map(|(name, server)| {
-            let entry = server.as_object()?;
-            if !super::reconnect::identifier(name)
-                || entry.len() != 2
-                || entry.get("type")?.as_str()? != "http"
-            {
-                return None;
-            }
-            let url = configuration::portable_https_url(entry.get("url")?.as_str()?)?;
-            Some((name.clone(), json!({"type": "http", "url": url.as_str()})))
-        })
-        .collect();
-    if portable.is_empty() {
-        return Err("No portable Claude Code MCP servers were found".into());
-    }
-    let text = format!(
-        "{}\n",
-        serde_json::to_string_pretty(&json!({"mcpServers": portable}))?
-    );
-    if text.len() as u64 > configuration::LIMIT {
-        return Err("A configuration file is too large".into());
-    }
-    Ok(text)
-}
-
-fn user_mcp_text(path: &Path) -> Result<String> {
-    let path = disk_file(&parent(path).canonicalize()?, USER_CONFIG)?;
-    sanitized_mcp(&configuration::read_text(&path)?)
-}
-
 fn configuration_text(home: &Path, user_config: &Path, name: &str) -> Result<String> {
     if name == USER_CONFIG {
         return user_mcp_text(user_config);
@@ -155,59 +99,6 @@ pub(super) fn preview_settings(home: &Path, user_config: &Path, name: &str) -> R
         text.truncate(text.floor_char_boundary(64 * 1024));
     }
     Ok(json!({"kind": "text", "text": text, "truncated": truncated}))
-}
-
-fn memory_files(home: &Path, root: &Path) -> Result<BTreeMap<String, u64>> {
-    let mut files = BTreeMap::new();
-    if !fs::symlink_metadata(root).is_ok_and(|meta| meta.is_dir()) || root.canonicalize()? != root {
-        return Ok(files);
-    }
-    for entry in WalkDir::new(root)
-        .follow_links(false)
-        .follow_root_links(false)
-    {
-        let entry = entry?;
-        if entry.file_type().is_file() {
-            let name = relative_name(entry.path(), home)?;
-            if parts(&name).is_ok_and(|path| memory_file(&path)) {
-                files.insert(name, entry.metadata()?.len());
-            }
-        }
-    }
-    Ok(files)
-}
-
-pub(super) fn inventory(
-    home: &Path,
-    user_config: &Path,
-) -> Result<(BTreeMap<String, u64>, Vec<String>)> {
-    let mut config = Vec::new();
-    if user_mcp_text(user_config).is_ok() {
-        config.push(USER_CONFIG.into());
-    }
-    if !home.is_dir() {
-        return Ok((BTreeMap::new(), config));
-    }
-    let home = home.canonicalize()?;
-    let projects = home.join("projects");
-    let mut files = BTreeMap::new();
-    if projects.is_dir() && projects.canonicalize()? == projects {
-        for entry in fs::read_dir(projects)? {
-            let entry = entry?;
-            if entry.file_type()?.is_dir() {
-                files.extend(memory_files(&home, &entry.path().join("memory"))?);
-            }
-        }
-    }
-    config.extend(
-        super::discover(&home, &LIBRARY_FOLDERS, false)?
-            .into_iter()
-            .filter(|name| parts(name).is_ok_and(|path| library_file(&path))),
-    );
-    if disk_file(&home, "settings.json").is_ok() {
-        config.push("settings.json".into());
-    }
-    Ok((files, config))
 }
 
 pub(super) fn collect(

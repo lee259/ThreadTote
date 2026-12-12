@@ -27,7 +27,8 @@ import {
   IconSync,
 } from "./shared/icons";
 import { desktop } from "./tauri/native";
-import type { AutoSyncReport, BundleDrag, MenuAction } from "./tauri/protocol";
+import { useAutoSyncEvents } from "./sync/useAutoSyncEvents";
+import type { BundleDrag, MenuAction } from "./tauri/protocol";
 
 const theme = createTheme({
   primaryColor: "blue",
@@ -64,7 +65,10 @@ export function App() {
   const [operation, setOperation] = useState<Operation>();
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const [toastPaused, setToastPaused] = useState(false);
-  const [autoSyncConfigVersion, setAutoSyncConfigVersion] = useState(0);
+  const autoSync = useAutoSyncEvents(
+    () => setView(prev => prev === "export" ? "auto-sync" : prev),
+    text => setNotice({ text, error: true }),
+  );
 
   function clearNotice() {
     setToastPaused(false);
@@ -229,51 +233,6 @@ export function App() {
   useEffect(() => {
     void desktop.syncMenuLanguage(language).catch(() => {});
   }, [language]);
-
-  const reportAutoSyncAttention = useEffectEvent((report: AutoSyncReport) => {
-    const text = [
-      report.conflicts.length ? t("Auto-sync finished with {0} conflicts (local files preserved).", report.conflicts.length) : undefined,
-      report.pull_issues?.length ? t("{0} incoming items need attention", report.pull_issues.length) : undefined,
-      report.recording_error ? t("Sync records could not be saved") : undefined,
-    ].filter(Boolean).join(" · ");
-    if (!text) return;
-    setNotice({
-      text,
-      error: true,
-    });
-  });
-
-  useEffect(() => {
-    let active = true;
-    void desktop.getAutoSyncConfig?.()?.then(res => {
-      if (!active || !res?.config?.enabled) return;
-      const hasDest = res.config.transport.kind === "git"
-        ? res.config.transport.repo_url.trim().length > 0
-        : res.config.transport.path.trim().length > 0;
-      if (hasDest) {
-        setView(prev => prev === "export" ? "auto-sync" : prev);
-      }
-    }).catch(() => {});
-    return () => { active = false; };
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    let dispose: (() => void) | undefined;
-    void desktop.onAutoSyncCompleted?.(report => {
-      reportAutoSyncAttention(report);
-    })?.then(unlisten => {
-      if (active) {
-        dispose = unlisten;
-      } else {
-        unlisten();
-      }
-    }).catch(() => {});
-    return () => {
-      active = false;
-      dispose?.();
-    };
-  }, []);
 
   const handleMenuAction = useEffectEvent((action: MenuAction) => {
     if (disabled) return;
@@ -621,7 +580,7 @@ export function App() {
         />}
         <AutoSyncWorkbench
           active={view === "auto-sync"}
-          configVersion={autoSyncConfigVersion}
+          configVersion={autoSync.configVersion}
           modeNav={modeNav}
           disabled={disabled}
           agentScopes={exportViewProps.agentScopes}
@@ -639,7 +598,7 @@ export function App() {
           onClose={closeSettings}
           onLanguageChange={clearNotice}
           onOpenKeys={() => setDialog("settings-keys")}
-          onAutoSyncConfigChange={() => setAutoSyncConfigVersion(version => version + 1)}
+          onAutoSyncConfigChange={autoSync.refreshConfig}
           disabled={disabled}
           version={update.state.phase === "ready" && update.state.status && "current_version" in update.state.status ? update.state.status.current_version : undefined}
           updates={<UpdateControls disabled={disabled} work={work} update={update} />}

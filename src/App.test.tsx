@@ -2074,6 +2074,7 @@ it("shows completed writes and incoming issues together in the sync result", asy
     timestamp: 1700000000, direction: "both", device_id: "receiver",
     pushed_added: 0, pushed_updated: 0, pushed_removed: 0, pushed_unchanged: 0,
     pulled_new: 1, pulled_updated: 0, pulled_skipped: 0, conflicts: [], hooks_ran: [],
+    pulled_recovered: 1,
     pull_issues: [{
       device_id: "sender", relative_path: "AGENTS.md",
       reason: "The remote copy has not arrived. Try syncing again.",
@@ -2085,7 +2086,7 @@ it("shows completed writes and incoming issues together in the sync result", asy
   const syncButton = await screen.findByRole("button", { name: "立即同步" });
   await user.click(syncButton);
   await screen.findByText("同步需要处理");
-  expect(screen.getByText(/已拉取 1.*1 个接收条目待处理.*同步记录保存失败/)).toBeTruthy();
+  expect(screen.getByText(/已拉取 1.*已恢复 1 项中断的接收记录.*1 个接收条目待处理.*同步记录保存失败/)).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "任务详情" }));
   expect(await screen.findByText(/远端副本尚未到达/)).toBeTruthy();
   expect(screen.getByText("sender · AGENTS.md")).toBeTruthy();

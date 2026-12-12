@@ -421,6 +421,7 @@ export interface AutoSyncReport {
   pulled_new: number;
   pulled_updated: number;
   pulled_skipped: number;
+  pulled_recovered?: number;
   pull_issues?: SyncPullIssue[];
   conflicts: AutoSyncConflict[];
   backup_directory?: string | null;
@@ -440,6 +441,7 @@ export interface AutoSyncHistoryEntry {
   pulled_new: number;
   pulled_updated: number;
   pulled_skipped: number;
+  pulled_recovered?: number;
   pull_issues?: SyncPullIssue[];
   conflicts: AutoSyncConflict[];
   backup_directory?: string | null;

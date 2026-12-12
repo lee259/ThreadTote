@@ -225,6 +225,8 @@ On both devices, open **Settings → Auto-sync**, select the same private Git re
 
 A shared folder may deliver its index before all its files. ThreadTote lists copies that are still missing under **Sync → Task details**. After your storage provider finishes transferring them, select **Sync now** again. Other files received in the same run remain on the device.
 
+After an interruption, run **Sync now** again. The result and recent history count received files reconciled from the interrupted run separately from new writes. If a destination changed while the run was interrupted, ThreadTote keeps the local copy and reports a conflict. The same recovered count is available as `pulled_recovered` in CLI output.
+
 When a file that was previously received is missing locally, open **Settings → Auto-sync** and choose **Restore remote copy** or **Keep deleted**. Keeping it deleted applies to that remote version. A newer remote version asks again.
 
 `threadtote auto-sync run` returns a JSON report and exits with code 3 when incoming items need attention, a previous local copy is missing, or a sync record could not be saved. Check `pull_issues`, `conflicts[].local_missing`, and `recording_error` alongside the counts of files already written. Use `auto-sync resolve --use-remote` or `--keep-local` with the device, agent, category, and path from the report.

@@ -1,4 +1,5 @@
 use super::{disk_file, path_name, Result};
+pub(super) use crate::agents::config::identifier;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -60,15 +61,6 @@ enum Kind {
 enum Transport {
     Stdio,
     Http,
-}
-
-pub(super) fn identifier(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 128
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-        && !matches!(name, "." | "..")
 }
 
 fn new(kind: Kind, name: &str, workspace: Option<usize>, enabled: bool) -> Dependency {

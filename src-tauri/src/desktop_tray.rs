@@ -300,7 +300,19 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         let when = relative_time(entry.timestamp, zh);
         let pushed = entry.pushed_added + entry.pushed_updated;
         let pulled = entry.pulled_new + entry.pulled_updated;
-        if pushed > 0 || pulled > 0 {
+        if entry.pulled_recovered > 0 {
+            if zh {
+                format!(
+                    "上次同步：{when}（推 {pushed} · 拉 {pulled} · 补记 {}）",
+                    entry.pulled_recovered
+                )
+            } else {
+                format!(
+                    "Last sync: {when} (↑{pushed} ↓{pulled} · {} recovered)",
+                    entry.pulled_recovered
+                )
+            }
+        } else if pushed > 0 || pulled > 0 {
             if zh {
                 format!("上次同步：{when}（推 {pushed} · 拉 {pulled}）")
             } else {

@@ -515,6 +515,7 @@ export function AutoSyncWorkbench({
       t(config?.transport.kind === "folder" ? "Written to sync folder: {0}" : "Pushed: {0}", report.pushed_added + report.pushed_updated),
       t(config?.transport.kind === "folder" ? "Removed from sync folder: {0}" : "Removed: {0}", report.pushed_removed),
       t("Pulled: {0}", report.pulled_new + report.pulled_updated),
+      report.pulled_recovered ? t("{0} receives recovered after interruption", report.pulled_recovered) : undefined,
       t("Conflicts: {0}", conflicts.length),
       pullIssues.length ? t("{0} incoming items need attention", pullIssues.length) : undefined,
       report.recording_error ? t("Sync records could not be saved") : undefined,

@@ -1,16 +1,18 @@
 use super::{claude_profile, disk_file, parts, plan_id, Agent, Result};
+pub(super) use crate::agents::codex_config::{inventory, supported};
+use crate::agents::config::portable_https_url;
+pub(super) use crate::agents::config::{read_text, LIMIT};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
 
-pub(super) const LIMIT: u64 = 1024 * 1024;
 const STATE: &str = "configuration/.rollback.json";
 
 #[derive(Clone, Copy, Deserialize)]
@@ -19,58 +21,6 @@ const STATE: &str = "configuration/.rollback.json";
 pub enum ConfigurationAction {
     Activate,
     Rollback,
-}
-
-pub(super) fn supported(path: &[&str]) -> bool {
-    let visible = |name: &str| !name.starts_with('.');
-    match path {
-        ["config.toml"] => true,
-        [name] => visible(name) && name.ends_with(".config.toml"),
-        ["agents", name] => visible(name) && name.ends_with(".toml"),
-        ["prompts", name] => visible(name) && name.ends_with(".md"),
-        ["rules", name] => visible(name) && name.ends_with(".rules"),
-        _ => false,
-    }
-}
-
-pub(super) fn inventory(home: &Path) -> Result<Vec<String>> {
-    let mut files = Vec::new();
-    for (directory, prefix) in [
-        (home.to_path_buf(), ""),
-        (home.join("agents"), "agents/"),
-        (home.join("prompts"), "prompts/"),
-        (home.join("rules"), "rules/"),
-    ] {
-        if !directory.is_dir() || fs::symlink_metadata(&directory)?.file_type().is_symlink() {
-            continue;
-        }
-        for entry in fs::read_dir(directory)? {
-            let entry = entry?;
-            if !entry.file_type()?.is_file() {
-                continue;
-            }
-            let Some(name) = entry.file_name().into_string().ok() else {
-                continue;
-            };
-            let relative = format!("{prefix}{name}");
-            if parts(&relative).is_ok_and(|path| supported(&path)) {
-                files.push(relative);
-            }
-        }
-    }
-    files.sort();
-    Ok(files)
-}
-
-pub(super) fn read_text(path: &Path) -> Result<String> {
-    let mut text = String::new();
-    File::open(path)?
-        .take(LIMIT + 1)
-        .read_to_string(&mut text)?;
-    if text.len() as u64 > LIMIT {
-        return Err("A configuration file is too large".into());
-    }
-    Ok(text)
 }
 
 fn preferences(value: &mut toml::Table, with_profiles: bool) {
@@ -105,23 +55,6 @@ fn preferences(value: &mut toml::Table, with_profiles: bool) {
         }
         _ => false,
     });
-}
-
-pub(super) fn portable_https_url(raw: &str) -> Option<url::Url> {
-    let url = url::Url::parse(raw).ok()?;
-    let domain = url.domain()?.trim_end_matches('.');
-    if url.scheme() != "https"
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !domain.contains('.')
-        || domain.ends_with(".localhost")
-        || domain.ends_with(".local")
-    {
-        return None;
-    }
-    Some(url)
 }
 
 fn portable_mcp_servers(value: toml::Value) -> toml::Table {

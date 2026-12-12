@@ -1,0 +1,476 @@
+//! Shared publication after the caller has selected files and approved removals.
+use super::{
+    atomic_write, confirmed_plain_session, logical_key, mirror_file, safe_relative_path,
+    source_is_missing, transport::commit_and_push_device, Agent, AutoSyncConfig, AutoSyncProgress,
+    AutoSyncReport, DeviceIndex, LocalSyncFile, ProgressCount, Roots, SourceCache, SyncFileEntry,
+    SyncTransport, STALE_SYNC_PREVIEW,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+const GIT_PUSH_BATCH_FILES: usize = 150;
+const GIT_PUSH_BATCH_BYTES: u64 = 10 * 1024 * 1024;
+
+fn agent_id_str(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Codex => "codex",
+        Agent::ClaudeCode => "claude-code",
+    }
+}
+
+fn remove_superseded_storage(
+    root: &Path,
+    previous: &DeviceIndex,
+    current: &DeviceIndex,
+) -> Result<(), String> {
+    for (key, old) in &previous.files {
+        let replacement = current.files.get(key);
+        if replacement.is_some_and(|entry| entry.stored_path == old.stored_path) {
+            continue;
+        }
+        if mirror_file::is_chunked(&old.stored_path) {
+            mirror_file::remove_parts(root, &old.stored_path, old.bytes)?;
+        } else if replacement.is_some_and(|entry| mirror_file::is_chunked(&entry.stored_path))
+            && (old.stored_path == *key || old.stored_path == format!("{key}.age"))
+        {
+            let path = root.join(safe_relative_path(&old.stored_path)?);
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(format!("Could not remove superseded sync file: {error}"))
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) enum Scope<'a> {
+    Selection,
+    Device {
+        roots: &'a Roots,
+        removals: BTreeSet<String>,
+        approved_hashes: Option<BTreeMap<String, String>>,
+    },
+}
+
+pub(super) struct Publication<'a> {
+    pub home: &'a Path,
+    pub config: &'a AutoSyncConfig,
+    pub sync_root: &'a Path,
+    pub cancel: &'a AtomicBool,
+    pub scope: Scope<'a>,
+}
+
+fn save_index(path: &Path, index: &DeviceIndex) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(index)
+        .map_err(|error| format!("Could not serialize device index: {error}"))?;
+    atomic_write(path, &bytes)
+}
+
+#[derive(Default)]
+struct Batch {
+    keys: Vec<String>,
+    bytes: u64,
+    uploaded: usize,
+    number: usize,
+}
+
+impl Batch {
+    fn full(&self) -> bool {
+        self.keys.len() >= GIT_PUSH_BATCH_FILES || self.bytes >= GIT_PUSH_BATCH_BYTES
+    }
+
+    fn confirm(&mut self) -> Vec<String> {
+        self.bytes = 0;
+        self.uploaded += self.keys.len();
+        std::mem::take(&mut self.keys)
+    }
+}
+
+impl Publication<'_> {
+    pub(super) fn publish(
+        self,
+        local_files: Vec<LocalSyncFile>,
+        previous_index: DeviceIndex,
+        source_cache: &mut SourceCache,
+        report: &mut AutoSyncReport,
+        on_progress: &mut dyn FnMut(AutoSyncProgress),
+    ) -> Result<(), String> {
+        let Self {
+            home,
+            config,
+            sync_root,
+            cancel,
+            scope,
+        } = self;
+        let device_id = &report.device_id;
+        let self_dir = sync_root.join("devices").join(device_id);
+        let index_path = self_dir.join("index.json");
+        let approved_hashes = match &scope {
+            Scope::Selection => None,
+            Scope::Device {
+                approved_hashes, ..
+            } => approved_hashes.as_ref(),
+        };
+        let selected = matches!(scope, Scope::Selection);
+        let total_local = local_files.len();
+        let mut agent_progress: BTreeMap<String, ProgressCount> = BTreeMap::new();
+        let mut category_progress: BTreeMap<String, ProgressCount> = BTreeMap::new();
+        for (agent, category, _, _) in &local_files {
+            let a_key = agent_id_str(*agent).to_owned();
+            agent_progress.entry(a_key.clone()).or_default().total += 1;
+            let c_key = format!("{a_key}/{category}");
+            category_progress.entry(c_key).or_default().total += 1;
+        }
+        on_progress(AutoSyncProgress {
+            stage: "pushing".into(),
+            completed: Some(0),
+            total: Some(total_local),
+            uploaded_files: Some(0),
+            agent_progress: Some(agent_progress.clone()),
+            category_progress: Some(category_progress.clone()),
+            ..Default::default()
+        });
+        let encrypt_recipient = config
+            .recipient
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let encrypted = encrypt_recipient.is_some();
+
+        let mut batch = Batch::default();
+        let is_git_transport = matches!(config.transport, SyncTransport::Git { .. });
+        // Checkpoints overlay the previous index. Only the final index may remove files.
+        let mut next = DeviceIndex {
+            format_version: 1,
+            device_id: device_id.clone(),
+            home_dir: Some(home.to_string_lossy().into_owned()),
+            updated_at: report.timestamp,
+            files: previous_index.files.clone(),
+        };
+        for (index, (agent, category, relative_path, disk_path)) in
+            local_files.into_iter().enumerate()
+        {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Sync cancelled.".into());
+            }
+            let a_key = agent_id_str(agent).to_owned();
+            let c_key = format!("{a_key}/{category}");
+            if let Some(entry) = agent_progress.get_mut(&a_key) {
+                entry.done += 1;
+            }
+            if let Some(entry) = category_progress.get_mut(&c_key) {
+                entry.done += 1;
+            }
+            let current_rel = relative_path.clone();
+            let key = logical_key(agent, &category, &relative_path);
+            let unchanged_compressed_copy = !selected
+                && !previous_index.files.contains_key(&key)
+                && confirmed_plain_session(&previous_index, &key, encrypted).is_some_and(|entry| {
+                    mirror_file::exists(&self_dir, entry)
+                        && source_cache.matches_compressed_session(
+                            &disk_path,
+                            entry.bytes,
+                            &entry.source_sha256,
+                        )
+                });
+            if unchanged_compressed_copy {
+                if let Some(approved) = approved_hashes {
+                    let source = source_cache.read(&disk_path, None).map_err(|error| {
+                        format!(
+                            "Could not read sync source {}: {error}",
+                            disk_path.display()
+                        )
+                    })?;
+                    if approved.get(&key) != Some(&source.hash) {
+                        return Err(STALE_SYNC_PREVIEW.into());
+                    }
+                }
+                // Keep the already-confirmed plain entry in the destination index.
+                report.pushed_unchanged += 1;
+            } else {
+                let existing = previous_index.files.get(&key).filter(|prev| {
+                    prev.encrypted == encrypted
+                        && prev.stored_path
+                            == mirror_file::stored_path(
+                                &key,
+                                &prev.source_sha256,
+                                prev.bytes,
+                                encrypt_recipient,
+                            )
+                });
+                let stored_exists =
+                    existing.is_some_and(|entry| mirror_file::exists(&self_dir, entry));
+                let confirmed_hash = existing
+                    .filter(|_| stored_exists && approved_hashes.is_none())
+                    .map(|entry| entry.source_sha256.as_str());
+
+                let source = match source_cache.read(&disk_path, confirmed_hash) {
+                    Ok(source) => source,
+                    Err(_) if selected => continue,
+                    Err(error) => {
+                        return Err(format!(
+                            "Could not read sync source {}: {error}",
+                            disk_path.display()
+                        ))
+                    }
+                };
+                let hash = source.hash;
+                let plain_len = source.len;
+                if let Some(approved) = approved_hashes {
+                    if approved.get(&key) != Some(&hash) {
+                        return Err(STALE_SYNC_PREVIEW.into());
+                    }
+                }
+
+                let stored_rel =
+                    mirror_file::stored_path(&key, &hash, plain_len, encrypt_recipient);
+                let matches_index = existing.is_some_and(|entry| entry.source_sha256 == hash);
+                let unchanged = matches_index && stored_exists;
+                if approved_hashes.is_some() && matches_index && !unchanged {
+                    return Err(format!(
+                        "The synced copy of {relative_path} is missing from the destination."
+                    ));
+                }
+
+                if unchanged {
+                    report.pushed_unchanged += 1;
+                } else {
+                    let plain = source
+                        .bytes
+                        .ok_or_else(|| format!("Missing sync content for {current_rel}"))?;
+                    let written = mirror_file::write(
+                        &self_dir,
+                        &stored_rel,
+                        &plain,
+                        encrypt_recipient,
+                        cancel,
+                    )?;
+                    if previous_index.files.contains_key(&key) {
+                        report.pushed_updated += 1;
+                    } else {
+                        report.pushed_added += 1;
+                    }
+
+                    batch.bytes = batch.bytes.saturating_add(written);
+                    batch.keys.push(key.clone());
+                }
+
+                next.files.insert(
+                    key,
+                    SyncFileEntry {
+                        agent,
+                        category: category.clone(),
+                        relative_path,
+                        stored_path: stored_rel,
+                        source_sha256: hash,
+                        bytes: plain_len,
+                        encrypted,
+                    },
+                );
+            }
+
+            let mut emit = |stage: &str, batch: &Batch, synced_keys| {
+                on_progress(AutoSyncProgress {
+                    stage: stage.into(),
+                    completed: Some(index + 1),
+                    total: Some(total_local),
+                    current_agent: Some(agent),
+                    current_category: Some(category.clone()),
+                    current_file: Some(current_rel.clone()),
+                    uploaded_files: Some(batch.uploaded),
+                    batch_index: (batch.number > 0).then_some(batch.number),
+                    agent_progress: Some(agent_progress.clone()),
+                    category_progress: Some(category_progress.clone()),
+                    synced_keys,
+                    ..Default::default()
+                });
+            };
+            if index % 10 == 0 || index + 1 == total_local {
+                let keys = (!is_git_transport && !batch.keys.is_empty()).then(|| batch.confirm());
+                emit("pushing", &batch, keys);
+            }
+
+            if let SyncTransport::Git { branch, .. } = &config.transport {
+                if batch.full() && index + 1 < total_local {
+                    save_index(&index_path, &next)?;
+                    batch.number += 1;
+                    emit("uploading", &batch, None);
+                    let message = format!("sync({device_id}): batch {}/{}", index + 1, total_local);
+                    commit_and_push_device(sync_root, device_id, branch, &message, cancel)?;
+                    source_cache.save();
+                    let committed = batch.confirm();
+                    emit("pushing", &batch, Some(committed));
+                }
+            }
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Sync cancelled.".into());
+        }
+        if let Scope::Device {
+            roots, removals, ..
+        } = scope
+        {
+            report.pushed_removed = apply_removals(roots, removals, &self_dir, &mut next, cancel)?;
+        }
+        let changed = report.pushed_added + report.pushed_updated + report.pushed_removed > 0;
+        if changed || !index_path.exists() || previous_index.home_dir != next.home_dir {
+            save_index(&index_path, &next)?;
+            remove_superseded_storage(&self_dir, &previous_index, &next)?;
+            if let SyncTransport::Git { branch, .. } = &config.transport {
+                batch.number += 1;
+                on_progress(AutoSyncProgress {
+                    stage: "uploading".into(),
+                    completed: Some(total_local),
+                    total: Some(total_local),
+                    uploaded_files: Some(batch.uploaded),
+                    batch_index: Some(batch.number),
+                    agent_progress: Some(agent_progress),
+                    category_progress: Some(category_progress),
+                    ..Default::default()
+                });
+                let suffix = if selected {
+                    "(selected)".to_owned()
+                } else {
+                    format!("-{}", report.pushed_removed)
+                };
+                let message = format!(
+                    "sync({device_id}): +{} ~{} {suffix}",
+                    report.pushed_added, report.pushed_updated
+                );
+                commit_and_push_device(sync_root, device_id, branch, &message, cancel)?;
+                let keys = batch.confirm();
+                on_progress(AutoSyncProgress {
+                    stage: "pushed".into(),
+                    uploaded_files: Some(batch.uploaded),
+                    synced_keys: Some(keys),
+                    ..Default::default()
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+fn apply_removals(
+    roots: &Roots,
+    removals: BTreeSet<String>,
+    self_dir: &Path,
+    next: &mut DeviceIndex,
+    cancel: &AtomicBool,
+) -> Result<usize, String> {
+    let mut removed = 0;
+    for key in removals {
+        let Some(entry) = next.files.get(&key) else {
+            continue;
+        };
+        if source_is_missing(roots, entry)? {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Sync cancelled.".into());
+            }
+            if !mirror_file::is_chunked(&entry.stored_path) {
+                let stored = self_dir.join(safe_relative_path(&entry.stored_path)?);
+                match fs::remove_file(&stored) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        return Err(format!(
+                            "Could not remove synced file {}: {error}",
+                            stored.display()
+                        ))
+                    }
+                }
+            }
+            removed += 1;
+
+            next.files.remove(&key);
+        }
+    }
+
+    Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auto_sync::{
+        push_selection_with_controls, run_auto_sync_with_controls, SyncDirection,
+    };
+    use crate::migration::Selection;
+
+    #[test]
+    fn selected_push_confirms_only_committed_batches_and_daily_sync_finishes_the_rest() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let remote = home.join("remote.git");
+        assert!(std::process::Command::new("git")
+            .args(["init", "--bare", "-q"])
+            .arg(&remote)
+            .status()
+            .unwrap()
+            .success());
+        let skill = home.join(".agents/skills/example");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), "example").unwrap();
+        for i in 0..GIT_PUSH_BATCH_FILES {
+            fs::write(skill.join(format!("file-{i}.md")), "fixture").unwrap();
+        }
+        let roots = Roots::new(home).with_overrides(Some(home.join(".codex")), None);
+        let config = AutoSyncConfig {
+            transport: SyncTransport::Git {
+                repo_url: remote.to_string_lossy().into_owned(),
+                branch: "main".into(),
+                local_clone: home.join("mirror"),
+            },
+            device_id: "sender".into(),
+            agents: vec![Agent::Codex],
+            ..AutoSyncConfig::default_for_home(home)
+        };
+        let cancel = AtomicBool::new(false);
+        let mut confirmed = BTreeSet::new();
+        let error = push_selection_with_controls(
+            home,
+            roots.clone(),
+            &config,
+            &[Selection {
+                skills: vec!["example".into()],
+                ..Default::default()
+            }],
+            &cancel,
+            &mut |event| {
+                if event.stage == "uploading" {
+                    assert!(event.synced_keys.is_none());
+                    if event.batch_index == Some(2) {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                }
+                confirmed.extend(event.synced_keys.unwrap_or_default());
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error, "Sync cancelled.");
+        assert_eq!(confirmed.len(), GIT_PUSH_BATCH_FILES);
+        let report = run_auto_sync_with_controls(
+            home,
+            roots,
+            &config,
+            SyncDirection::Push,
+            &AtomicBool::new(false),
+            &mut |event| {
+                for key in event.synced_keys.unwrap_or_default() {
+                    assert!(confirmed.insert(key));
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(report.pushed_unchanged, GIT_PUSH_BATCH_FILES);
+        assert_eq!(report.pushed_added, 1);
+        assert_eq!(confirmed.len(), GIT_PUSH_BATCH_FILES + 1);
+    }
+}

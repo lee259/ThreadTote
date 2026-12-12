@@ -1,0 +1,658 @@
+use super::paths::{
+    build_path_mappings, decode_session_bytes, encode_session_bytes, local_destination_path,
+    remap_session_jsonl,
+};
+use super::state::{
+    lock_state, read_state, save_state, state_path, LocalSyncState, PendingReceive,
+};
+use super::transport::open_sync_transport;
+use super::{
+    atomic_write, config_path, default_backup_root, logical_key, mirror_file, safe_relative_path,
+    sanitize_device_id, sha256_hex, unix_now, AutoSyncConfig, AutoSyncReport, ConflictResolution,
+    ConflictResolveResult, DeviceIndex, SyncConflict, SyncFileEntry, SyncPullIssue,
+};
+use crate::agents::{Agent, Roots};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeSet,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+pub(super) fn pull_from_devices(
+    home: &Path,
+    roots: &Roots,
+    config: &AutoSyncConfig,
+    devices_dir: &Path,
+    (state_file, state): (&Path, &mut LocalSyncState),
+    cancel: &AtomicBool,
+    report: &mut AutoSyncReport,
+) -> Result<(), String> {
+    let backup_dir = default_backup_root(home).join(format!(
+        "auto-sync-{}-{}",
+        report.timestamp,
+        uuid::Uuid::new_v4()
+    ));
+    let transport_hash =
+        sha256_hex(&serde_json::to_vec(&config.transport).map_err(|error| error.to_string())?);
+    let unseen = state.pending_receives.keys().cloned().collect();
+    let mut receiver = Receiver {
+        roots,
+        config,
+        cancel,
+        state,
+        state_file,
+        transport_hash,
+        unseen,
+        report,
+        backup_dir,
+    };
+    for entry in fs::read_dir(devices_dir)
+        .map_err(|error| format!("Could not read devices directory: {error}"))?
+    {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let device = entry.file_name().to_string_lossy().into_owned();
+        if device != receiver.report.device_id {
+            receiver.pull_device(home, &entry.path(), &device)?;
+        }
+    }
+    for key in receiver.unseen {
+        let pending = &receiver.state.pending_receives[&key];
+        if config.agents.contains(&pending.agent) {
+            receiver.report.pull_issues.push(SyncPullIssue {
+                device_id: pending.device.clone(),
+                relative_path: Some(pending.relative_path.clone()),
+                reason: "The source for an interrupted receive is unavailable. Try syncing again."
+                    .into(),
+            });
+        }
+    }
+    Ok(())
+}
+
+struct Receiver<'a> {
+    roots: &'a Roots,
+    config: &'a AutoSyncConfig,
+    cancel: &'a AtomicBool,
+    state: &'a mut LocalSyncState,
+    state_file: &'a Path,
+    transport_hash: String,
+    unseen: BTreeSet<String>,
+    report: &'a mut AutoSyncReport,
+    backup_dir: PathBuf,
+}
+
+impl Receiver<'_> {
+    fn pull_device(&mut self, home: &Path, directory: &Path, device: &str) -> Result<(), String> {
+        let index = fs::read(directory.join("index.json"))
+            .map_err(|error| format!("Could not read remote sync index: {error}"))
+            .and_then(|bytes| {
+                serde_json::from_slice::<DeviceIndex>(&bytes)
+                    .map_err(|error| format!("Could not read remote sync index: {error}"))
+            });
+        let index = match index {
+            Ok(index) => index,
+            Err(reason) => {
+                self.report.pull_issues.push(SyncPullIssue {
+                    device_id: device.to_owned(),
+                    relative_path: None,
+                    reason,
+                });
+                return Ok(());
+            }
+        };
+        let mappings = build_path_mappings(self.config, index.home_dir.as_deref(), home);
+
+        for (key, file) in index.files {
+            if self.cancel.load(Ordering::Relaxed) {
+                return Err("Sync cancelled.".into());
+            }
+            if !self.config.agents.contains(&file.agent) {
+                continue;
+            }
+            if let Err(reason) = self.pull_file(directory, device, &key, &file, &mappings) {
+                if self.cancel.load(Ordering::Relaxed) {
+                    return Err(reason);
+                }
+                self.report.pull_issues.push(SyncPullIssue {
+                    device_id: device.to_owned(),
+                    relative_path: Some(file.relative_path),
+                    reason,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn pull_file(
+        &mut self,
+        directory: &Path,
+        device: &str,
+        key: &str,
+        file: &SyncFileEntry,
+        mappings: &[(String, String)],
+    ) -> Result<(), String> {
+        let state_key = format!("{device}:{key}");
+        let destination = local_destination_path(
+            self.roots,
+            file.agent,
+            &file.category,
+            &file.relative_path,
+            mappings,
+        )?;
+        let exists = destination.try_exists().map_err(|error| {
+            format!(
+                "Could not inspect local file {}: {error}",
+                destination.display()
+            )
+        })?;
+
+        self.unseen.remove(&state_key);
+        if let Some(pending) = self.state.pending_receives.get(&state_key).cloned() {
+            if pending.transport_hash != self.transport_hash {
+                return Err("The sync destination for an interrupted receive changed. Restore the original sync destination and try again.".into());
+            }
+            if pending.destination != destination {
+                return Err("The destination of an interrupted receive changed. Restore the original path mapping and try again.".into());
+            }
+            let current_hash = destination_hash(&destination)?;
+            if current_hash.as_deref() == Some(&pending.intended_hash) {
+                self.state.pending_receives.remove(&state_key);
+                self.state
+                    .applied
+                    .insert(state_key.clone(), pending.source_hash.clone());
+                self.state
+                    .applied_local_hashes
+                    .insert(state_key.clone(), pending.intended_hash);
+                self.state.kept_local_deletions.remove(&state_key);
+                if pending.backup_directory.is_some() {
+                    self.report.backup_directory = pending.backup_directory;
+                }
+                self.report.pulled_recovered += 1;
+                if pending.source_hash == file.source_sha256 {
+                    return Ok(());
+                }
+            } else if current_hash != pending.expected_hash
+                || pending.source_hash != file.source_sha256
+            {
+                self.report_conflict_with_reason(
+                    device,
+                    file,
+                    current_hash.is_none(),
+                    "A local or remote copy changed during an interrupted receive. Review the conflict before retrying.",
+                );
+                return Ok(());
+            }
+        }
+
+        if self
+            .state
+            .pending_receives
+            .iter()
+            .any(|(key, pending)| key != &state_key && pending.destination == destination)
+        {
+            return Err("An interrupted receive for this destination is still pending.".into());
+        }
+
+        if !exists && self.state.applied.contains_key(&state_key) {
+            if self.state.kept_local_deletions.get(&state_key) == Some(&file.source_sha256) {
+                self.report.pulled_skipped += 1;
+            } else {
+                self.report_conflict(device, file, true);
+            }
+            return Ok(());
+        }
+        self.state.kept_local_deletions.remove(&state_key);
+        if self.state.applied.get(&state_key) == Some(&file.source_sha256) {
+            self.report.pulled_skipped += 1;
+            return Ok(());
+        }
+
+        let bytes = mirror_file::read(
+            directory,
+            file,
+            self.config.identity.as_deref(),
+            self.cancel,
+        )?
+        .ok_or("The remote copy has not arrived. Try syncing again.")?;
+        let incoming =
+            ReceivedContents::prepare(bytes, &file.category, &file.relative_path, mappings)?;
+
+        if let Some(pending) = self.state.pending_receives.get(&state_key) {
+            if sha256_hex(&incoming.local_bytes) != pending.intended_hash {
+                self.report_conflict_with_reason(
+                    device,
+                    file,
+                    !exists,
+                    "A local or remote copy changed during an interrupted receive. Review the conflict before retrying.",
+                );
+                return Ok(());
+            }
+            if !self.config.auto_merge {
+                return Err(
+                    "Automatic merging is disabled. Enable it to retry the interrupted receive."
+                        .into(),
+                );
+            }
+            return self.write_received(
+                device,
+                key,
+                file,
+                destination,
+                pending.expected_hash.clone(),
+                &incoming.local_bytes,
+            );
+        }
+
+        if !exists {
+            if self.config.auto_merge {
+                self.write_received(device, key, file, destination, None, &incoming.local_bytes)?;
+            } else {
+                self.report.pulled_skipped += 1;
+            }
+            return Ok(());
+        }
+
+        let local = fs::read(&destination).map_err(|error| {
+            format!(
+                "Could not read local file {}: {error}",
+                destination.display()
+            )
+        })?;
+        let local_hash = sha256_hex(&local);
+        if local == incoming.local_bytes {
+            self.record_applied(state_key, file, local_hash);
+            self.report.pulled_skipped += 1;
+            return Ok(());
+        }
+
+        let local_session = incoming
+            .session
+            .as_ref()
+            .and_then(|_| decode_session_bytes(&file.relative_path, &local));
+        let sessions = local_session.as_deref().zip(incoming.session.as_deref());
+        // Retain the local session if it already contains all the remote turns.
+        if sessions.is_some_and(|(local, remote)| local.starts_with(remote)) {
+            self.record_applied(state_key, file, local_hash);
+            self.report.pulled_skipped += 1;
+            return Ok(());
+        }
+
+        let fast_forward = sessions.is_some_and(|(local, remote)| remote.starts_with(local));
+        let clean_base = self.state.applied.get(&state_key) == Some(&local_hash)
+            || self.state.applied_local_hashes.get(&state_key) == Some(&local_hash);
+        if (fast_forward || clean_base) && self.config.auto_merge {
+            self.write_received(
+                device,
+                key,
+                file,
+                destination,
+                Some(local_hash),
+                &incoming.local_bytes,
+            )?;
+        } else {
+            self.report_conflict(device, file, false);
+        }
+        Ok(())
+    }
+
+    fn write_received(
+        &mut self,
+        device: &str,
+        key: &str,
+        file: &SyncFileEntry,
+        destination: PathBuf,
+        expected_hash: Option<String>,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let state_key = format!("{device}:{key}");
+        let intended_hash = sha256_hex(bytes);
+        let backup_directory = expected_hash.as_ref().map(|_| self.backup_dir.clone());
+        let pending = PendingReceive {
+            device: device.to_owned(),
+            agent: file.agent,
+            relative_path: file.relative_path.clone(),
+            destination: destination.clone(),
+            transport_hash: self.transport_hash.clone(),
+            expected_hash: expected_hash.clone(),
+            source_hash: file.source_sha256.clone(),
+            intended_hash: intended_hash.clone(),
+            backup_directory: backup_directory.clone(),
+        };
+        let previous = self
+            .state
+            .pending_receives
+            .insert(state_key.clone(), pending);
+        if let Err(reason) = save_state(self.state_file, self.state) {
+            if let Some(previous) = previous {
+                self.state.pending_receives.insert(state_key, previous);
+            } else {
+                self.state.pending_receives.remove(&state_key);
+            }
+            return Err(reason);
+        }
+        if let Some(backup) = backup_directory {
+            if destination_hash(&destination)? != expected_hash {
+                return Err(DESTINATION_CHANGED.into());
+            }
+            let backup_file_path = backup_file(&backup.join(device), key, &destination)?;
+            if destination_hash(&backup_file_path)? != expected_hash {
+                return Err(DESTINATION_CHANGED.into());
+            }
+            self.report.backup_directory = Some(backup);
+        }
+        write_if_expected(&destination, expected_hash.as_deref(), bytes)?;
+        self.state.pending_receives.remove(&state_key);
+        self.record_applied(state_key, file, intended_hash);
+        if expected_hash.is_some() {
+            self.report.pulled_updated += 1;
+        } else {
+            self.report.pulled_new += 1;
+        }
+        Ok(())
+    }
+
+    fn record_applied(&mut self, key: String, file: &SyncFileEntry, local_hash: String) {
+        self.state
+            .applied_local_hashes
+            .insert(key.clone(), local_hash);
+        self.state.applied.insert(key, file.source_sha256.clone());
+    }
+
+    fn report_conflict(&mut self, device: &str, file: &SyncFileEntry, local_missing: bool) {
+        let reason = if local_missing {
+            "The local copy is missing. Choose whether to restore it from the remote copy."
+        } else if file.category == "sessions" {
+            "Session diverged on both devices; local copy was preserved."
+        } else {
+            "File changed on both devices; local copy was preserved."
+        };
+        self.report_conflict_with_reason(device, file, local_missing, reason);
+    }
+
+    fn report_conflict_with_reason(
+        &mut self,
+        device: &str,
+        file: &SyncFileEntry,
+        local_missing: bool,
+        reason: &str,
+    ) {
+        self.report.conflicts.push(SyncConflict {
+            device_id: device.to_owned(),
+            agent: file.agent,
+            category: file.category.clone(),
+            relative_path: file.relative_path.clone(),
+            reason: reason.into(),
+            local_missing,
+        });
+    }
+}
+
+struct ReceivedContents {
+    local_bytes: Vec<u8>,
+    session: Option<Vec<u8>>,
+}
+
+impl ReceivedContents {
+    fn prepare(
+        bytes: Vec<u8>,
+        category: &str,
+        relative_path: &str,
+        mappings: &[(String, String)],
+    ) -> Result<Self, String> {
+        if category == "sessions" {
+            if let Some(decoded) = decode_session_bytes(relative_path, &bytes) {
+                let (session, changed) = remap_session_jsonl(&decoded, mappings);
+                let local_bytes = if changed {
+                    encode_session_bytes(relative_path, &session)?
+                } else {
+                    bytes
+                };
+                return Ok(Self {
+                    local_bytes,
+                    session: Some(session),
+                });
+            }
+        }
+        Ok(Self {
+            local_bytes: bytes,
+            session: None,
+        })
+    }
+}
+
+const DESTINATION_CHANGED: &str =
+    "The local file changed before it could be written. Review the next sync result.";
+
+fn destination_hash(path: &Path) -> Result<Option<String>, String> {
+    let mut file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "Could not read local file {}: {error}",
+                path.display()
+            ))
+        }
+    };
+    let mut hash = Sha256::new();
+    std::io::copy(&mut file, &mut hash)
+        .map_err(|error| format!("Could not read local file {}: {error}", path.display()))?;
+    Ok(Some(format!("{:x}", hash.finalize())))
+}
+
+fn write_if_expected(path: &Path, expected: Option<&str>, bytes: &[u8]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or("The local sync file has no parent directory.")?;
+    let write = || -> std::io::Result<()> {
+        fs::create_dir_all(parent)?;
+        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+        staged.write_all(bytes)?;
+        staged.as_file().sync_all()?;
+        if let Some(expected) = expected {
+            if destination_hash(path)
+                .map_err(std::io::Error::other)?
+                .as_deref()
+                != Some(expected)
+            {
+                return Err(std::io::Error::other(DESTINATION_CHANGED));
+            }
+            staged.persist(path)?;
+        } else {
+            staged.persist_noclobber(path)?;
+        }
+        Ok(())
+    };
+    write().map_err(|error| format!("Could not write local file {}: {error}", path.display()))
+}
+
+fn backup_file(backup_dir: &Path, logical: &str, original: &Path) -> Result<PathBuf, String> {
+    let target = backup_dir.join(safe_relative_path(logical)?);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create backup directory: {error}"))?;
+    }
+    fs::copy(original, &target)
+        .map_err(|error| format!("Could not back up {}: {error}", original.display()))?;
+    Ok(target)
+}
+
+pub fn resolve_conflict(
+    home: &Path,
+    roots: Roots,
+    config: &AutoSyncConfig,
+    remote_device_id: &str,
+    agent: Agent,
+    category: &str,
+    relative_path: &str,
+    resolution: ConflictResolution,
+) -> Result<ConflictResolveResult, String> {
+    let sync_cfg_path = config_path(home);
+    let state_file = state_path(&sync_cfg_path);
+
+    let _state_lock = lock_state(&state_file)?;
+    let (sync_root, _lock) = open_sync_transport(home, &config.transport, &AtomicBool::new(false))?;
+    let mut state = read_state(&state_file)?;
+    let remote_device_dir = sync_root
+        .join("devices")
+        .join(sanitize_device_id(remote_device_id));
+    let remote_index_path = remote_device_dir.join("index.json");
+    let raw_index = fs::read_to_string(&remote_index_path)
+        .map_err(|error| format!("Could not read remote device index: {error}"))?;
+    let remote_index: DeviceIndex = serde_json::from_str(&raw_index)
+        .map_err(|error| format!("Invalid remote device index: {error}"))?;
+
+    let key = logical_key(agent, category, relative_path);
+    let entry = remote_index.files.get(&key).ok_or_else(|| {
+        format!("Remote file '{key}' is no longer present in device '{remote_device_id}'.")
+    })?;
+    let mappings = build_path_mappings(config, remote_index.home_dir.as_deref(), home);
+    let dest_path = local_destination_path(&roots, agent, category, relative_path, &mappings)?;
+    let state_key = format!("{remote_device_id}:{key}");
+
+    let mut backup_path = None;
+    let mut written_hash = None;
+    if resolution == ConflictResolution::UseRemote {
+        let plain_bytes = mirror_file::read(
+            &remote_device_dir,
+            entry,
+            config.identity.as_deref(),
+            &AtomicBool::new(false),
+        )?
+        .ok_or_else(|| format!("Could not read remote file {}.", entry.relative_path))?;
+        let bytes_to_write =
+            ReceivedContents::prepare(plain_bytes, category, relative_path, &mappings)?.local_bytes;
+        if dest_path.is_file() {
+            let backup_dir =
+                default_backup_root(home).join(format!("conflict-resolve-{}", unix_now()));
+            backup_path = Some(backup_file(&backup_dir, &key, &dest_path)?);
+        }
+        atomic_write(&dest_path, &bytes_to_write)?;
+        written_hash = Some(sha256_hex(&bytes_to_write));
+    }
+
+    if let Some(hash) = written_hash {
+        state.applied_local_hashes.insert(state_key.clone(), hash);
+        state.kept_local_deletions.remove(&state_key);
+    } else {
+        match fs::read(&dest_path) {
+            Ok(local_bytes) => {
+                state.kept_local_deletions.remove(&state_key);
+                state
+                    .applied_local_hashes
+                    .insert(state_key.clone(), sha256_hex(&local_bytes));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                state.applied_local_hashes.remove(&state_key);
+                state
+                    .kept_local_deletions
+                    .insert(state_key.clone(), entry.source_sha256.clone());
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Could not read local file {}: {error}",
+                    dest_path.display()
+                ))
+            }
+        }
+    }
+    state.pending_receives.remove(&state_key);
+    state.applied.insert(state_key, entry.source_sha256.clone());
+    state.pending_conflicts.retain(|item| {
+        !(item.device_id == remote_device_id
+            && item.agent == agent
+            && item.category == category
+            && item.relative_path == relative_path)
+    });
+    let remaining = state.pending_conflicts.clone();
+    save_state(&state_file, &state)?;
+
+    Ok(ConflictResolveResult {
+        resolved: true,
+        resolution,
+        local_path: dest_path,
+        backup_path,
+        remaining_conflicts: remaining,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auto_sync::{run_auto_sync, SyncDirection, SyncTransport};
+
+    #[test]
+    fn retries_a_pending_write_after_its_remote_copy_arrives() {
+        let temp = tempfile::tempdir().unwrap();
+        let sender = temp.path().join("sender");
+        let receiver = temp.path().join("receiver");
+        let shared = temp.path().join("shared");
+        let source = sender.join(".codex/AGENTS.md");
+        let destination = receiver.join(".codex/AGENTS.md");
+        let payload = b"synthetic guidance";
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, payload).unwrap();
+        let config = AutoSyncConfig {
+            transport: SyncTransport::Folder {
+                path: shared.clone(),
+            },
+            device_id: "sender".into(),
+            agents: vec![Agent::Codex],
+            ..AutoSyncConfig::default_for_home(&sender)
+        };
+        run_auto_sync(&sender, Roots::new(&sender), &config, SyncDirection::Push).unwrap();
+
+        let state_file = state_path(&config_path(&receiver));
+        let intended_hash = sha256_hex(payload);
+        let mut state = LocalSyncState::default();
+        state.pending_receives.insert(
+            "sender:codex/guidance/AGENTS.md".into(),
+            PendingReceive {
+                device: "sender".into(),
+                agent: Agent::Codex,
+                relative_path: "AGENTS.md".into(),
+                destination: destination.clone(),
+                transport_hash: sha256_hex(&serde_json::to_vec(&config.transport).unwrap()),
+                expected_hash: None,
+                source_hash: intended_hash.clone(),
+                intended_hash,
+                backup_directory: None,
+            },
+        );
+        save_state(&state_file, &state).unwrap();
+
+        let copy = shared.join("devices/sender/codex/guidance/AGENTS.md");
+        fs::remove_file(&copy).unwrap();
+        let config = AutoSyncConfig {
+            device_id: "receiver".into(),
+            ..config
+        };
+        let pull = || {
+            run_auto_sync(
+                &receiver,
+                Roots::new(&receiver),
+                &config,
+                SyncDirection::Pull,
+            )
+            .unwrap()
+        };
+        let delayed = pull();
+        assert_eq!(delayed.pulled_new, 0);
+        assert_eq!(delayed.pull_issues.len(), 1);
+        assert!(!destination.exists());
+
+        fs::write(copy, payload).unwrap();
+        let completed = pull();
+        assert_eq!(completed.pulled_new, 1);
+        assert_eq!(completed.pulled_recovered, 0);
+        assert!(completed.pull_issues.is_empty());
+        assert_eq!(fs::read(&destination).unwrap(), payload);
+        assert_eq!(pull().pulled_skipped, 1);
+    }
+}

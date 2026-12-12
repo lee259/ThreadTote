@@ -1,7 +1,9 @@
 use super::{
-    continuation::codex_command_with_config, disk_file, parent, parts, relative_name,
+    continuation::codex_command_with_config, disk_file, parent, parts,
     session_verification::AppServer, Entry, Result,
 };
+pub(super) use crate::agents::codex_memory::{inventory, supported, DIRECTORIES};
+use crate::agents::codex_memory::{store_files, SUMMARY};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -10,13 +12,9 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
-use walkdir::WalkDir;
 use zip::ZipArchive;
 
-pub(super) const DIRECTORIES: [&str; 2] = ["memories", "memories_v2"];
-const SUMMARY: &str = "memory_summary.md";
 const SUMMARY_LIMIT: u64 = 64 * 1024;
-const SUPPORT_DIRECTORIES: [&str; 3] = ["rollout_summaries", "extensions", "skills"];
 
 #[derive(Clone, Copy)]
 struct Store {
@@ -59,66 +57,6 @@ impl Store {
         let args = settings.iter().map(String::as_str).collect::<Vec<_>>();
         codex_command_with_config(home, cwd, None, executable, &args)
     }
-}
-
-pub(super) fn supported(path: &[&str]) -> bool {
-    let [directory, folder, ..] = path else {
-        return false;
-    };
-    if !DIRECTORIES.contains(directory) || path.iter().any(|part| part.starts_with('.')) {
-        return false;
-    }
-    match path.len() {
-        2 => matches!(*folder, SUMMARY | "MEMORY.md" | "raw_memories.md"),
-        _ => {
-            SUPPORT_DIRECTORIES.contains(folder)
-                && path.last().is_some_and(|name| name.ends_with(".md"))
-        }
-    }
-}
-
-fn store_files(home: &Path, directory: &str) -> Result<Vec<String>> {
-    let root = home.join(directory);
-    if !root.is_dir() {
-        return Ok(Vec::new());
-    }
-    let mut files = Vec::new();
-    let entries = WalkDir::new(root)
-        .follow_links(false)
-        .follow_root_links(false)
-        .into_iter()
-        .filter_entry(|entry| {
-            entry.depth() == 0
-                || entry.file_name().to_str().is_some_and(|name| {
-                    !name.starts_with('.')
-                        && (entry.depth() != 1
-                            || !entry.file_type().is_dir()
-                            || SUPPORT_DIRECTORIES.contains(&name))
-                })
-        });
-    for entry in entries {
-        let entry = entry?;
-        if entry.file_type().is_file() {
-            let name = relative_name(entry.path(), home)?;
-            if parts(&name).is_ok_and(|path| supported(&path)) {
-                files.push(name);
-            }
-        }
-    }
-    files.sort();
-    Ok(files)
-}
-
-pub(super) fn inventory(home: &Path) -> Result<(Vec<String>, BTreeMap<String, u64>)> {
-    let mut files = Vec::new();
-    let mut sizes = BTreeMap::new();
-    for directory in DIRECTORIES {
-        for name in store_files(home, directory)? {
-            sizes.insert(name.clone(), fs::symlink_metadata(home.join(&name))?.len());
-            files.push(name);
-        }
-    }
-    Ok((files, sizes))
 }
 
 pub(super) fn chosen_files(home: &Path, requested: Vec<String>) -> Result<Vec<String>> {

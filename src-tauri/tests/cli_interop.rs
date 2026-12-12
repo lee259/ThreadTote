@@ -48,6 +48,24 @@ impl Fixture {
             .unwrap()
     }
 
+    fn sync_cli(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_threadtote"));
+        command
+            .current_dir(&self.home)
+            .env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
+            .env("THREADTOTE_SYNC_CONFIG", self.home.join("sync.toml"))
+            .env("THREADTOTE_HOOKS_CONFIG", self.home.join("hooks.toml"))
+            .arg("--codex-home")
+            .arg(&self.codex)
+            .arg("--claude-home")
+            .arg(self.home.join(".claude"))
+            .arg("--skills-root")
+            .arg(&self.skills)
+            .arg("auto-sync");
+        command
+    }
+
     fn ok(&self, args: &[&str]) -> Value {
         let output = self.cli(args);
         assert!(
@@ -2502,24 +2520,7 @@ fn folder_sync_reports_incomplete_receipts_and_preserves_local_deletions() -> mi
     fs::remove_dir_all(&receiver.skills)?;
     let shared = sender.home.join("shared");
     fs::create_dir(&shared)?;
-    let cli = |device: &Fixture, args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_threadtote"))
-            .current_dir(&device.home)
-            .env("HOME", &device.home)
-            .env("USERPROFILE", &device.home)
-            .env("THREADTOTE_SYNC_CONFIG", device.home.join("sync.toml"))
-            .env("THREADTOTE_HOOKS_CONFIG", device.home.join("hooks.toml"))
-            .args(["--codex-home", device.codex.to_str().unwrap()])
-            .args([
-                "--claude-home",
-                device.home.join(".claude").to_str().unwrap(),
-            ])
-            .args(["--skills-root", device.skills.to_str().unwrap()])
-            .args(["auto-sync"])
-            .args(args)
-            .output()
-            .unwrap()
-    };
+    let cli = |device: &Fixture, args: &[&str]| device.sync_cli().args(args).output().unwrap();
     for (device, name) in [(&sender, "sender"), (&receiver, "receiver")] {
         let output = cli(
             device,
@@ -2613,6 +2614,168 @@ fn folder_sync_reports_incomplete_receipts_and_preserves_local_deletions() -> mi
         "updated synthetic guidance"
     );
     assert_eq!(run(&receiver, "--pull-only").0, Some(0));
+    Ok(())
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn daily_sync_recovers_a_killed_receive_and_keeps_intervening_local_edits() -> migration::Result<()>
+{
+    use std::{
+        process::Stdio,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    for local_edit in [false, true] {
+        let sender = Fixture::new()?;
+        let receiver = Fixture::new()?;
+        fs::remove_dir_all(sender.skills.join("leave"))?;
+        fs::remove_dir_all(&receiver.skills)?;
+        let shared = sender.home.join("shared");
+        fs::create_dir(&shared)?;
+        for (fixture, name) in [(&sender, "sender"), (&receiver, "receiver")] {
+            let result = fixture
+                .sync_cli()
+                .args([
+                    "init",
+                    "--device",
+                    name,
+                    "--transport",
+                    "folder",
+                    "--folder",
+                ])
+                .arg(&shared)
+                .output()?;
+            assert!(result.status.success(), "{result:?}");
+        }
+        fs::write(sender.codex.join("AGENTS.md"), "received rules")?;
+        let push = sender.sync_cli().args(["run", "--push-only"]).output()?;
+        assert!(push.status.success(), "{push:?}");
+        // The second copy is indexed but arrives only after the first receiving process stops.
+        let skill_copy = shared.join("devices/sender/codex/skills/take/SKILL.md");
+        let delayed = sender.home.join("delayed-skill");
+        fs::rename(&skill_copy, &delayed)?;
+
+        // Wait after the file writes and before the process records its final report.
+        let hook = receiver.home.join("hooks.toml");
+        #[cfg(unix)]
+        let (command, args, script_name, script) = (
+            "/bin/sh",
+            vec!["hold.sh"],
+            "hold.sh",
+            "touch ready\nfor n in 1 2 3 4 5 6 7 8 9 10; do\n  test -e release-hook && exit 0\n  sleep 1\ndone\n",
+        );
+        #[cfg(windows)]
+        let (command, args, script_name, script) = (
+            "powershell.exe",
+            vec!["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "hold.ps1"],
+            "hold.ps1",
+            "New-Item -Path ready -ItemType File | Out-Null\nfor ($i = 0; $i -lt 100 -and !(Test-Path release-hook); $i++) { Start-Sleep -Milliseconds 100 }\n",
+        );
+        fs::write(&hook, format!(
+            "[[hooks]]\nid = \"pause-receive\"\nevent = \"post_sync\"\ncommand = {}\nargs = {}\ncwd = {}\ntimeout_secs = 15\n",
+            serde_json::to_string(command)?,
+            serde_json::to_string(&args)?,
+            serde_json::to_string(&receiver.home)?
+        ))?;
+        fs::write(receiver.home.join(script_name), script)?;
+        let mut child = receiver
+            .sync_cli()
+            .args(["run", "--pull-only"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let ready = receiver.home.join("ready");
+        while !ready.exists() && Instant::now() < deadline && child.try_wait()?.is_none() {
+            thread::sleep(Duration::from_millis(30));
+        }
+        let reached_hook = ready.exists();
+        let overlap = receiver.sync_cli().args(["run", "--pull-only"]).output();
+        let killed = child.kill();
+        let stopped = child.wait()?;
+        fs::write(receiver.home.join("release-hook"), "")?;
+        assert!(
+            reached_hook,
+            "the receiving process never reached its post-sync hook"
+        );
+        killed?;
+        assert!(!stopped.success());
+        let overlap = overlap?;
+        assert!(!overlap.status.success());
+        assert!(String::from_utf8_lossy(&overlap.stderr).contains("Could not lock sync state"));
+        fs::remove_file(hook)?;
+
+        let destination = receiver.codex.join("AGENTS.md");
+        assert_eq!(fs::read_to_string(&destination)?, "received rules");
+        assert!(!receiver.skills.join("take/SKILL.md").exists());
+        if local_edit {
+            fs::write(&destination, "my local edit after the interruption")?;
+        }
+        fs::rename(delayed, skill_copy)?;
+
+        let result = receiver.sync_cli().args(["run", "--pull-only"]).output()?;
+        assert!(result.status.success(), "{result:?}");
+        let report: Value = serde_json::from_slice(&result.stdout)?;
+        assert_eq!(report["pulled_new"], 1);
+        assert_eq!(report["pulled_recovered"], if local_edit { 0 } else { 1 });
+        assert_eq!(
+            fs::read_to_string(receiver.skills.join("take/SKILL.md"))?,
+            "take"
+        );
+        if local_edit {
+            assert_eq!(
+                fs::read_to_string(&destination)?,
+                "my local edit after the interruption"
+            );
+            assert_eq!(report["conflicts"][0]["relative_path"], "AGENTS.md");
+            assert!(report["conflicts"][0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("interrupted receive"));
+        } else {
+            assert_eq!(fs::read_to_string(&destination)?, "received rules");
+            assert_eq!(report["conflicts"], json!([]));
+        }
+        let history = receiver.sync_cli().arg("history").output()?;
+        let history: Value = serde_json::from_slice(&history.stdout)?;
+        assert_eq!(
+            history["history"][0]["pulled_recovered"],
+            report["pulled_recovered"]
+        );
+        let repeated = receiver.sync_cli().args(["run", "--pull-only"]).output()?;
+        let repeated: Value = serde_json::from_slice(&repeated.stdout)?;
+        assert_eq!(repeated["pulled_new"], 0);
+        assert_eq!(repeated["pulled_recovered"], 0);
+        if local_edit {
+            assert_eq!(repeated["conflicts"][0]["relative_path"], "AGENTS.md");
+            let resolved = receiver
+                .sync_cli()
+                .args([
+                    "resolve",
+                    "--device",
+                    "sender",
+                    "--agent",
+                    "codex",
+                    "--category",
+                    "guidance",
+                    "--path",
+                    "AGENTS.md",
+                    "--keep-local",
+                ])
+                .output()?;
+            assert!(resolved.status.success(), "{resolved:?}");
+            let final_run = receiver.sync_cli().args(["run", "--pull-only"]).output()?;
+            assert!(final_run.status.success(), "{final_run:?}");
+            let final_report: Value = serde_json::from_slice(&final_run.stdout)?;
+            assert_eq!(final_report["conflicts"], json!([]));
+            assert_eq!(
+                fs::read_to_string(destination)?,
+                "my local edit after the interruption"
+            );
+        }
+    }
     Ok(())
 }
 

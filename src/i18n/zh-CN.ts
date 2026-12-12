@@ -400,6 +400,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Preparing the restore preview…": "正在生成导入预览…",
   "Review the export plan": "确认导出清单",
   "Choose where to save the bundle after reviewing the plan.": "确认清单后选择迁移包的保存位置。",
+  "{0} receives recovered after interruption": "已恢复 {0} 项中断的接收记录",
   "{0} incoming items need attention": "{0} 个接收条目待处理",
   "Sync records could not be saved": "同步记录保存失败",
   "Check the sync destination, then run Sync now again.": "检查同步目标后，再点击「立即同步」。",

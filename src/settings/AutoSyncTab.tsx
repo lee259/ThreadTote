@@ -192,10 +192,11 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
     const conflicts = report.conflicts.length
       ? t("Auto-sync finished with {0} conflicts (local files preserved).", report.conflicts.length)
       : undefined;
+    const recovered = report.pulled_recovered ? t("{0} receives recovered after interruption", report.pulled_recovered) : undefined;
     const incoming = report.pull_issues?.length ? t("{0} incoming items need attention", report.pull_issues.length) : undefined;
     const recording = report.recording_error?.split("\n").map(errorText).join(" ");
     setStatus({
-      text: [base, pending, conflicts, incoming, recording, suffix].filter(Boolean).join(" "),
+      text: [base, pending, conflicts, incoming, recovered, recording, suffix].filter(Boolean).join(" "),
       error: Boolean(conflicts || incoming || recording),
     });
   }
