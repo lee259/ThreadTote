@@ -6,7 +6,7 @@
 
 ThreadTote 把选中的对话和项目工作区一起打包，到另一台电脑恢复后继续同一个任务。经常在两台电脑之间切换，也可以用自己的私有 Git 仓库或共享目录增量同步会话和设置。
 
-**[下载 macOS 版（Apple Silicon）](https://github.com/lee259/ThreadTote/releases/download/v0.4.18/ThreadTote-0.4.18-macos-arm64.dmg)** · **[下载 Windows 版（x64）](https://github.com/lee259/ThreadTote/releases/download/v0.4.18/ThreadTote-0.4.18-windows-x64-setup.exe)** · [Linux CLI（x64）](docs/user-guide.zh-CN.md#安装) · [全部发行版](https://github.com/lee259/ThreadTote/releases/latest)
+**[下载 macOS 版（Apple Silicon）](https://github.com/lee259/ThreadTote/releases/download/v0.4.19/ThreadTote-0.4.19-macos-arm64.dmg)** · **[下载 Windows 版（x64）](https://github.com/lee259/ThreadTote/releases/download/v0.4.19/ThreadTote-0.4.19-windows-x64-setup.exe)** · [Linux CLI（x64）](docs/user-guide.zh-CN.md#安装) · [全部发行版](https://github.com/lee259/ThreadTote/releases/latest)
 
 ![ThreadTote 桌面演示：预览会话及其 Git 工作区、恢复迁移包，然后复制续接命令](docs/brand/threadtote-session-handoff-zh.gif)
 
