@@ -1,3 +1,4 @@
+import { GitSyncHelp } from "./GitSyncHelp";
 import { SyncActivity } from "./SyncActivity";
 import { WorkbenchLayout } from "../shared/Workbench";
 import { WorkbenchTask } from "../shared/WorkbenchTask";
@@ -21,6 +22,7 @@ import type {
   AutoSyncReport,
   AutoSyncStatusSnapshot,
   IncomingStatus,
+  RepairProgress,
   Desktop,
 } from "../tauri/protocol";
 import * as styles from "./AutoSyncWorkbench.css";
@@ -105,7 +107,8 @@ export function AutoSyncWorkbench({
   const snapshotRequest = useRef(0);
   const [incoming, setIncoming] = useState<IncomingStatus>();
   const [remoteError, setRemoteError] = useState<string>();
-  const [repairing, setRepairing] = useState(false);
+  const [repair, setRepair] = useState<RepairProgress>();
+  const repairing = Boolean(repair);
   const [backup, setBackup] = useState<string>();
   const [previewing, setPreviewing] = useState(false);
   const [previewSnapshot, setPreviewSnapshot] = useState<AutoSyncStatusSnapshot>();
@@ -164,13 +167,13 @@ export function AutoSyncWorkbench({
         void desktop.getIncomingSync().then(data => {
           if (request === snapshotRequest.current) setIncoming(data);
         }).catch(error => {
-          if (request === snapshotRequest.current) setRemoteError(errorText(error instanceof Error ? error.message : String(error)));
+          if (request === snapshotRequest.current) setRemoteError(error instanceof Error ? error.message : String(error));
         });
       }
     } catch (err) {
       if (request === snapshotRequest.current) {
         setSnapshot(null);
-        setRemoteError(errorText(err instanceof Error ? err.message : String(err)));
+        setRemoteError(err instanceof Error ? err.message : String(err));
       }
     } finally {
       setLoadingConfig(false);
@@ -179,7 +182,6 @@ export function AutoSyncWorkbench({
 
   const rescanAfterPull = useEffectEvent(() => { if (active) onScan(); });
   const refreshAfterEvent = useEffectEvent(refreshSyncStatus);
-  const translateSyncError = useEffectEvent(errorText);
 
   useEffect(() => {
     let active = true;
@@ -202,7 +204,7 @@ export function AutoSyncWorkbench({
           setOutcome({ kind: "complete", report: p.report });
           if (p.report.pulled_new || p.report.pulled_updated || p.report.pulled_recovered) rescanAfterPull();
         } else if (p.stage !== "completed") {
-          setOutcome({ kind: p.stage, message: p.error ? translateSyncError(p.error) : "" });
+          setOutcome({ kind: p.stage, message: p.error ?? "" });
         }
         void refreshAfterEvent();
         return;
@@ -318,20 +320,28 @@ export function AutoSyncWorkbench({
 
   async function repairAndSync() {
     if (repairing || disabled || manualRun.current || observedRun.current) return;
-    setRepairing(true);
+    snapshotRequest.current += 1;
+    setRepair({ stage: "checking" });
     setOutcome(undefined);
     setBackup(undefined);
     setPreviewSnapshot(undefined);
     try {
-      const path = await desktop.repairGitCache();
+      const path = await desktop.repairGitCache(update => setRepair(current => current && update));
       setBackup(path);
       setSnapshot(prev => prev && { ...prev, can_repair_cache: false });
     } catch (error) {
-      setOutcome({ kind: "failed", message: errorText(error instanceof Error ? error.message : String(error)) });
-      await refreshSyncStatus();
+      const raw = error instanceof Error ? error.message : String(error);
+      if (raw.startsWith("Could not reach Git repository:") || /Failed to connect to /i.test(raw)) {
+        // A second remote scan would repeat the same connection timeout.
+        setIncoming(undefined);
+        setRemoteError(raw);
+      } else {
+        setOutcome({ kind: "failed", message: raw });
+        await refreshSyncStatus();
+      }
       return;
     } finally {
-      setRepairing(false);
+      setRepair(undefined);
     }
     await runSyncNow();
   }
@@ -357,7 +367,7 @@ export function AutoSyncWorkbench({
       const raw = err instanceof Error ? err.message : String(err);
       reviewRemovals = raw === "Review remote removals before syncing.";
       if (!reviewRemovals) {
-        setOutcome({ kind: raw === "Sync cancelled." ? "cancelled" : "failed", message: errorText(raw) });
+        setOutcome({ kind: raw === "Sync cancelled." ? "cancelled" : "failed", message: raw });
       }
     } finally {
       manualRun.current = false;
@@ -555,6 +565,9 @@ export function AutoSyncWorkbench({
   const needsAttention = Boolean(report?.recording_error || pullIssues.length);
   const isFolder = config?.transport.kind === "folder";
   const confirmedPushes = isFolder ? undefined : liveSyncedKeys.size;
+  const repo = config?.transport.kind === "git" ? config.transport.repo_url : "";
+  const repairable = Boolean(snapshot?.can_repair_cache && repo);
+  const failure = outcome?.kind === "failed" ? outcome.message : undefined;
   const result = report ? <WorkbenchTask
     label={needsAttention ? t("Sync needs attention") : conflicts.length ? t("Sync completed with conflicts") : t("Sync complete")}
     tone={needsAttention || conflicts.length ? "warning" : "success"}
@@ -582,15 +595,28 @@ export function AutoSyncWorkbench({
   /> : outcome && outcome.kind !== "complete" ? <WorkbenchTask
     label={outcome.kind === "cancelled" ? t("Sync cancelled") : t("Sync needs attention")}
     tone="warning"
-    meta={[
-      outcome.kind === "failed" ? outcome.message : undefined,
+    meta={<>{[
+      failure ? errorText(failure) : undefined,
       liveSyncedKeys.size ? t(isFolder ? "Written to sync folder: {0}" : "{0} files confirmed pushed this run", liveSyncedKeys.size) : undefined,
       t("{0} local files pending", pending),
     ].filter(Boolean).join(" · ")}
+      {repo && failure && !remoteError && <GitSyncHelp repo={repo} raw={failure} repairable={repairable} />}
+    </>}
   /> : undefined;
-  const repairable = Boolean(snapshot?.can_repair_cache && !isFolder);
   const noPeers = incoming?.devices.length === 0 && !isFolder;
-  const remoteTask = repairing ? <WorkbenchTask regionLabel={t("Remote sync status")} running label={t("Rebuilding Git sync cache…")} />
+  const repairLabels: Record<RepairProgress["stage"], string> = {
+    checking: t("Checking the sync branch…"),
+    downloading: t("Downloading the latest sync snapshot…"),
+    receiving: t("Receiving Git objects…"),
+    resolving: t("Resolving Git deltas…"),
+    checking_out: t("Writing sync files…"),
+    verifying: t("Verifying the new cache…"),
+    replacing: t("Backing up and replacing the cache…"),
+  };
+  const repairPercent = repair && "percent" in repair ? repair.percent : undefined;
+  const remoteTask = repair ? <WorkbenchTask regionLabel={t("Remote sync status")} running
+    label={repairLabels[repair.stage]} percent={repairPercent}
+    meta={repairPercent === undefined ? undefined : `${repairPercent}%`} />
     : repairable || remoteError || !incoming || incoming.items.length || backup || noPeers ? <WorkbenchTask
       regionLabel={t("Remote sync status")}
       label={repairable ? t("Git sync cache needs repair") : remoteError ? t("Could not check other devices")
@@ -599,11 +625,12 @@ export function AutoSyncWorkbench({
       meta={<>
         {repairable && <>{t("The old cache will be kept as a backup.")}{" "}</>}
         {remoteError ? <>
-          {remoteError.includes("publickey") ? t("SSH authentication failed. Check your key or use HTTPS in sync settings.") : remoteError}{" "}
+          {remoteError.includes("publickey") ? t("SSH authentication failed. Check your key or use HTTPS in sync settings.") : errorText(remoteError)}{" "}
           <Button size="compact-xs" variant="subtle" onClick={() => void refreshSyncStatus()}>{t("Retry")}</Button>
           <Button size="compact-xs" variant="subtle" onClick={onOpenSyncSettings}>{t("Sync settings")}</Button>
         </> : noPeers ? t("Sync the source device first and check that both devices use the same branch and different device IDs.") : incoming && incoming.items.length > 0 ? (repairable
           ? t("{0} incoming from other devices", incoming.items.length) : t("Open pending sync to see devices and files.")) : null}
+        {repo && (remoteError || !failure) && <GitSyncHelp repo={repo} raw={remoteError} repairable={repairable} />}
         {backup && <span> {t("Cache backup: {0}", backup)}</span>}
       </>}
     /> : null;

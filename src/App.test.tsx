@@ -2334,7 +2334,10 @@ it("shows incoming files before first sync and repairs the cache before retrying
   api.getIncomingSync.mockResolvedValue({ devices: ["fixture-mac"], items: [
     { device_id: "fixture-mac", agent: "codex", relative_path: "sessions/remote.jsonl", category: "sessions", bytes: 10, review: false },
   ] });
-  api.repairGitCache.mockImplementation(async () => {
+  let resume = () => {};
+  api.repairGitCache.mockImplementation(async onProgress => {
+    onProgress?.({ stage: "receiving", percent: 42 });
+    await new Promise<void>(resolve => { resume = resolve; });
     api.getAutoSyncStatus.mockResolvedValue({ ...status, configured: true });
     api.getIncomingSync.mockResolvedValue({ devices: ["fixture-mac"], items: [] });
     return "/tmp/backup-fixture";
@@ -2352,6 +2355,10 @@ it("shows incoming files before first sync and repairs the cache before retrying
   expect(api.runWorkbenchSync).not.toHaveBeenCalled();
   await user.keyboard("{Escape}");
   await user.click(await screen.findByRole("button", { name: "修复并同步" }));
+  expect(await screen.findByText("正在接收 Git 对象…")).toBeTruthy();
+  expect(screen.getByText("42%")).toBeTruthy();
+  expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+  await act(async () => resume());
   await screen.findByText(/缓存备份：.*backup-fixture/);
   await screen.findByText("没有待同步文件");
   expect(api.repairGitCache).toHaveBeenCalledBefore(api.runWorkbenchSync);
@@ -2363,7 +2370,7 @@ it("does not show an empty remote queue or start sync after failed SSH repair", 
   const existing = await desktop.getAutoSyncConfig();
   api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: {
     ...existing.config, enabled: true,
-    transport: { kind: "git", repo_url: "git@example.test:fixture.git", branch: "main", local_clone: "/tmp/mirror" },
+    transport: { kind: "git", repo_url: "git@github.com:fixture/team.git", branch: "main", local_clone: "/tmp/mirror" },
   } });
   api.getAutoSyncStatus.mockResolvedValue({ ...await desktop.getAutoSyncStatus(), configured: true, can_repair_cache: true });
   api.getIncomingSync.mockRejectedValue(new Error("Permission denied (publickey)"));
@@ -2374,4 +2381,82 @@ it("does not show an empty remote queue or start sync after failed SSH repair", 
   await user.click(screen.getByRole("button", { name: "修复并同步" }));
   await screen.findByText(/Could not clone fixture/);
   expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "排查建议" }));
+  const help = within(await screen.findByRole("dialog", { name: "Git 同步排查建议" }));
+  expect(help.getByText("ssh -T git@github.com")).toBeTruthy();
+  expect(help.getByText("https://github.com/fixture/team.git")).toBeTruthy();
+  expect(help.getByText(/先验证新缓存/)).toBeTruthy();
+});
+
+it("explains a Git HTTPS connection failure without another automatic remote request", async () => {
+  const user = userEvent.setup();
+  const existing = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: {
+    ...existing.config, enabled: true,
+    transport: { kind: "git", repo_url: "https://example.invalid/fixture.git", branch: "main", local_clone: "/tmp/mirror" },
+  } });
+  api.getAutoSyncStatus.mockResolvedValue({ ...await desktop.getAutoSyncStatus(), configured: true, can_repair_cache: true });
+  api.repairGitCache.mockRejectedValue(new Error("Could not reach Git repository: fatal: unable to access 'https://example.invalid/fixture.git/': Failed to connect to example.invalid port 443 after 21098 ms: Couldn't connect to server"));
+  render(<DesktopApp />);
+  await user.click(await screen.findByRole("button", { name: "修复并同步" }));
+  await screen.findByText(/无法连接 example.invalid:443.*代理/);
+  expect(api.getIncomingSync).toHaveBeenCalledTimes(1);
+  expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+  expect(screen.queryByText("没有待同步文件")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "重试" }));
+  expect(api.getIncomingSync).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the Git long-path error visible without flooding the workbench with checkout progress", async () => {
+  const user = userEvent.setup();
+  const existing = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: {
+    ...existing.config, enabled: true,
+    transport: { kind: "git", repo_url: "file:///fixture.git", branch: "main", local_clone: "/tmp/mirror" },
+  } });
+  api.getAutoSyncStatus.mockResolvedValue({ ...await desktop.getAutoSyncStatus(), configured: true, can_repair_cache: true });
+  const progress = "Updating files: 3% (114/3775)\r";
+  const path = `devices/sender/claude/sessions/projects/${"workspace-".repeat(19)}/fixture.jsonl`;
+  api.repairGitCache.mockRejectedValue(new Error(
+    `Could not clone sync repository: Cloning into 'mirror'...\n${progress}error: unable to create file ${path}: Filename too long\n${progress.repeat(100)}`,
+  ));
+  render(<DesktopApp />);
+  await user.click(await screen.findByRole("button", { name: "修复并同步" }));
+  const task = await screen.findByRole("region", { name: "任务状态" });
+  expect(task.textContent).toContain("路径过长");
+  expect(task.textContent).toContain("fixture.jsonl");
+  expect(task.textContent).not.toContain("Updating files");
+  await user.click(within(task).getByRole("button", { name: "排查建议" }));
+  const help = within(await screen.findByRole("dialog", { name: "Git 同步排查建议" }));
+  expect(help.getByText("git config --global core.longpaths true")).toBeTruthy();
+  expect(help.getByText(/所有 Git 仓库启用长路径/)).toBeTruthy();
+  expect(help.getByText(/验证新缓存/)).toBeTruthy();
+  expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+});
+
+it("offers a copy-only GitHub proxy test from settings after a timeout", async () => {
+  const user = userEvent.setup();
+  const existing = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: {
+    ...existing.config, transport: { kind: "git", repo_url: "https://github.com/fixture/team.git", branch: "main", local_clone: "/tmp/mirror" },
+  } });
+  api.testAutoSyncConnection.mockRejectedValue(new Error("Failed to connect to github.com port 443 after 21098 ms"));
+  render(<DesktopApp />);
+  await waitForExportReady();
+  await user.click(screen.getByRole("button", { name: "设置" }));
+  await user.click(screen.getByRole("button", { name: "自动同步" }));
+  await user.click(await screen.findByRole("button", { name: "测试连接" }));
+  await user.click(await screen.findByRole("button", { name: "排查建议" }));
+  const help = within(await screen.findByRole("dialog", { name: "Git 同步排查建议" }));
+  const input = help.getByRole("textbox", { name: /代理端口/ });
+  await user.type(input, "70000");
+  expect(help.queryByText(/git config --global/)).toBeNull();
+  await user.clear(input);
+  await user.type(input, "7897");
+  const cmd = "git -c http.https://github.com.proxy=http://127.0.0.1:7897 ls-remote --heads https://github.com/fixture/team.git";
+  expect(help.getByText(cmd)).toBeTruthy();
+  await user.click(help.getAllByRole("button", { name: "复制命令" })[1]!);
+  expect(await navigator.clipboard.readText()).toBe(cmd);
+  expect(api.testAutoSyncConnection).toHaveBeenCalledTimes(1);
+  expect(api.saveAutoSyncConfig).not.toHaveBeenCalled();
 });

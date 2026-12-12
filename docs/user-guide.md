@@ -225,7 +225,11 @@ On both devices, open **Settings → Auto-sync**, select the same private Git re
 
 Open **Sync** or refresh its status to check other devices on the configured branch or in the shared folder. **Pending sync** lists incoming items by source device and path separately from local work. The preview reads indexes without applying incoming files. Sync checks the actual content and handles conflicts. Each device needs a distinct device ID.
 
-If the default Git cache is damaged, choose **Repair and sync**. ThreadTote verifies a fresh clone before moving the old cache to a sibling backup folder, then retries sync. It leaves custom cache folders alone. If Git authentication fails, fix access in **Settings → Auto-sync** and retry.
+Choose **Troubleshoot** beside a Git error in Sync or Auto-sync settings for steps specific to the failure. For a GitHub HTTPS timeout, enter your local proxy port to generate a one-time connection test. Review each command before running it. Saving a proxy applies to all GitHub HTTPS repositories for your user account.
+
+On Windows, ThreadTote enables long paths for its Git sync commands. Your global Git configuration and proxy settings stay unchanged.
+
+If the default Git cache is damaged, choose **Repair and sync**. ThreadTote downloads the latest snapshot of the selected branch and shows progress for each stage when Git reports it. The repository keeps its full history. ThreadTote verifies the new cache before moving the old cache to a sibling backup folder, then retries sync. It leaves custom cache folders alone. If Git authentication fails, fix access in **Settings → Auto-sync** and retry.
 
 A shared folder may deliver its index before all its files. ThreadTote lists copies that are still missing under **Sync → Task details**. After your storage provider finishes transferring them, select **Sync now** again. Other files received in the same run remain on the device.
 

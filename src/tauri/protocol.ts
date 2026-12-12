@@ -394,6 +394,10 @@ export interface AutoSyncStatusItem {
   status: AutoSyncItemStatus;
 }
 
+export type RepairProgress =
+  | { stage: "checking" | "downloading" | "verifying" | "replacing" }
+  | { stage: "receiving" | "resolving" | "checking_out"; percent: number };
+
 export interface IncomingStatus {
   devices: string[];
   items: Array<{
@@ -545,7 +549,7 @@ export interface Desktop {
   getAutoSyncConfig(): Promise<AutoSyncConfigResponse>;
   saveAutoSyncConfig(config: AutoSyncConfig): Promise<AutoSyncConfigResponse>;
   getIncomingSync(): Promise<IncomingStatus>;
-  repairGitCache(): Promise<string>;
+  repairGitCache(onProgress?: (progress: RepairProgress) => void): Promise<string>;
   getAutoSyncStatus(preview?: boolean, removalsOnly?: boolean): Promise<AutoSyncStatusSnapshot>;
   runWorkbenchSync(approvedRemovals: string | undefined, runId: string): Promise<AutoSyncReport>;
   runAutoSync(direction?: "both" | "push" | "pull", approvedPlan?: string, runId?: string): Promise<AutoSyncReport>;

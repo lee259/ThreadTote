@@ -1291,6 +1291,15 @@ fn remote_pending_before_first_sync_and_cache_repair() {
         SyncDirection::Push,
     )
     .unwrap();
+    // Repair needs the current snapshot, not the superseded version.
+    fs::write(sender.join(".codex/AGENTS.md"), "current fixture").unwrap();
+    run_auto_sync(
+        &sender,
+        roots(&sender),
+        &config(&sender, "mac"),
+        SyncDirection::Push,
+    )
+    .unwrap();
     let cfg = config(&home, "windows");
     let cache = default_clone_dir(&home);
     fs::create_dir_all(cache.join(".git")).unwrap();
@@ -1329,7 +1338,20 @@ fn remote_pending_before_first_sync_and_cache_repair() {
     fs::write(&lock, "busy").unwrap();
     assert!(repair_git_cache(&home, &cfg).is_err());
     fs::write(&lock, r#"{"pid":0,"host":"stale-host","created_at":0}"#).unwrap();
-    let backup = repair_git_cache(&home, &cfg).unwrap();
+    let mut phases = Vec::new();
+    let backup = repair_git_cache_with_progress(&home, &cfg, |update| phases.push(update)).unwrap();
+    assert_eq!(phases.first(), Some(&RepairProgress::Checking));
+    assert!(phases.contains(&RepairProgress::Downloading));
+    assert!(phases.contains(&RepairProgress::Verifying));
+    assert_eq!(phases.last(), Some(&RepairProgress::Replacing));
+    let count = Command::new("git")
+        .current_dir(&cache)
+        .args(["rev-list", "--count", "HEAD"])
+        .output()
+        .unwrap();
+    assert!(count.status.success());
+    assert_eq!(String::from_utf8_lossy(&count.stdout).trim(), "1");
+
     assert_eq!(
         fs::read_to_string(backup.join("preserve")).unwrap(),
         "local"
@@ -1355,6 +1377,17 @@ fn remote_pending_before_first_sync_and_cache_repair() {
     assert!(changed.items[0].review);
     assert_eq!(
         fs::read_to_string(home.join(".codex/AGENTS.md")).unwrap(),
-        "fixture"
+        "current fixture"
     );
+
+    // A shallow receiver must still be able to publish on top of the sender's history.
+    let report = run_auto_sync(&home, roots(&home), &cfg, SyncDirection::Both).unwrap();
+    assert_eq!(report.pushed_added, 1);
+    assert_eq!(report.pulled_updated, 1);
+    let remote_count = Command::new("git")
+        .current_dir(&bare)
+        .args(["rev-list", "--count", "main"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&remote_count.stdout).trim(), "4");
 }

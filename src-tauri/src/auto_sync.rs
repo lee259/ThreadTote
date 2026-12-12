@@ -3,6 +3,7 @@ mod mirror_file;
 mod paths;
 mod publish;
 mod receive;
+mod repair;
 mod scheduler;
 mod source_cache;
 mod state;
@@ -13,13 +14,14 @@ mod transport;
 pub use incoming::{inspect_incoming, IncomingStatus};
 use paths::{local_destination_path, trim_trailing_separator};
 use publish::{Publication, Scope};
+pub use repair::{repair_git_cache, repair_git_cache_with_progress, RepairProgress};
 pub use scheduler::{
     autostart_status, default_agent_hook_command, install_claude_stop_hook,
     install_codex_stop_hook, install_scheduler, render_autostart_desktop_entry,
     render_autostart_plist, render_launchd_plist, render_systemd_units, resolve_cli_binary,
     scheduler_status, set_autostart, uninstall_scheduler,
 };
-pub use transport::{can_repair_git_cache, repair_git_cache, test_connection};
+pub use transport::{can_repair_git_cache, test_connection};
 use transport::{open_sync_transport, read_sync_index};
 
 use crate::agents::{self, Agent, Discovery, Roots};

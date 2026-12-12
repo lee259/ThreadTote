@@ -55,8 +55,12 @@ pub(super) fn read_sync_index(config: &AutoSyncConfig, device_id: &str) -> Devic
         .unwrap_or_default()
 }
 
-fn sync_git_command() -> Command {
+pub(super) fn sync_git_command() -> Command {
     let mut git = background_command("git");
+    // The temporary checkout plus a Claude project key can exceed MAX_PATH.
+    // Pass this before the subcommand so clone's initial checkout also sees it.
+    #[cfg(windows)]
+    git.args(["-c", "core.longpaths=true"]);
     git.env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null());
     git
@@ -149,12 +153,12 @@ fn run_git_cancellable(dir: &Path, args: &[&str], cancel: &AtomicBool) -> Result
     Ok(String::from_utf8_lossy(&stdout_bytes).trim().to_owned())
 }
 
-fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(super) fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let never = AtomicBool::new(false);
     run_git_cancellable(dir, args, &never)
 }
 
-fn verify_worktree(local_clone: &Path, cancel: &AtomicBool) -> Result<(), String> {
+pub(super) fn verify_worktree(local_clone: &Path, cancel: &AtomicBool) -> Result<(), String> {
     // A partial .git can make Git discover a parent checkout. Verify the
     // worktree root before changing remotes, resetting or cleaning files.
     let probe = run_git_cancellable(
@@ -230,6 +234,28 @@ fn prepare_git_workspace(
     }
     let _ = run_git(local_clone, &["clean", "-fd", "--", "devices"]);
 
+    // A repaired shallow clone tracks one branch. Follow later settings changes.
+    if local_clone.join(".git/shallow").is_file() {
+        let wanted = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
+        if run_git(local_clone, &["config", "--get", "remote.origin.fetch"]).as_deref()
+            != Ok(&wanted)
+        {
+            run_git(
+                local_clone,
+                &["check-ref-format", &format!("refs/heads/{branch}")],
+            )?;
+            run_git(
+                local_clone,
+                &[
+                    "config",
+                    "--local",
+                    "--replace-all",
+                    "remote.origin.fetch",
+                    &wanted,
+                ],
+            )?;
+        }
+    }
     run_git_cancellable(local_clone, &["fetch", "--prune", "origin"], cancel)?;
     if cancel.load(Ordering::Relaxed) {
         return Err("Sync cancelled.".into());
@@ -469,7 +495,7 @@ impl RemoteTree {
     }
 }
 
-fn branch_tip(url: &str, branch: &str) -> Result<Option<String>, String> {
+pub(super) fn branch_tip(url: &str, branch: &str) -> Result<Option<String>, String> {
     if url.trim().is_empty() || url.starts_with('-') || branch.is_empty() || branch.starts_with('-')
     {
         return Err("Invalid Git sync repository or branch.".into());
@@ -582,81 +608,88 @@ pub fn can_repair_git_cache(home: &Path, config: &AutoSyncConfig) -> bool {
     !cache.join(".git").exists() || verify_worktree(&cache, &AtomicBool::new(false)).is_err()
 }
 
-/// Only replace ThreadTote's default mirror, after a fresh clone has succeeded.
-pub fn repair_git_cache(home: &Path, config: &AutoSyncConfig) -> Result<PathBuf, String> {
-    let _lock = super::lock_state(&super::state_path(&super::config_path(home)))?;
-    let SyncTransport::Git {
-        repo_url, branch, ..
-    } = &config.transport
-    else {
-        return Err("Git sync is not configured.".into());
-    };
-    if !can_repair_git_cache(home, config) {
-        return Err("Only a damaged default Git cache can be repaired.".into());
-    }
-    let cache = default_clone_dir(home);
-    let parent = cache.parent().unwrap();
-    let branch_exists = branch_tip(repo_url, branch)?.is_some();
-    let temp = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
-    let fresh = temp.path().join("mirror");
-    let mut cmd = sync_git_command();
-    cmd.current_dir(temp.path()).arg("clone");
-    if branch_exists {
-        cmd.args(["--branch", branch]);
-    } else {
-        cmd.arg("--no-checkout");
-    }
-    let output = cmd
-        .args(["--", repo_url, "mirror"])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !output.status.success() {
-        return Err(format!(
-            "Could not clone sync repository: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    verify_worktree(&fresh, &AtomicBool::new(false))?;
-    if branch_exists {
-        run_git(
-            &fresh,
-            &[
-                "rev-parse",
-                "--verify",
-                &format!("refs/remotes/origin/{branch}"),
-            ],
-        )?;
-    } else {
-        // An empty remote may default to a different branch on this machine.
-        run_git(
-            &fresh,
-            &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
-        )?;
-    }
-    if !can_repair_git_cache(home, config) {
-        return Err("Only a damaged default Git cache can be repaired.".into());
-    }
-    let lock = cache.join(".threadtote.lock");
-    if lock.exists() && !super::state::is_stale_lock(&lock) {
-        return Err("Another ThreadTote sync is already running for this destination.".into());
-    }
-    let backup = parent.join(format!("git-sync-repo-backup-{}", uuid::Uuid::new_v4()));
-    fs::rename(&cache, &backup).map_err(|e| format!("Could not back up sync cache: {e}"))?;
-    if let Err(error) = fs::rename(&fresh, &cache) {
-        fs::rename(&backup, &cache).map_err(|e| {
-            format!(
-                "Could not restore sync cache. Backup: {} ({e})",
-                backup.display()
-            )
-        })?;
-        return Err(format!("Could not replace sync cache: {error}"));
-    }
-    Ok(backup)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn long_claude_paths_survive_clone_repair_and_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let source = home.join("source");
+        fs::create_dir(&source).unwrap();
+        let relative = format!(
+            "devices/sender/claude/sessions/projects/{}/00000000-0000-4000-8000-000000000001.jsonl",
+            "workspace-".repeat(19)
+        );
+        assert!(relative.len() > 260);
+        let file = source.join(&relative);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "synthetic session").unwrap();
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .current_dir(&source)
+                .args([
+                    "-c",
+                    "core.longpaths=true",
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "devices"]);
+        git(&["commit", "-qm", "seed"]);
+        let repo_url = url::Url::from_file_path(&source).unwrap().to_string();
+        let cache = default_clone_dir(home);
+        let cancel = AtomicBool::new(false);
+        let first = home.join("first-clone");
+        prepare_git_workspace(&repo_url, "main", &first, &cancel).unwrap();
+        assert_eq!(
+            fs::read_to_string(first.join(&relative)).unwrap(),
+            "synthetic session"
+        );
+        fs::create_dir_all(cache.join(".git")).unwrap();
+        let config = AutoSyncConfig {
+            transport: SyncTransport::Git {
+                repo_url: repo_url.clone(),
+                branch: "main".into(),
+                local_clone: cache.clone(),
+            },
+            ..AutoSyncConfig::default_for_home(home)
+        };
+        let backup = super::super::repair_git_cache(home, &config).unwrap();
+        assert!(backup.join(".git").exists());
+        assert_eq!(
+            fs::read_to_string(cache.join(&relative)).unwrap(),
+            "synthetic session"
+        );
+        fs::write(&file, "updated").unwrap();
+        git(&["commit", "-qam", "update"]);
+        prepare_git_workspace(&repo_url, "main", &cache, &cancel).unwrap();
+        assert_eq!(
+            fs::read_to_string(cache.join(&relative)).unwrap(),
+            "updated"
+        );
+        assert!(!Command::new("git")
+            .current_dir(&cache)
+            .args(["config", "--local", "--get", "core.longpaths"])
+            .output()
+            .unwrap()
+            .status
+            .success());
+    }
+
     #[test]
     fn sync_git_overrides_expensive_mirror_pack_settings_without_persisting_them() {
         let dir = tempfile::tempdir().unwrap();

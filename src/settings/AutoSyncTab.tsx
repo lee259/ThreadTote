@@ -1,3 +1,4 @@
+import { GitSyncHelp } from "../sync/GitSyncHelp";
 import { RemoteSyncProgress } from "../sync/RemoteSyncProgress";
 import { Button, SegmentedControl, Switch, TextInput } from "@mantine/core";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -34,7 +35,7 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
   const activeRunId = useRef<string | undefined>(undefined);
   const [syncProgress, setSyncProgress] = useState<AutoSyncProgress | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [status, setStatus] = useState<{ text: string; error?: boolean }>();
+  const [status, setStatus] = useState<{ text: string; error?: boolean; raw?: string }>();
   const [history, setHistory] = useState<AutoSyncHistoryEntry[]>([]);
   const [pendingConflicts, setPendingConflicts] = useState<AutoSyncConflict[]>([]);
   const [scheduler, setScheduler] = useState<AutoSyncSchedulerStatus>();
@@ -254,7 +255,7 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
       const raw = error instanceof Error ? error.message : String(error);
       setStatus(raw === "Sync cancelled."
         ? { text: t("Sync cancelled. Already uploaded batches are preserved.") }
-        : { text: errorText(raw), error: true });
+        : { text: errorText(raw), error: true, raw });
     } finally {
       activeRunId.current = undefined;
       setCancelling(false);
@@ -299,7 +300,7 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
       const raw = error instanceof Error ? error.message : String(error);
       setStatus(raw === "Sync cancelled."
         ? { text: t("Sync cancelled. Already uploaded batches are preserved.") }
-        : { text: errorText(raw), error: true });
+        : { text: errorText(raw), error: true, raw });
     } finally {
       activeRunId.current = undefined;
       setCancelling(false);
@@ -324,7 +325,8 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
         ? [res.detail, t("Other devices: {0}", res.remote_devices.join(", "))].join(" ")
         : res.detail });
     } catch (error) {
-      setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
+      const raw = error instanceof Error ? error.message : String(error);
+      setStatus({ text: errorText(raw), error: true, raw });
     } finally {
       setBusy(false);
     }
@@ -569,6 +571,7 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
       {status && (
         <p className={status.error ? styles.statusError : styles.statusOk} role="status">
           {status.text}
+          {status.raw && config?.transport.kind === "git" && <GitSyncHelp repo={config.transport.repo_url} raw={status.raw} />}
         </p>
       )}
 

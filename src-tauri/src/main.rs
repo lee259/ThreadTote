@@ -707,10 +707,23 @@ async fn get_incoming_sync(app: AppHandle) -> Result<auto_sync::IncomingStatus, 
 }
 
 #[tauri::command]
-async fn repair_git_cache(app: AppHandle) -> Result<PathBuf, String> {
+async fn repair_git_cache(
+    app: AppHandle,
+    progress: Option<tauri::ipc::JavaScriptChannelId>,
+    webview: tauri::Webview,
+) -> Result<PathBuf, String> {
+    let progress = progress.map(|id| id.channel_on(webview));
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
-        auto_sync::repair_git_cache(&home, &auto_sync::load_config(&home)?)
+        auto_sync::repair_git_cache_with_progress(
+            &home,
+            &auto_sync::load_config(&home)?,
+            |update| {
+                if let Some(channel) = &progress {
+                    let _ = channel.send(update);
+                }
+            },
+        )
     })
     .await
     .map_err(|e| e.to_string())?

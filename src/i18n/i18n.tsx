@@ -21,6 +21,16 @@ const nativeErrorPatterns = Object.entries(nativeErrorsZhCN)
   .map(([key, template]) => ({ prefix: key.slice(0, key.indexOf("{0}")), template }));
 
 function translateError(language: Language, message: string) {
+  const longPath = /unable to create (?:file|directory) ([^\r\n]+?): (?:file ?name|path) too long/i.exec(message);
+  if (longPath) {
+    const path = longPath[1]!;
+    const shortPath = path.length > 120 ? path.slice(0, 40) + "…" + path.slice(-75) : path;
+    return translate(language, "Git could not write this file because its path is too long. {0}", shortPath);
+  }
+  const connection = /Failed to connect to (\S+) port (\d+)\b/i.exec(message);
+  if (connection) {
+    return translate(language, "Cannot connect to {0}:{1}. Check your network and proxy settings, then retry.", connection[1], connection[2]);
+  }
   if (language !== "zh-CN") return message;
   if (Object.hasOwn(nativeErrorsZhCN, message)) return nativeErrorsZhCN[message] ?? message;
   const match = nativeErrorPatterns.find(pattern => message.startsWith(pattern.prefix));

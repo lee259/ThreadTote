@@ -89,7 +89,9 @@ export const desktop: Desktop = {
   getAutoSyncConfig: () => invoke<AutoSyncConfigResponse>("get_auto_sync_config"),
   saveAutoSyncConfig: config => invoke<AutoSyncConfigResponse>("save_auto_sync_config", { config }),
   getIncomingSync: () => invoke("get_incoming_sync"),
-  repairGitCache: () => invoke("repair_git_cache"),
+  repairGitCache: onProgress => invoke("repair_git_cache", {
+    progress: onProgress && new Channel(onProgress),
+  }),
   getAutoSyncStatus: (preview, removalsOnly) => invoke<AutoSyncStatusSnapshot>("get_auto_sync_status", { preview, removalsOnly }),
   runWorkbenchSync: (approvedRemovals, runId) => invoke<AutoSyncReport>("run_workbench_sync", { approvedRemovals, runId }),
   runAutoSync: (direction, approvedPlan, runId) => invoke<AutoSyncReport>("run_auto_sync", { direction, approvedPlan, runId }),
