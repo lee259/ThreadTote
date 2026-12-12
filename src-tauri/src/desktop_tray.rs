@@ -675,7 +675,7 @@ fn local_calendar_now() -> Option<(i32, u32, u32, u8, u8, u8)> {
     }
     #[cfg(windows)]
     {
-        let out = std::process::Command::new("powershell")
+        let out = threadtote_desktop::background_command("powershell")
             .args([
                 "-NoProfile",
                 "-Command",

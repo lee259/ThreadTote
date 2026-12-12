@@ -4,7 +4,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -263,18 +263,18 @@ pub fn execute_rule(rule: &HookRule, context: &HookContext) -> HookRunRecord {
     let mut cmd = if rule.args.is_empty() {
         #[cfg(target_os = "windows")]
         {
-            let mut c = Command::new("cmd");
+            let mut c = crate::background_command("cmd");
             c.args(["/C", &rule.command]);
             c
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let mut c = Command::new("/bin/sh");
+            let mut c = crate::background_command("/bin/sh");
             c.args(["-c", &rule.command]);
             c
         }
     } else {
-        let mut c = Command::new(&rule.command);
+        let mut c = crate::background_command(&rule.command);
         c.args(&rule.args);
         c
     };

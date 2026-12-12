@@ -1,6 +1,7 @@
 mod mirror_file;
 mod source_cache;
 
+use crate::background_command;
 use crate::hooks::{self, HookContext, HookEvent, HookRunRecord};
 use crate::migration::{self, Agent, Roots, Selection};
 use age::secrecy::ExposeSecret;
@@ -924,7 +925,7 @@ pub fn default_device_id() -> String {
         .or_else(|_| std::env::var("HOSTNAME"))
         .ok()
         .or_else(|| {
-            Command::new("hostname")
+            background_command("hostname")
                 .output()
                 .ok()
                 .and_then(|out| String::from_utf8(out.stdout).ok())
@@ -1202,13 +1203,18 @@ impl Drop for DirLock {
     }
 }
 
+fn sync_git_command() -> Command {
+    let mut git = background_command("git");
+    git.env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null());
+    git
+}
+
 fn run_git_cancellable(dir: &Path, args: &[&str], cancel: &AtomicBool) -> Result<String, String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("Sync cancelled.".into());
     }
-    let mut child = Command::new("git")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(std::process::Stdio::null())
+    let mut child = sync_git_command()
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         // Each sync batch can invoke Git maintenance. Keep those background jobs
@@ -3270,9 +3276,7 @@ pub fn test_connection(
             if url.is_empty() {
                 return Err("Git repository URL is empty.".into());
             }
-            let output = Command::new("git")
-                .env("GIT_TERMINAL_PROMPT", "0")
-                .stdin(std::process::Stdio::null())
+            let output = sync_git_command()
                 .args(["ls-remote", "--heads", url])
                 .output()
                 .map_err(|error| format!("Failed to run git ls-remote: {error}"))?;
@@ -3606,7 +3610,7 @@ pub fn scheduler_status(home: &Path) -> SchedulerStatus {
     }
     #[cfg(target_os = "windows")]
     {
-        let installed = Command::new("schtasks")
+        let installed = background_command("schtasks")
             .args(["/Query", "/TN", "ThreadTote AutoSync"])
             .output()
             .is_ok_and(|out| out.status.success());
@@ -3741,7 +3745,7 @@ pub fn install_scheduler(
                 ]);
             }
         }
-        let output = Command::new("schtasks")
+        let output = background_command("schtasks")
             .args(&args)
             .output()
             .map_err(|error| format!("Failed to run schtasks: {error}"))?;
@@ -3790,7 +3794,7 @@ pub fn uninstall_scheduler(home: &Path) -> Result<SchedulerStatus, String> {
 
     #[cfg(target_os = "windows")]
     {
-        let _ = Command::new("schtasks")
+        let _ = background_command("schtasks")
             .args(["/Delete", "/F", "/TN", "ThreadTote AutoSync"])
             .output();
         return Ok(scheduler_status(home));
@@ -3966,7 +3970,7 @@ pub fn autostart_status(home: &Path) -> AutostartStatus {
     #[cfg(target_os = "windows")]
     {
         let _ = home;
-        let enabled = Command::new("reg")
+        let enabled = background_command("reg")
             .args([
                 "query",
                 r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
@@ -4025,7 +4029,7 @@ pub fn set_autostart(
         let _ = home;
         if enabled {
             let cmd = format!("\"{}\" --background", app_exe.to_string_lossy());
-            let output = Command::new("reg")
+            let output = background_command("reg")
                 .args([
                     "add",
                     r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
@@ -4044,7 +4048,7 @@ pub fn set_autostart(
                 return Err(format!("Could not enable launch at login: {detail}"));
             }
         } else {
-            let _ = Command::new("reg")
+            let _ = background_command("reg")
                 .args([
                     "delete",
                     r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
@@ -4420,6 +4424,8 @@ mod tests {
             ..cfg_a.clone()
         };
 
+        assert!(test_connection(&home_a, &cfg_a).unwrap().ok);
+        assert!(!clone_a.exists());
         let mut confirmed = Vec::new();
         let pushed = run_auto_sync_with_controls(
             &home_a,
