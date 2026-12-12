@@ -394,7 +394,20 @@ export interface AutoSyncStatusItem {
   status: AutoSyncItemStatus;
 }
 
+export interface IncomingStatus {
+  devices: string[];
+  items: Array<{
+    agent: Agent;
+    category: string;
+    relative_path: string;
+    bytes: number;
+    device_id: string;
+    review: boolean;
+  }>;
+}
+
 export interface AutoSyncStatusSnapshot {
+  can_repair_cache?: boolean;
   configured: boolean;
   total: number;
   synced: number;
@@ -531,6 +544,8 @@ export interface Desktop {
   getHookLogs(limit?: number): Promise<HookLogsResponse>;
   getAutoSyncConfig(): Promise<AutoSyncConfigResponse>;
   saveAutoSyncConfig(config: AutoSyncConfig): Promise<AutoSyncConfigResponse>;
+  getIncomingSync(): Promise<IncomingStatus>;
+  repairGitCache(): Promise<string>;
   getAutoSyncStatus(preview?: boolean, removalsOnly?: boolean): Promise<AutoSyncStatusSnapshot>;
   runWorkbenchSync(approvedRemovals: string | undefined, runId: string): Promise<AutoSyncReport>;
   runAutoSync(direction?: "both" | "push" | "pull", approvedPlan?: string, runId?: string): Promise<AutoSyncReport>;

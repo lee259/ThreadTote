@@ -43,6 +43,8 @@ vi.mock("./tauri/native", () => ({
     getHookLogs: vi.fn(),
     getAutoSyncConfig: vi.fn(),
     saveAutoSyncConfig: vi.fn(),
+    getIncomingSync: vi.fn(),
+    repairGitCache: vi.fn(),
     getAutoSyncStatus: vi.fn(),
     runAutoSync: vi.fn(),
     runWorkbenchSync: vi.fn(),
@@ -86,6 +88,7 @@ beforeEach(() => {
       auto_merge: true,
     },
   });
+  api.getIncomingSync.mockResolvedValue({ devices: [], items: [] });
   api.getAutoSyncStatus.mockResolvedValue({
     configured: false,
     total: 0,
@@ -2317,4 +2320,58 @@ it("accepts a dropped migration bundle from the Export view and switches to Impo
     expect(screen.getByRole("button", { name: "导入" }).getAttribute("aria-pressed")).toBe("true");
   });
   expect(screen.getByText("incoming-bundle.zip")).toBeTruthy();
+});
+
+it("shows incoming files before first sync and repairs the cache before retrying", async () => {
+  const user = userEvent.setup();
+  const existing = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: {
+    ...existing.config, enabled: true,
+    transport: { kind: "git", repo_url: "file:///fixture.git", branch: "main", local_clone: "/tmp/mirror" },
+  } });
+  const status = await desktop.getAutoSyncStatus();
+  api.getAutoSyncStatus.mockResolvedValue({ ...status, configured: true, can_repair_cache: true });
+  api.getIncomingSync.mockResolvedValue({ devices: ["fixture-mac"], items: [
+    { device_id: "fixture-mac", agent: "codex", relative_path: "sessions/remote.jsonl", category: "sessions", bytes: 10, review: false },
+  ] });
+  api.repairGitCache.mockImplementation(async () => {
+    api.getAutoSyncStatus.mockResolvedValue({ ...status, configured: true });
+    api.getIncomingSync.mockResolvedValue({ devices: ["fixture-mac"], items: [] });
+    return "/tmp/backup-fixture";
+  });
+  api.runWorkbenchSync.mockResolvedValue({
+    timestamp: 1700000000, direction: "both", device_id: "receiver", pushed_added: 0, pushed_updated: 0,
+    pushed_removed: 0, pushed_unchanged: 0, pulled_new: 1, pulled_updated: 0, pulled_skipped: 0, conflicts: [], hooks_ran: [],
+  });
+  render(<DesktopApp />);
+  await screen.findByText("Git 同步缓存需要修复");
+  await user.click(await screen.findByRole("button", { name: "1 项待同步" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "全部待同步" }));
+  expect(dialog.getByText("sessions/remote.jsonl")).toBeTruthy();
+  expect(dialog.getByText(/fixture-mac · Codex · 待下载/)).toBeTruthy();
+  expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+  await user.keyboard("{Escape}");
+  await user.click(await screen.findByRole("button", { name: "修复并同步" }));
+  await screen.findByText(/缓存备份：.*backup-fixture/);
+  await screen.findByText("没有待同步文件");
+  expect(api.repairGitCache).toHaveBeenCalledBefore(api.runWorkbenchSync);
+  expect(api.runWorkbenchSync).toHaveBeenCalledTimes(1);
+});
+
+it("does not show an empty remote queue or start sync after failed SSH repair", async () => {
+  const user = userEvent.setup();
+  const existing = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: {
+    ...existing.config, enabled: true,
+    transport: { kind: "git", repo_url: "git@example.test:fixture.git", branch: "main", local_clone: "/tmp/mirror" },
+  } });
+  api.getAutoSyncStatus.mockResolvedValue({ ...await desktop.getAutoSyncStatus(), configured: true, can_repair_cache: true });
+  api.getIncomingSync.mockRejectedValue(new Error("Permission denied (publickey)"));
+  api.repairGitCache.mockRejectedValue(new Error("Could not clone fixture"));
+  render(<DesktopApp />);
+  await screen.findByText(/SSH 认证失败/);
+  expect(screen.queryByText("没有待同步文件")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "修复并同步" }));
+  await screen.findByText(/Could not clone fixture/);
+  expect(api.runWorkbenchSync).not.toHaveBeenCalled();
 });

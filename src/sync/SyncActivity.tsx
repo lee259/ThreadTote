@@ -4,10 +4,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentScopeSummary } from "../export/ExportView.types";
 import { ItemPreviewContent } from "../export/ItemPreviewModal";
 import * as previewStyles from "../export/ItemPreviewModal.css";
+import { formatSize } from "../shared/format";
+import { agentName } from "../shared/agents";
 import { useLanguage } from "../i18n/i18n";
 import { IconArrowLeft } from "../shared/icons";
 import { desktop } from "../tauri/native";
-import type { AutoSyncHistoryEntry, AutoSyncStatusItem, Desktop } from "../tauri/protocol";
+import type { AutoSyncHistoryEntry, AutoSyncStatusItem, Desktop, IncomingStatus } from "../tauri/protocol";
 import * as styles from "./SyncActivity.css";
 import { SyncHistoryList } from "./SyncHistoryList";
 import { SyncPreviewFiles } from "./SyncPreviewFiles";
@@ -43,8 +45,10 @@ function HistoryContent() {
   return <SyncHistoryList entries={history} />;
 }
 
-export function SyncActivity({ items, excluded, scopes, disabled, readPreview }: {
+export function SyncActivity({ items, incoming = [], remoteUnknown, excluded, scopes, disabled, readPreview }: {
   items?: AutoSyncStatusItem[];
+  incoming?: IncomingStatus["items"];
+  remoteUnknown?: boolean;
   excluded: number;
   scopes: AgentScopeSummary[];
   disabled: boolean;
@@ -57,6 +61,8 @@ export function SyncActivity({ items, excluded, scopes, disabled, readPreview }:
   const backButton = useRef<HTMLButtonElement>(null);
   const returnTo = useRef<{ trigger: HTMLButtonElement; scrollTop: number }>(null);
   const showingPreview = Boolean(itemPreview);
+  const count = (items?.length ?? 0) + incoming.length;
+  const [limit, setLimit] = useState(50);
 
   useLayoutEffect(() => {
     if (dialog !== "pending") return;
@@ -92,11 +98,11 @@ export function SyncActivity({ items, excluded, scopes, disabled, readPreview }:
   return (
     <>
       <Group gap={4}>
-        {items && (items.length > 0 ? (
+        {items && (count > 0 ? (
           <Button size="compact-sm" variant="light" className={styles.pending} onClick={() => setDialog("pending")}>
-            {t("{0} pending sync", items.length)}
+            {t("{0} pending sync", count)}
           </Button>
-        ) : <Text size="xs" c="dimmed">{t("No files pending sync.")}</Text>)}
+        ) : remoteUnknown ? null : <Text size="xs" c="dimmed">{t("No files pending sync.")}</Text>)}
         {excluded > 0 && <Text size="xs" c="dimmed">{t("{0} exceed the sync size limit", excluded)}</Text>}
         <Button size="compact-sm" variant="subtle" className={styles.history} onClick={() => setDialog("history")}>
           {t("Sync history")}
@@ -106,6 +112,7 @@ export function SyncActivity({ items, excluded, scopes, disabled, readPreview }:
         returnTo.current = null;
         closeItemPreview();
         setDialog(null);
+        setLimit(50);
       }} size={dialog === "pending" ? "xl" : "lg"} centered
         title={t(dialog === "pending" ? showingPreview ? "Content preview" : "All pending sync items" : "Sync history")}
         closeButtonProps={{ "aria-label": t("Close") }}
@@ -116,7 +123,18 @@ export function SyncActivity({ items, excluded, scopes, disabled, readPreview }:
         } : undefined}>
         {dialog === "pending" ? <>
           <div ref={list} className={styles.pendingList} hidden={showingPreview} tabIndex={-1}>
-            <SyncPreviewFiles
+            {incoming.length > 0 && <Stack gap={6} mb="sm">
+              <Text size="sm" fw={600}>{t("{0} incoming from other devices", incoming.length)}</Text>
+              {incoming.slice(0, limit).map(item => (
+                <div key={JSON.stringify([item.device_id, item.agent, item.category, item.relative_path])} className={styles.incomingRow}>
+                  <Text size="xs" c="dimmed">{item.device_id} · {agentName(item.agent)} · {item.review ? t("Review on sync") : t("Pending download")} · {formatSize(item.bytes)}</Text>
+                  <code>{item.relative_path}</code>
+                </div>
+              ))}
+              {incoming.length > limit && <Button variant="subtle" size="compact-xs" onClick={() => setLimit(n => n + 50)}>{t("Show more files")}</Button>}
+              {Boolean(items?.length) && <Text size="sm" fw={600}>{t("{0} local files pending", items?.length)}</Text>}
+            </Stack>}
+            {(Boolean(items?.length) || !incoming.length) && <SyncPreviewFiles
               mode="pending"
               items={items ?? []}
               disabled={disabled}
@@ -127,7 +145,7 @@ export function SyncActivity({ items, excluded, scopes, disabled, readPreview }:
                 returnTo.current = { trigger, scrollTop: list.current?.scrollTop ?? 0 };
                 void openItemPreview(item, agent);
               }}
-            />
+            />}
           </div>
           {itemPreview && <>
             <Button ref={backButton} size="compact-sm" variant="subtle" className={styles.backButton}

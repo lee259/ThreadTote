@@ -223,6 +223,10 @@ If a sync partially succeeds, preview again before retrying. In the app, open **
 
 On both devices, open **Settings → Auto-sync**, select the same private Git repository or shared folder, and run **Test connection**. Run **Sync now** on the source, then on the receiving device. Check the received count and open a known session on the receiver before enabling the background schedule or Agent Stop hook. The [CLI setup](../README.md#set-up-automatic-cross-device-sync) covers the same workflow.
 
+Open **Sync** or refresh its status to check other devices on the configured branch or in the shared folder. **Pending sync** lists incoming items by source device and path separately from local work. The preview reads indexes without applying incoming files. Sync checks the actual content and handles conflicts. Each device needs a distinct device ID.
+
+If the default Git cache is damaged, choose **Repair and sync**. ThreadTote verifies a fresh clone before moving the old cache to a sibling backup folder, then retries sync. It leaves custom cache folders alone. If Git authentication fails, fix access in **Settings → Auto-sync** and retry.
+
 A shared folder may deliver its index before all its files. ThreadTote lists copies that are still missing under **Sync → Task details**. After your storage provider finishes transferring them, select **Sync now** again. Other files received in the same run remain on the device.
 
 After an interruption, run **Sync now** again. The result and recent history count received files reconciled from the interrupted run separately from new writes. If a destination changed while the run was interrupted, ThreadTote keeps the local copy and reports a conflict. The same recovered count is available as `pulled_recovered` in CLI output.

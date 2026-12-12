@@ -31,3 +31,10 @@ export const backButton = style({
   flexShrink: 0,
   marginBottom: 8,
 });
+
+export const incomingRow = style({
+  padding: "6px 0",
+  borderBottom: `1px solid ${theme.border.subtle}`,
+  overflowWrap: "anywhere",
+  fontSize: 12,
+});

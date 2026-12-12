@@ -1,3 +1,4 @@
+mod incoming;
 mod mirror_file;
 mod paths;
 mod publish;
@@ -9,6 +10,7 @@ mod state;
 mod tests;
 mod transport;
 
+pub use incoming::{inspect_incoming, IncomingStatus};
 use paths::{local_destination_path, trim_trailing_separator};
 use publish::{Publication, Scope};
 pub use scheduler::{
@@ -17,7 +19,7 @@ pub use scheduler::{
     render_autostart_plist, render_launchd_plist, render_systemd_units, resolve_cli_binary,
     scheduler_status, set_autostart, uninstall_scheduler,
 };
-pub use transport::test_connection;
+pub use transport::{can_repair_git_cache, repair_git_cache, test_connection};
 use transport::{open_sync_transport, read_sync_index};
 
 use crate::agents::{self, Agent, Discovery, Roots};

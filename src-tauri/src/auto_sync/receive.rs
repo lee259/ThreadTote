@@ -429,7 +429,7 @@ impl ReceivedContents {
 const DESTINATION_CHANGED: &str =
     "The local file changed before it could be written. Review the next sync result.";
 
-fn destination_hash(path: &Path) -> Result<Option<String>, String> {
+pub(super) fn destination_hash(path: &Path) -> Result<Option<String>, String> {
     let mut file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),

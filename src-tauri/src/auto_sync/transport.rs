@@ -38,7 +38,9 @@ pub(super) fn read_sync_index(config: &AutoSyncConfig, device_id: &str) -> Devic
             branch,
             local_clone,
             repo_url,
-        } if local_clone.join(".git").exists() => {
+        } if local_clone.join(".git").exists()
+            && verify_worktree(local_clone, &AtomicBool::new(false)).is_ok() =>
+        {
             // A cancelled push can leave a newer index in the working tree.
             let origin = run_git(local_clone, &["config", "--get", "remote.origin.url"]).ok();
             let remote_index = format!("refs/remotes/origin/{branch}:{index_path}");
@@ -152,6 +154,30 @@ fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
     run_git_cancellable(dir, args, &never)
 }
 
+fn verify_worktree(local_clone: &Path, cancel: &AtomicBool) -> Result<(), String> {
+    // A partial .git can make Git discover a parent checkout. Verify the
+    // worktree root before changing remotes, resetting or cleaning files.
+    let probe = run_git_cancellable(
+        local_clone,
+        &["rev-parse", "--is-inside-work-tree", "--show-prefix"],
+        cancel,
+    );
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Sync cancelled.".into());
+    }
+    if probe.as_deref() != Ok("true") {
+        let detail = probe
+            .err()
+            .unwrap_or_else(|| "Expected a Git worktree root.".into());
+        return Err(format!(
+            "Cannot verify the local Git sync folder. If this is a dedicated sync cache, quit ThreadTote, rename the folder as a backup, then restart and sync again. {} ({detail})",
+            local_clone.display()
+        ));
+    }
+
+    Ok(())
+}
+
 fn prepare_git_workspace(
     repo_url: &str,
     branch: &str,
@@ -195,26 +221,7 @@ fn prepare_git_workspace(
         return Ok(());
     }
 
-    // A partial .git can make Git discover a parent checkout. Verify the
-    // worktree root before changing remotes, resetting or cleaning files.
-    let probe = run_git_cancellable(
-        local_clone,
-        &["rev-parse", "--is-inside-work-tree", "--show-prefix"],
-        cancel,
-    );
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Sync cancelled.".into());
-    }
-    if probe.as_deref() != Ok("true") {
-        let detail = probe
-            .err()
-            .unwrap_or_else(|| "Expected a Git worktree root.".into());
-        return Err(format!(
-            "Cannot verify the local Git sync folder. If this is a dedicated sync cache, quit ThreadTote, rename the folder as a backup, then restart and sync again. {} ({detail})",
-            local_clone.display()
-        ));
-    }
-
+    verify_worktree(local_clone, cancel)?;
     let _ = run_git(local_clone, &["config", "core.autocrlf", "false"]);
     let _ = run_git(local_clone, &["remote", "set-url", "origin", repo_url]);
     // Clean any uncommitted leftovers from an earlier interrupted run so they never bloat the next batch.
@@ -393,31 +400,12 @@ pub fn test_connection(
             branch,
             local_clone,
         } => {
-            let url = repo_url.trim();
-            if url.is_empty() {
-                return Err("Git repository URL is empty.".into());
-            }
-            let output = sync_git_command()
-                .args(["ls-remote", "--heads", url])
-                .output()
-                .map_err(|error| format!("Failed to run git ls-remote: {error}"))?;
-            if !output.status.success() {
-                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-                return Err(if stderr.is_empty() {
-                    "Could not reach Git repository (check URL, SSH key, or credentials).".into()
-                } else {
-                    format!("Could not reach Git repository: {stderr}")
-                });
-            }
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let target_ref = format!("refs/heads/{}", branch.trim());
-            let branch_exists = stdout.lines().any(|line| line.ends_with(&target_ref));
-            let clone_dir = if local_clone.as_os_str().is_empty() {
-                default_clone_dir(home)
-            } else {
-                local_clone.clone()
+            let view = remote_tree(home, repo_url, branch, local_clone)?;
+            let branch_exists = view.is_some();
+            let remote_devices = match view {
+                Some(tree) => tree.devices(&self_id)?,
+                None => Vec::new(),
             };
-            let remote_devices = list_remote_devices(&clone_dir, &self_id);
             let detail = if branch_exists {
                 format!(
                     "Connected to Git repository; branch '{}' exists.",
@@ -437,6 +425,233 @@ pub fn test_connection(
             })
         }
     }
+}
+
+// A preview must never reset, clean or check out the working mirror.
+pub(super) struct RemoteTree {
+    root: PathBuf,
+    revision: String,
+    _temporary: Option<tempfile::TempDir>,
+}
+
+impl RemoteTree {
+    pub(super) fn devices(&self, own: &str) -> Result<Vec<String>, String> {
+        let paths = run_git(
+            &self.root,
+            &[
+                "ls-tree",
+                "-r",
+                "--name-only",
+                &self.revision,
+                "--",
+                "devices",
+            ],
+        )?;
+        Ok(paths
+            .lines()
+            .filter_map(|path| {
+                let device = path.strip_prefix("devices/")?.strip_suffix("/index.json")?;
+                (device != own && !device.is_empty() && sanitize_device_id(device) == device)
+                    .then(|| device.to_owned())
+            })
+            .collect())
+    }
+
+    pub(super) fn index(&self, device: &str) -> Result<DeviceIndex, String> {
+        let text = run_git(
+            &self.root,
+            &[
+                "show",
+                &format!("{}:devices/{device}/index.json", self.revision),
+            ],
+        )?;
+        serde_json::from_str(&text).map_err(|e| format!("Could not read remote sync index: {e}"))
+    }
+}
+
+fn branch_tip(url: &str, branch: &str) -> Result<Option<String>, String> {
+    if url.trim().is_empty() || url.starts_with('-') || branch.is_empty() || branch.starts_with('-')
+    {
+        return Err("Invalid Git sync repository or branch.".into());
+    }
+    let reference = format!("refs/heads/{branch}");
+    if !sync_git_command()
+        .args(["check-ref-format", &reference])
+        .output()
+        .map_err(|e| e.to_string())?
+        .status
+        .success()
+    {
+        return Err("Invalid Git branch name".into());
+    }
+    let output = sync_git_command()
+        .args(["ls-remote", "--heads", "--", url, &reference])
+        .output()
+        .map_err(|error| format!("Failed to run git ls-remote: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Could not reach Git repository: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find(|(hash, name)| *name == reference && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(|(hash, _)| hash.to_owned()))
+}
+
+pub(super) fn remote_tree(
+    home: &Path,
+    url: &str,
+    branch: &str,
+    local_clone: &Path,
+) -> Result<Option<RemoteTree>, String> {
+    let Some(tip) = branch_tip(url, branch)? else {
+        return Ok(None);
+    };
+    let cache = if local_clone.as_os_str().is_empty() {
+        default_clone_dir(home)
+    } else {
+        local_clone.to_owned()
+    };
+    if cache.join(".git").is_dir()
+        && verify_worktree(&cache, &AtomicBool::new(false)).is_ok()
+        && run_git(&cache, &["config", "--get", "remote.origin.url"]).as_deref() == Ok(url)
+        && run_git(
+            &cache,
+            &[
+                "rev-parse",
+                "--verify",
+                &format!("refs/remotes/origin/{branch}"),
+            ],
+        )
+        .as_deref()
+            == Ok(&tip)
+    {
+        return Ok(Some(RemoteTree {
+            root: cache,
+            revision: tip,
+            _temporary: None,
+        }));
+    }
+    // Ask for the latest tree only. Git lazily fetches the index blobs we read.
+    let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let output = sync_git_command()
+        .current_dir(temp.path())
+        .args([
+            "clone",
+            "--bare",
+            "--depth=1",
+            "--no-tags",
+            "--filter=blob:none",
+            "--single-branch",
+            "--branch",
+            branch,
+            "--",
+            url,
+            "snapshot",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(format!(
+            "Could not read remote sync index: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(Some(RemoteTree {
+        root: temp.path().join("snapshot"),
+        revision: "HEAD".into(),
+        _temporary: Some(temp),
+    }))
+}
+
+pub fn can_repair_git_cache(home: &Path, config: &AutoSyncConfig) -> bool {
+    let SyncTransport::Git { local_clone, .. } = &config.transport else {
+        return false;
+    };
+    let cache = default_clone_dir(home);
+    if !config.has_destination()
+        || (!local_clone.as_os_str().is_empty() && *local_clone != cache)
+        || !fs::symlink_metadata(&cache).is_ok_and(|m| m.is_dir() && !m.is_symlink())
+        || !fs::read_dir(&cache).is_ok_and(|mut entries| entries.next().is_some())
+    {
+        return false;
+    }
+    !cache.join(".git").exists() || verify_worktree(&cache, &AtomicBool::new(false)).is_err()
+}
+
+/// Only replace ThreadTote's default mirror, after a fresh clone has succeeded.
+pub fn repair_git_cache(home: &Path, config: &AutoSyncConfig) -> Result<PathBuf, String> {
+    let _lock = super::lock_state(&super::state_path(&super::config_path(home)))?;
+    let SyncTransport::Git {
+        repo_url, branch, ..
+    } = &config.transport
+    else {
+        return Err("Git sync is not configured.".into());
+    };
+    if !can_repair_git_cache(home, config) {
+        return Err("Only a damaged default Git cache can be repaired.".into());
+    }
+    let cache = default_clone_dir(home);
+    let parent = cache.parent().unwrap();
+    let branch_exists = branch_tip(repo_url, branch)?.is_some();
+    let temp = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
+    let fresh = temp.path().join("mirror");
+    let mut cmd = sync_git_command();
+    cmd.current_dir(temp.path()).arg("clone");
+    if branch_exists {
+        cmd.args(["--branch", branch]);
+    } else {
+        cmd.arg("--no-checkout");
+    }
+    let output = cmd
+        .args(["--", repo_url, "mirror"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(format!(
+            "Could not clone sync repository: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    verify_worktree(&fresh, &AtomicBool::new(false))?;
+    if branch_exists {
+        run_git(
+            &fresh,
+            &[
+                "rev-parse",
+                "--verify",
+                &format!("refs/remotes/origin/{branch}"),
+            ],
+        )?;
+    } else {
+        // An empty remote may default to a different branch on this machine.
+        run_git(
+            &fresh,
+            &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
+        )?;
+    }
+    if !can_repair_git_cache(home, config) {
+        return Err("Only a damaged default Git cache can be repaired.".into());
+    }
+    let lock = cache.join(".threadtote.lock");
+    if lock.exists() && !super::state::is_stale_lock(&lock) {
+        return Err("Another ThreadTote sync is already running for this destination.".into());
+    }
+    let backup = parent.join(format!("git-sync-repo-backup-{}", uuid::Uuid::new_v4()));
+    fs::rename(&cache, &backup).map_err(|e| format!("Could not back up sync cache: {e}"))?;
+    if let Err(error) = fs::rename(&fresh, &cache) {
+        fs::rename(&backup, &cache).map_err(|e| {
+            format!(
+                "Could not restore sync cache. Backup: {} ({e})",
+                backup.display()
+            )
+        })?;
+        return Err(format!("Could not replace sync cache: {error}"));
+    }
+    Ok(backup)
 }
 
 #[cfg(test)]

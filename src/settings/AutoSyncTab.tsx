@@ -320,7 +320,9 @@ export function AutoSyncTab({ disabled, onConfigSaved }: AutoSyncTabProps) {
     setStatus(undefined);
     try {
       const res = await desktop.testAutoSyncConnection(config);
-      setStatus({ text: res.detail });
+      setStatus({ text: res.transport === "git" && res.remote_devices.length
+        ? [res.detail, t("Other devices: {0}", res.remote_devices.join(", "))].join(" ")
+        : res.detail });
     } catch (error) {
       setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
     } finally {

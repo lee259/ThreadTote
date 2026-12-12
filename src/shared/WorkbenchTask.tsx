@@ -5,7 +5,8 @@ import { useLanguage } from "../i18n/i18n";
 import { IconAlertTriangle, IconCheck } from "./icons";
 import * as styles from "./WorkbenchTask.css";
 
-export function WorkbenchTask({ label, running, tone, percent, meta, detail }: {
+export function WorkbenchTask({ regionLabel, label, running, tone, percent, meta, detail }: {
+  regionLabel?: string;
   label: string;
   running?: boolean;
   tone?: "success" | "warning";
@@ -17,7 +18,7 @@ export function WorkbenchTask({ label, running, tone, percent, meta, detail }: {
   const reducedMotion = useReducedMotion();
   const bounded = running && percent !== undefined && Number.isFinite(percent);
   return (
-    <Paper component="section" className={styles.panel} aria-label={t("Task status")}>
+    <Paper component="section" className={styles.panel} aria-label={regionLabel ?? t("Task status")}>
       <Group gap={8} wrap="nowrap">
         <Group className={styles.summary} gap="2px 10px">
           <Group className={styles.status} gap={6} wrap="nowrap" role="status">

@@ -255,7 +255,7 @@ fn is_local_process_alive(pid: u32) -> Option<bool> {
     }
 }
 
-fn is_stale_lock(lock: &Path) -> bool {
+pub(super) fn is_stale_lock(lock: &Path) -> bool {
     let now = unix_now();
     if let Ok(text) = fs::read_to_string(lock) {
         if let Ok(meta) = serde_json::from_str::<LockMetadata>(&text) {

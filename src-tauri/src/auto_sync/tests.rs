@@ -57,6 +57,13 @@ fn incremental_folder_sync_encrypts_fast_forwards_and_preserves_conflicts() {
     assert_eq!(r2.pushed_updated, 0);
     assert_eq!(r2.pushed_unchanged, 1);
 
+    let remote = inspect_incoming(&home_b, &Roots::new(&home_b), &cfg_b).unwrap();
+    assert_eq!(remote.devices, ["mac-a"]);
+    assert_eq!(remote.items[0].relative_path, session_rel);
+    assert!(inspect_incoming(&home_a, &Roots::new(&home_a), &cfg_a)
+        .unwrap()
+        .items
+        .is_empty());
     // Pull into B creates the decrypted session
     let p1 = run_auto_sync(&home_b, Roots::new(&home_b), &cfg_b, SyncDirection::Pull).unwrap();
     assert_eq!(p1.pulled_new, 1);
@@ -1243,4 +1250,111 @@ fn inspect_auto_sync_status_distinguishes_synced_new_and_updated_files() {
     assert_eq!(mixed.items[0].status, AutoSyncItemStatus::PendingUpdate);
     assert_eq!(mixed.items[1].status, AutoSyncItemStatus::PendingNew);
     assert_eq!(mixed.items[2].status, AutoSyncItemStatus::Synced);
+}
+
+#[test]
+fn remote_pending_before_first_sync_and_cache_repair() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("receiver");
+    let sender = tmp.path().join("sender");
+    let bare = tmp.path().join("remote.git");
+    assert!(Command::new("git")
+        .args(["init", "--bare", "-q"])
+        .arg(&bare)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new("git")
+        .arg("-C")
+        .arg(&bare)
+        .args(["config", "uploadpack.allowFilter", "true"])
+        .status()
+        .unwrap()
+        .success());
+    let config = |home: &Path, id: &str| AutoSyncConfig {
+        transport: SyncTransport::Git {
+            repo_url: url::Url::from_file_path(&bare).unwrap().to_string(),
+            branch: "main".into(),
+            local_clone: default_clone_dir(home),
+        },
+        device_id: id.into(),
+        agents: vec![Agent::Codex],
+        ..AutoSyncConfig::default_for_home(home)
+    };
+    let roots = |home: &Path| Roots::new(home).with_overrides(Some(home.join(".codex")), None);
+    fs::create_dir_all(sender.join(".codex")).unwrap();
+    fs::write(sender.join(".codex/AGENTS.md"), "fixture").unwrap();
+    run_auto_sync(
+        &sender,
+        roots(&sender),
+        &config(&sender, "mac"),
+        SyncDirection::Push,
+    )
+    .unwrap();
+    let cfg = config(&home, "windows");
+    let cache = default_clone_dir(&home);
+    fs::create_dir_all(cache.join(".git")).unwrap();
+    fs::write(cache.join("preserve"), "local").unwrap();
+    assert_eq!(
+        test_connection(&home, &cfg).unwrap().remote_devices,
+        ["mac"]
+    );
+
+    let mut disabled = cfg.clone();
+    disabled.agents.clear();
+    assert!(inspect_incoming(&home, &roots(&home), &disabled)
+        .unwrap()
+        .items
+        .is_empty());
+    let preview = inspect_incoming(&home, &roots(&home), &cfg).unwrap();
+    assert_eq!(preview.items.len(), 1);
+    assert_eq!(preview.items[0].relative_path, "AGENTS.md");
+    assert!(!preview.items[0].review);
+    assert!(!home.join(".codex/AGENTS.md").exists());
+    assert!(!state_path(&config_path(&home)).exists());
+    assert!(can_repair_git_cache(&home, &cfg));
+    let mut offline = cfg.clone();
+    if let SyncTransport::Git { repo_url, .. } = &mut offline.transport {
+        *repo_url = tmp.path().join("missing.git").display().to_string();
+    }
+    assert!(repair_git_cache(&home, &offline).is_err());
+    assert!(inspect_incoming(&home, &roots(&home), &offline).is_err());
+    assert!(cache.join("preserve").exists());
+    let mut custom = cfg.clone();
+    if let SyncTransport::Git { local_clone, .. } = &mut custom.transport {
+        *local_clone = sender.clone();
+    }
+    assert!(repair_git_cache(&home, &custom).is_err());
+    let lock = cache.join(".threadtote.lock");
+    fs::write(&lock, "busy").unwrap();
+    assert!(repair_git_cache(&home, &cfg).is_err());
+    fs::write(&lock, r#"{"pid":0,"host":"stale-host","created_at":0}"#).unwrap();
+    let backup = repair_git_cache(&home, &cfg).unwrap();
+    assert_eq!(
+        fs::read_to_string(backup.join("preserve")).unwrap(),
+        "local"
+    );
+    assert!(!can_repair_git_cache(&home, &cfg));
+    assert!(repair_git_cache(&home, &cfg).is_err());
+    let report = run_auto_sync(&home, roots(&home), &cfg, SyncDirection::Pull).unwrap();
+    assert_eq!(report.pulled_new, 1);
+    assert!(inspect_incoming(&home, &roots(&home), &cfg)
+        .unwrap()
+        .items
+        .is_empty());
+    fs::write(sender.join(".codex/AGENTS.md"), "new version").unwrap();
+    run_auto_sync(
+        &sender,
+        roots(&sender),
+        &config(&sender, "mac"),
+        SyncDirection::Push,
+    )
+    .unwrap();
+    let changed = inspect_incoming(&home, &roots(&home), &cfg).unwrap();
+    assert_eq!(changed.items.len(), 1);
+    assert!(changed.items[0].review);
+    assert_eq!(
+        fs::read_to_string(home.join(".codex/AGENTS.md")).unwrap(),
+        "fixture"
+    );
 }

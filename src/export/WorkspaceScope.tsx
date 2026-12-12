@@ -65,6 +65,7 @@ const CATEGORY_ICONS: Record<Exclude<CategoryKey, "sessions">, typeof IconFolder
 };
 
 export interface WorkspaceSyncMode {
+  repairable?: boolean;
   destinationLabel: string;
   destinationKind: "git" | "folder";
   destinationWebUrl?: string | null;
@@ -886,7 +887,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                   disabled={disabled || syncMode.previewing}
                   onClick={syncMode.onSyncNow}
                 >
-                  {t("Sync now")}
+                  {t(syncMode.repairable ? "Repair and sync" : "Sync now")}
                 </Button>
               </>
             ) : (

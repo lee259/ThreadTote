@@ -20,6 +20,7 @@ import type {
   AutoSyncProgress,
   AutoSyncReport,
   AutoSyncStatusSnapshot,
+  IncomingStatus,
   Desktop,
 } from "../tauri/protocol";
 import * as styles from "./AutoSyncWorkbench.css";
@@ -102,6 +103,10 @@ export function AutoSyncWorkbench({
   const observedRun = useRef(false);
   const activeRunId = useRef<string | undefined>(undefined);
   const snapshotRequest = useRef(0);
+  const [incoming, setIncoming] = useState<IncomingStatus>();
+  const [remoteError, setRemoteError] = useState<string>();
+  const [repairing, setRepairing] = useState(false);
+  const [backup, setBackup] = useState<string>();
   const [previewing, setPreviewing] = useState(false);
   const [previewSnapshot, setPreviewSnapshot] = useState<AutoSyncStatusSnapshot>();
   const [outcome, setOutcome] = useState<{ kind: "complete"; report: AutoSyncReport } | { kind: "cancelled" | "failed"; message: string }>();
@@ -128,6 +133,8 @@ export function AutoSyncWorkbench({
 
   async function refreshSyncStatus() {
     const request = ++snapshotRequest.current;
+    setIncoming(undefined);
+    setRemoteError(undefined);
     try {
       const [cfgRes, statusRes] = await Promise.all([
         desktop.getAutoSyncConfig(),
@@ -151,13 +158,26 @@ export function AutoSyncWorkbench({
         cachedSyncState.snapshot = statusRes;
         setSnapshot(statusRes);
       }
+      if (!active) return;
+      const target = cfgRes.config.transport;
+      if (target.kind === "git" ? target.repo_url.trim() : target.path.trim()) {
+        void desktop.getIncomingSync().then(data => {
+          if (request === snapshotRequest.current) setIncoming(data);
+        }).catch(error => {
+          if (request === snapshotRequest.current) setRemoteError(errorText(error instanceof Error ? error.message : String(error)));
+        });
+      }
     } catch (err) {
-      if (request === snapshotRequest.current) onNotify?.(errorText(err instanceof Error ? err.message : String(err)), true);
+      if (request === snapshotRequest.current) {
+        setSnapshot(null);
+        setRemoteError(errorText(err instanceof Error ? err.message : String(err)));
+      }
     } finally {
       setLoadingConfig(false);
     }
   }
 
+  const rescanAfterPull = useEffectEvent(() => { if (active) onScan(); });
   const refreshAfterEvent = useEffectEvent(refreshSyncStatus);
   const translateSyncError = useEffectEvent(errorText);
 
@@ -180,6 +200,7 @@ export function AutoSyncWorkbench({
         if (manualRun.current) return;
         if (p.stage === "completed" && p.report) {
           setOutcome({ kind: "complete", report: p.report });
+          if (p.report.pulled_new || p.report.pulled_updated || p.report.pulled_recovered) rescanAfterPull();
         } else if (p.stage !== "completed") {
           setOutcome({ kind: p.stage, message: p.error ? translateSyncError(p.error) : "" });
         }
@@ -213,6 +234,11 @@ export function AutoSyncWorkbench({
   useEffect(() => {
     if (active && !manualRun.current && !observedRun.current && !previewing && !previewSnapshot) void refreshSyncStatus();
   }, [active, configVersion]);
+
+  useEffect(() => {
+    setBackup(undefined);
+    setOutcome(undefined);
+  }, [configVersion]);
 
   const configured = Boolean(
     config && (config.transport.kind === "git"
@@ -290,6 +316,26 @@ export function AutoSyncWorkbench({
     }
   }
 
+  async function repairAndSync() {
+    if (repairing || disabled || manualRun.current || observedRun.current) return;
+    setRepairing(true);
+    setOutcome(undefined);
+    setBackup(undefined);
+    setPreviewSnapshot(undefined);
+    try {
+      const path = await desktop.repairGitCache();
+      setBackup(path);
+      setSnapshot(prev => prev && { ...prev, can_repair_cache: false });
+    } catch (error) {
+      setOutcome({ kind: "failed", message: errorText(error instanceof Error ? error.message : String(error)) });
+      await refreshSyncStatus();
+      return;
+    } finally {
+      setRepairing(false);
+    }
+    await runSyncNow();
+  }
+
   async function runSyncNow() {
     if (syncing || disabled || manualRun.current || observedRun.current) return;
     const runId = crypto.randomUUID();
@@ -306,6 +352,7 @@ export function AutoSyncWorkbench({
     try {
       const report = await desktop.runWorkbenchSync(previewSnapshot?.plan_id, runId);
       setOutcome({ kind: "complete", report });
+      if (report.pulled_new || report.pulled_updated || report.pulled_recovered) onScan();
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
       reviewRemovals = raw === "Review remote removals before syncing.";
@@ -541,12 +588,32 @@ export function AutoSyncWorkbench({
       t("{0} local files pending", pending),
     ].filter(Boolean).join(" · ")}
   /> : undefined;
+  const repairable = Boolean(snapshot?.can_repair_cache && !isFolder);
+  const noPeers = incoming?.devices.length === 0 && !isFolder;
+  const remoteTask = repairing ? <WorkbenchTask regionLabel={t("Remote sync status")} running label={t("Rebuilding Git sync cache…")} />
+    : repairable || remoteError || !incoming || incoming.items.length || backup || noPeers ? <WorkbenchTask
+      regionLabel={t("Remote sync status")}
+      label={repairable ? t("Git sync cache needs repair") : remoteError ? t("Could not check other devices")
+        : !incoming ? t("Checking other devices…") : noPeers ? t("No other devices found on this branch") : t("{0} incoming from other devices", incoming.items.length)}
+      tone={repairable || remoteError ? "warning" : undefined}
+      meta={<>
+        {repairable && <>{t("The old cache will be kept as a backup.")}{" "}</>}
+        {remoteError ? <>
+          {remoteError.includes("publickey") ? t("SSH authentication failed. Check your key or use HTTPS in sync settings.") : remoteError}{" "}
+          <Button size="compact-xs" variant="subtle" onClick={() => void refreshSyncStatus()}>{t("Retry")}</Button>
+          <Button size="compact-xs" variant="subtle" onClick={onOpenSyncSettings}>{t("Sync settings")}</Button>
+        </> : noPeers ? t("Sync the source device first and check that both devices use the same branch and different device IDs.") : incoming && incoming.items.length > 0 ? (repairable
+          ? t("{0} incoming from other devices", incoming.items.length) : t("Open pending sync to see devices and files.")) : null}
+        {backup && <span> {t("Cache backup: {0}", backup)}</span>}
+      </>}
+    /> : null;
   const syncMode: WorkspaceSyncMode = {
+    repairable,
     destinationLabel: config ? destShortName(config) : "",
     destinationKind: config?.transport.kind ?? "git",
     destinationWebUrl: webUrl,
     backgroundEnabled: Boolean(config?.enabled),
-    activity: <SyncActivity items={snapshot ? pendingItems : undefined} excluded={snapshot?.excluded_size ?? 0}
+    activity: <SyncActivity incoming={incoming?.items} remoteUnknown={!incoming} items={snapshot ? pendingItems : undefined} excluded={snapshot?.excluded_size ?? 0}
       scopes={agentScopes} disabled={disabled} readPreview={onPreviewItem} />,
     statusFilter,
     onStatusFilterChange: setStatusFilter,
@@ -558,9 +625,9 @@ export function AutoSyncWorkbench({
     previewPending: previewSnapshot ? previewSnapshot.pending_new + previewSnapshot.pending_update + (previewSnapshot.pending_removal ?? 0) : undefined,
     previewItems: previewSnapshot?.items.filter(item => item.status !== "synced"),
     confirmedPushes,
-    result,
+    result: <>{remoteTask}{result}</>,
     onBackToSync: () => setPreviewSnapshot(undefined),
-    onSyncNow: () => void runSyncNow(),
+    onSyncNow: () => repairable && !previewSnapshot ? void repairAndSync() : void runSyncNow(),
     onCancelSync: () => {
       setCancelling(true);
       void desktop.cancelAutoSync?.(activeRunId.current).catch(err => {
@@ -583,7 +650,7 @@ export function AutoSyncWorkbench({
         scopeEditor={scopeEditor}
         scopeScroll={scopeScroll}
         onScopeEditorChange={setScopeEditor}
-        disabled={disabled}
+        disabled={disabled || repairing}
         scanning={scanning}
         canExport={false}
         bundleCount={0}

@@ -686,10 +686,34 @@ async fn get_auto_sync_status(
         } else {
             auto_sync::inspect_auto_sync_status(&home, roots, &config)?
         };
-        serde_json::to_value(snapshot).map_err(|error| error.to_string())
+        let mut value = serde_json::to_value(snapshot).map_err(|error| error.to_string())?;
+        if !preview.unwrap_or(false) && !removals_only.unwrap_or(false) {
+            value["can_repair_cache"] = auto_sync::can_repair_git_cache(&home, &config).into();
+        }
+        Ok(value)
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn get_incoming_sync(app: AppHandle) -> Result<auto_sync::IncomingStatus, String> {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        auto_sync::inspect_incoming(&home, &Roots::new(&home), &auto_sync::load_config(&home)?)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn repair_git_cache(app: AppHandle) -> Result<PathBuf, String> {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        auto_sync::repair_git_cache(&home, &auto_sync::load_config(&home)?)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -813,6 +837,8 @@ fn main() {
             get_auto_sync_config,
             save_auto_sync_config,
             get_auto_sync_status,
+            get_incoming_sync,
+            repair_git_cache,
             run_auto_sync,
             run_workbench_sync,
             push_selection_to_remote,
