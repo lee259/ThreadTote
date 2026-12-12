@@ -6,7 +6,7 @@ English · [简体中文](README.zh-CN.md)
 
 ThreadTote bundles the selected conversation and its workspace so you can pick up the same task on the receiving computer. If you switch computers regularly, you can also sync sessions and settings through a private Git repository or shared folder you choose.
 
-**[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.4.20/ThreadTote-0.4.20-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.4.20/ThreadTote-0.4.20-windows-x64-setup.exe)** · [Linux CLI (x64)](docs/user-guide.md#install) · [All releases](https://github.com/lee259/ThreadTote/releases/latest)
+**[Download for macOS (Apple Silicon)](https://github.com/lee259/ThreadTote/releases/download/v0.4.21/ThreadTote-0.4.21-macos-arm64.dmg)** · **[Download for Windows (x64)](https://github.com/lee259/ThreadTote/releases/download/v0.4.21/ThreadTote-0.4.21-windows-x64-setup.exe)** · [Linux CLI (x64)](docs/user-guide.md#install) · [All releases](https://github.com/lee259/ThreadTote/releases/latest)
 
 ![ThreadTote desktop demo: preview a session and its Git workspace, restore the bundle, and copy the resume command](docs/brand/threadtote-session-handoff-en.gif)
 

@@ -8,7 +8,7 @@ ThreadTote 优先解决换一台电脑后，继续做手头的 Codex 项目。�
 
 桌面端与 CLI 共用 Rust 核心，支持用同一个迁移包恢复选定的 Codex 和 Claude Code 会话、Git 工作区、记忆和便携设置。日常自动同步可使用私有 Git 仓库或共享目录，并可开启逐文件加密。已有 Codex 恢复目录仍可用新的迁移包更新会话。
 
-README 当前链接到 [v0.4.20 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.20)。源码中的 CI 已覆盖 Windows 安装版的增量推送。当前改动增加了两套合成配置的接收测试，覆盖文件延迟到达、本机删除的处理及同步记录写入失败。下一项原生迁移验收是在独立 Windows 设备上恢复 Mac 生成的包，在接收端登录，并用 Codex 和 Claude Code 各向原会话追加一轮。
+README 当前链接到 [v0.4.21 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.21)。源码中的 CI 已覆盖 Windows 安装版的增量推送。当前改动增加了两套合成配置的接收测试，覆盖文件延迟到达、本机删除的处理及同步记录写入失败。下一项原生迁移验收是在独立 Windows 设备上恢复 Mac 生成的包，在接收端登录，并用 Codex 和 Claude Code 各向原会话追加一轮。
 
 下方历史评审保留各自的基线和验证范围。
 
