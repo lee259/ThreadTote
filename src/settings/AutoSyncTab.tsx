@@ -1,3 +1,4 @@
+import { CompactHistoryDialog } from "../sync/CompactHistoryDialog";
 import { CleanupDialog } from "../sync/CleanupDialog";
 import { destinationLabel } from "../sync/destination";
 import { ScanStatus } from "../shared/ScanStatus";
@@ -33,7 +34,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
   const { t, errorText } = useLanguage();
   const [config, setConfig] = useState<AutoSyncConfig | null>(null);
   const [savedConfig, setSavedConfig] = useState<AutoSyncConfig>();
-  const [storage, setStorage] = useState<"duplicates" | "storage">();
+  const [storage, setStorage] = useState<"duplicates" | "storage" | "history">();
   const storageOpener = useRef<HTMLButtonElement | null>(null);
   const [enableBackground, setEnableBackground] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -585,9 +586,18 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
                   storageOpener.current = event.currentTarget;
                   setStorage("storage");
                 }}>{t("Preview storage upgrade")}</Button>
+                <Button variant="default" disabled={controlsDisabled} onClick={event => {
+                  storageOpener.current = event.currentTarget;
+                  setStorage("history");
+                }}>{t("Compact history")}</Button>
               </div>
             </div>
-            {storage && <CleanupDialog storage={storage === "storage"} destination={destinationLabel(savedConfig)} disabled={controlsDisabled}
+            {storage === "history" ? <CompactHistoryDialog config={savedConfig} disabled={controlsDisabled}
+              onClose={changed => {
+                setStorage(undefined);
+                storageOpener.current?.focus({ preventScroll: true });
+                if (changed) onConfigSaved?.(savedConfig);
+              }} /> : storage && <CleanupDialog storage={storage === "storage"} destination={destinationLabel(savedConfig)} disabled={controlsDisabled}
               onClose={changed => {
                 setStorage(undefined);
                 storageOpener.current?.focus({ preventScroll: true });

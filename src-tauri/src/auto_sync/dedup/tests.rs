@@ -596,3 +596,130 @@ fn storage_upgrade_requires_matching_keys_and_reuses_encrypted_objects() {
     assert!(report.pull_issues.is_empty());
     assert_eq!(fs::read(home.join(".codex/AGENTS.md")).unwrap(), b"private");
 }
+
+#[test]
+fn compaction_keeps_tree_and_other_refs_and_restores_from_standalone_backup() {
+    use crate::auto_sync::compact::{execute, Request};
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, cfg) = setup(tmp.path(), "source");
+    let repo = tmp.path().join("remote.git");
+    let git = |args: &[&str]| run_git(&repo, args).unwrap();
+    let run = |request| execute(&home, &cfg, request, &AtomicBool::new(false), |_| {});
+    let file = home.join(".codex/AGENTS.md");
+    fs::write(&file, "past").unwrap();
+    send(&home, &cfg);
+    git(&["branch", "other", "main"]);
+    git(&["tag", "saved", "main"]);
+    let other = git(&["rev-parse", "other"]);
+    fs::write(&file, "current").unwrap();
+    send(&home, &cfg);
+    let old = git(&["rev-parse", "main"]);
+    let tree = git(&["rev-parse", "main^{tree}"]);
+    let plan = run(Request::Prepare).unwrap();
+    assert_eq!(plan.commits, 2);
+    assert!(plan.files >= 2 && plan.backup_bytes > 0 && plan.history_bytes > 0);
+    assert_eq!(git(&["rev-parse", "main"]), old);
+    let compacted = run(Request::Apply { plan: plan.plan })
+        .unwrap()
+        .compacted
+        .unwrap();
+    assert_eq!(git(&["rev-list", "--count", "main"]), "1");
+    assert_eq!(git(&["rev-parse", "main^{tree}"]), tree);
+    assert_eq!(git(&["rev-parse", "saved"]), other);
+    assert_eq!(git(&["rev-parse", "other"]), other);
+    assert_eq!(
+        run(Request::Prepare).unwrap().compacted.as_ref(),
+        Some(&compacted)
+    );
+    git(&["reflog", "expire", "--expire=now", "--all"]);
+    git(&["gc", "--prune=now"]);
+    assert!(run_git(&repo, &["cat-file", "-e", &old]).is_err());
+    run(Request::Restore {
+        revision: compacted,
+    })
+    .unwrap();
+    assert_eq!(git(&["rev-parse", "main"]), old);
+    assert_eq!(fs::read_to_string(file).unwrap(), "current");
+}
+
+#[test]
+fn compaction_refuses_corrupt_backups_or_concurrent_changes() {
+    use crate::auto_sync::compact::{execute, Request};
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, cfg) = setup(tmp.path(), "source");
+    let repo = tmp.path().join("remote.git");
+    let run = |request| execute(&home, &cfg, request, &AtomicBool::new(false), |_| {});
+    let file = home.join(".codex/AGENTS.md");
+    fs::write(&file, "initial").unwrap();
+    legacy(&home, &cfg);
+    let first = run(Request::Prepare).unwrap();
+    assert_eq!(first.commits, 1);
+    assert!(run(Request::Apply { plan: first.plan }).is_err());
+    fs::write(&file, "second revision").unwrap();
+    legacy(&home, &cfg);
+    let plan = run(Request::Prepare).unwrap();
+    let bundle = fs::read(&plan.backup).unwrap();
+    fs::write(&plan.backup, "bad backup").unwrap();
+    assert!(run(Request::Apply {
+        plan: plan.plan.clone()
+    })
+    .is_err());
+    assert_eq!(run_git(&repo, &["rev-parse", "main"]).unwrap(), plan.tip);
+    fs::write(&plan.backup, bundle).unwrap();
+    fs::write(&file, "peer change after preview").unwrap();
+    legacy(&home, &cfg);
+    assert!(run(Request::Apply { plan: plan.plan }).is_err());
+    let next = run(Request::Prepare).unwrap();
+    let compacted = run(Request::Apply { plan: next.plan })
+        .unwrap()
+        .compacted
+        .unwrap();
+    // The existing shallow mirror follows the new root on its next normal push.
+    fs::write(file, "after compaction").unwrap();
+    assert_eq!(send(&home, &cfg).pushed_updated, 1);
+    assert!(run(Request::Restore {
+        revision: compacted
+    })
+    .is_err());
+    assert_eq!(
+        run_git(&repo, &["rev-list", "--count", "main"]).unwrap(),
+        "2"
+    );
+}
+
+#[test]
+fn compaction_refuses_mixed_repositories_and_respects_cancellation() {
+    use crate::auto_sync::compact::{execute, Request};
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, cfg) = setup(tmp.path(), "source");
+    fs::write(home.join(".codex/AGENTS.md"), "sync data").unwrap();
+    send(&home, &cfg);
+    let run = |cancel| {
+        execute(
+            &home,
+            &cfg,
+            Request::Prepare,
+            &AtomicBool::new(cancel),
+            |_| {},
+        )
+    };
+    assert!(run(true).is_err());
+    let root = default_clone_dir(&home);
+    fs::write(root.join("unrelated.txt"), "another project").unwrap();
+    run_git(&root, &["add", "unrelated.txt"]).unwrap();
+    run_git(
+        &root,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-m",
+            "Mixed repo",
+        ],
+    )
+    .unwrap();
+    run_git(&root, &["push", "origin", "HEAD:main"]).unwrap();
+    assert!(run(false).unwrap_err().contains("not a verified"));
+}

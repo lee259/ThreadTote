@@ -437,6 +437,20 @@ export interface WorkspacePreview {
   encrypted: boolean;
 }
 
+export type CompactRequest = { action: "prepare" } | { action: "apply"; plan: string } | { action: "restore"; revision: string };
+export interface CompactReport {
+  tip: string;
+  tree: string;
+  commits: number;
+  files: number;
+  history_bytes: number;
+  snapshot_bytes: number;
+  backup: string;
+  backup_bytes: number;
+  plan: string;
+  compacted?: string | null;
+}
+
 export type CleanupRequest = { action: "preview" | "preview_storage" } | { action: "apply" | "migrate"; plan: string } | { action: "undo"; revision: string };
 export interface CleanupResult {
   devices?: Record<string, number>;
@@ -620,6 +634,7 @@ export interface Desktop {
   previewWorkspaceChanges(root: string, include: string[]): Promise<WorkspacePreview>;
   shareWorkspaceChanges(root: string, include: string[], plan: string): Promise<{ bytes: number }>;
   restoreSyncWorkspace(request: { action: "link" | "clone"; token: string; device: string; path: string; from?: string; changes?: boolean }): Promise<{ path: string; sessions: number }>;
+  compactSyncHistory(request: CompactRequest, runId: string, progress: (event: AutoSyncProgress) => void, expectedTransport: AutoSyncConfig["transport"]): Promise<CompactReport>;
   syncCleanup(request: CleanupRequest, onProgress?: (progress: [number, number]) => void): Promise<CleanupResult>;
   getIncomingSync(afterSync?: boolean): Promise<IncomingStatus>;
   repairGitCache(onProgress?: (progress: RepairProgress) => void): Promise<string>;

@@ -49,15 +49,15 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-Download the desktop app or the standalone CLI from the [v0.4.28 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.28). The desktop app and CLI use the same bundle format.
+Download the desktop app or the standalone CLI from the [v0.4.29 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.29). The desktop app and CLI use the same bundle format.
 
 | Download | Install |
 | --- | --- |
-| `ThreadTote-0.4.28-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
-| `ThreadTote-0.4.28-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
-| `threadtote-0.4.28-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
-| `threadtote-0.4.28-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
-| `threadtote-0.4.28-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `ThreadTote-0.4.29-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
+| `ThreadTote-0.4.29-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
+| `threadtote-0.4.29-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `threadtote-0.4.29-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
+| `threadtote-0.4.29-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
 
 ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**.
 
@@ -244,6 +244,10 @@ Conversion keeps logical references and local files. The size shown is the sum o
 **Clean up older duplicates.** Update all devices first. Choose **Settings → Auto-sync → Git storage → Preview cleanup** to verify file contents and review which device and path to keep or remove. The checks account for mapped paths, compression, and complete prefixes of the same transcript. Divergent edits, copies needed for workspace links, and unverifiable groups stay intact.
 
 Clear the search and confirm to recheck the list and remove the listed copies in a new commit. Preview again if the branch changed. Choose **Undo cleanup** on this device before the next commit on the branch. You can reopen the dialog from Git storage. Daily sync skips unchanged copies after cleanup. Local files and Git history stay intact. The displayed size measures files in the snapshot, not space reclaimed from Git history. Shared folders are excluded.
+
+**Compact Git history.** Pause sync on all devices. For a dedicated sync branch, open **Settings → Auto-sync → Git storage → Compact history → Back up and preview**. ThreadTote downloads the complete branch into an isolated repository, saves a standalone Git bundle and tests restoring it. Allow room for at least two copies and protect the bundle like the original data, including deleted files. Preview leaves the remote unchanged. History-only and snapshot sizes are local estimates. Other references and server retention affect actual savings.
+
+Check the branch and file count before confirming. Compaction replaces that branch’s history with a single commit containing the identical file tree. Other branches, tags, local files and existing caches stay in place. A changed branch or failed backup check blocks publication. Previous cleanup undo points leave the branch. Before the next commit, reopen the same preview on this computer and choose **Restore original history** to undo. Later, inspect the bundle separately with `git clone --branch main "/path/to/backup.bundle" recovered`, substituting your branch and backup path. Resume sync once satisfied.
 
 Use **Local files** to browse workspaces or global files. A skill can contain multiple files. Expand a project in **Sync overview** to link or clone its repository. **Sync history** retains error details. The background switch in the sync footer leaves login settings alone. **Enable & start syncing** in Settings also attempts to enable launch at login and install Stop hooks.
 

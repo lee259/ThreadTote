@@ -1,4 +1,5 @@
 mod cas;
+pub mod compact;
 pub mod dedup;
 mod git_progress;
 mod incoming;

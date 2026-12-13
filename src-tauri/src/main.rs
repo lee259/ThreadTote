@@ -699,6 +699,34 @@ async fn get_auto_sync_status(
 }
 
 #[tauri::command]
+async fn compact_sync_history(
+    app: AppHandle,
+    request: auto_sync::compact::Request,
+    expected_transport: auto_sync::SyncTransport,
+    run_id: String,
+    progress: tauri::ipc::Channel<auto_sync::AutoSyncProgress>,
+) -> Result<auto_sync::compact::Report, String> {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    let guard = desktop_tray::try_acquire_sync_guard(&app, "manual", Some(run_id))
+        .ok_or("Another ThreadTote sync is already running for this destination.")?;
+    let cancel = app
+        .state::<AutoSyncCancel>()
+        .begin(guard.run_id(), &app.state::<desktop_tray::TrayState>());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        let config = auto_sync::load_config(&home)?;
+        if config.transport != expected_transport {
+            return Err("The sync branch changed. Prepare a new history backup.".into());
+        }
+        auto_sync::compact::execute(&home, &config, request, &cancel, |event| {
+            let _ = progress.send(event);
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 async fn sync_cleanup(
     app: AppHandle,
     request: auto_sync::dedup::Request,
@@ -906,6 +934,7 @@ fn main() {
             get_auto_sync_status,
             get_incoming_sync,
             sync_cleanup,
+            compact_sync_history,
             sync_workspaces,
             repair_git_cache,
             run_auto_sync,

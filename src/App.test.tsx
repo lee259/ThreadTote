@@ -50,6 +50,7 @@ vi.mock("./tauri/native", () => ({
     restoreSyncWorkspace: vi.fn(),
     getIncomingSync: vi.fn(),
     syncCleanup: vi.fn(),
+    compactSyncHistory: vi.fn(),
     repairGitCache: vi.fn(),
     getAutoSyncStatus: vi.fn(),
     runAutoSync: vi.fn(),
@@ -3076,6 +3077,54 @@ it("drills into a remote category, searches beyond the first page and keeps loca
   await waitFor(() => expect(api.saveAutoSyncConfig).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: true })));
   expect(api.setAutostartEnabled).not.toHaveBeenCalled();
   expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+});
+
+describe("Git history compaction", () => {
+  const preview = { plan: "bound-to-branch", tip: "abc123", tree: "def456", backup: "/tmp/fixture.bundle",
+    files: 5, commits: 7, snapshot_bytes: 1024, history_bytes: 2048, backup_bytes: 3072 };
+  async function open() {
+    const user = userEvent.setup();
+    const current = await desktop.getAutoSyncConfig();
+    api.getAutoSyncConfig.mockResolvedValue({ ...current, config: { ...current.config, enabled: true,
+      transport: { kind: "git", repo_url: "https://example.invalid/team/sync.git", branch: "main", local_clone: "/tmp/cache" } } });
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: "同步设置" }));
+    await user.click(await screen.findByRole("button", { name: "仓库瘦身" }));
+    const modal = within(await screen.findByRole("dialog", { name: "仓库瘦身" }));
+    expect(api.compactSyncHistory).not.toHaveBeenCalled();
+    await user.click(modal.getByRole("button", { name: "备份并预览" }));
+    return { user, modal };
+  }
+
+  it("separates preview, explicit rewrite and lease-bound restore", async () => {
+    api.compactSyncHistory.mockResolvedValueOnce(preview)
+      .mockResolvedValueOnce({ ...preview, compacted: "new-root" }).mockResolvedValueOnce(preview);
+    const { user, modal } = await open();
+    await modal.findByText(preview.backup);
+    expect(modal.getByText(/仅历史占用约 2.0 KiB/)).toBeTruthy();
+    const apply = modal.getByRole("button", { name: "确认瘦身" });
+    expect(apply).toHaveProperty("disabled", true);
+    await user.click(modal.getByRole("checkbox"));
+    await user.click(apply);
+    expect(api.compactSyncHistory).toHaveBeenLastCalledWith({ action: "apply", plan: preview.plan }, expect.any(String), expect.any(Function), expect.objectContaining({ branch: "main" }));
+    const restore = await modal.findByRole("button", { name: "恢复原历史" });
+    expect(restore).toHaveProperty("disabled", true);
+    await user.click(modal.getByRole("checkbox"));
+    await user.click(restore);
+    await modal.findByText("已恢复原有历史。");
+    expect(api.compactSyncHistory).toHaveBeenLastCalledWith({ action: "restore", revision: "new-root" }, expect.any(String), expect.any(Function), expect.objectContaining({ branch: "main" }));
+    expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+  });
+
+  it("invalidates the confirmation on a concurrent push", async () => {
+    api.compactSyncHistory.mockResolvedValueOnce(preview).mockRejectedValueOnce("The sync branch changed. Prepare a new history backup.");
+    const { user, modal } = await open();
+    await user.click(await modal.findByRole("checkbox"));
+    await user.click(modal.getByRole("button", { name: "确认瘦身" }));
+    await modal.findByText("同步分支已变化，请重新备份并预览。");
+    expect(modal.queryByRole("button", { name: "确认瘦身" })).toBeNull();
+    expect(modal.getByRole("button", { name: "备份并预览" })).toBeTruthy();
+  });
 });
 
 describe("Git duplicate cleanup", () => {

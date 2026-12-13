@@ -85,7 +85,7 @@ pub(super) fn run_git_cancellable(
     run_git_progress(dir, args, cancel, &mut |_| {})
 }
 
-fn run_git_progress(
+pub(super) fn run_git_progress(
     dir: &Path,
     args: &[&str],
     cancel: &AtomicBool,
@@ -610,7 +610,7 @@ pub(super) fn branch_tip(url: &str, branch: &str) -> Result<Option<String>, Stri
     branch_tip_cancellable(url, branch, &AtomicBool::new(false))
 }
 
-fn branch_tip_cancellable(
+pub(super) fn branch_tip_cancellable(
     url: &str,
     branch: &str,
     cancel: &AtomicBool,

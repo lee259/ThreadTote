@@ -51,13 +51,13 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-桌面端和独立 CLI 可从 [v0.4.28 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.28) 下载，两者可以互读迁移包。
+桌面端和独立 CLI 可从 [v0.4.29 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.29) 下载，两者可以互读迁移包。
 
-- **macOS 桌面端**下载 `ThreadTote-0.4.28-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
-- **Windows 桌面端**运行 `ThreadTote-0.4.28-windows-x64-setup.exe`，安装到当前用户。
-- **macOS CLI** 下载 `threadtote-0.4.28-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
-- **Windows CLI** 下载 `threadtote-0.4.28-windows-x64.zip`，解压出 `threadtote.exe` 并加入 `PATH` 后运行 `threadtote --version`。
-- **Linux CLI** 下载 `threadtote-0.4.28-linux-x64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
+- **macOS 桌面端**下载 `ThreadTote-0.4.29-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
+- **Windows 桌面端**运行 `ThreadTote-0.4.29-windows-x64-setup.exe`，安装到当前用户。
+- **macOS CLI** 下载 `threadtote-0.4.29-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
+- **Windows CLI** 下载 `threadtote-0.4.29-windows-x64.zip`，解压出 `threadtote.exe` 并加入 `PATH` 后运行 `threadtote --version`。
+- **Linux CLI** 下载 `threadtote-0.4.29-linux-x64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
 
 下载安装包无需 Node.js 或 Rust。迁移 Git 项目时需要本机 Git。续接会话时，请在新设备安装对应的 Agent。Release 同时提供 `SHA256SUMS`，可用 `shasum -a 256` 计算下载文件的摘要，与清单核对。
 
@@ -272,6 +272,10 @@ Git 下载中断后，保持同步位置不变，再次点击「立即同步」�
 **清理旧版重复副本**。先更新所有设备。点击「设置 → 自动同步 → Git 存储管理 → 预览去重」校验文件并查看每组保留和移除的设备、路径及原因。路径映射、压缩差异和同一会话的完整前缀都要通过内容校验。分叉会话、可能丢失工作区关联的副本和无法校验的组会保留。
 
 清空搜索并确认后，应用会重新校验清单，通过一次新提交移除列出的副本。分支发生变化时请重新预览。可在本机点击「撤销清理」，或从「Git 存储管理」重新打开，在该分支下一次提交前恢复。日常同步会跳过清理过且未修改的副本，保留本机文件。预览大小按快照内的文件计算，不代表 Git 历史减少的空间。共享目录不参与清理。
+
+**Git 仓库瘦身**。先暂停各设备的同步。仅对同步专用分支使用「设置 → 自动同步 → Git 存储管理 → 仓库瘦身 → 备份并预览」。应用会下载该分支的完整历史，生成独立的 Git 备份，并在隔离目录中试恢复。请至少预留两份仓库的空间。备份可能包含已删除的敏感文件，请妥善保管。预览不会修改远端。历史和当前快照的大小按本机 Git 对象估算，其他引用和服务端回收策略会影响实际释放量。
+
+核对分支、文件数后再确认。瘦身将该分支的历史替换为一条提交，完整保留当前文件树。其他分支、标签、本机文件和已有缓存保持原样。分支变化或备份校验失败会阻止发布。原有清理撤销点会离开该分支。下一次提交前，可在这台电脑重新打开预览，点击「恢复原历史」。之后仍可用 `git clone --branch main "/path/to/backup.bundle" recovered` 将备份恢复到独立目录，请替换实际分支名和备份路径。确认结果后再恢复同步。
 
 点击「本机文件」按工作区或全局文件浏览。一个 Skill 可能包含多个文件。在「同步概览」展开项目即可关联或克隆仓库，「同步记录」可展开查看失败原因。同步页底栏的后台同步开关不会修改登录启动设置。「设置 → 自动同步」中的一键开启操作还会尝试设置登录启动和 Stop Hook。
 

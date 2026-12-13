@@ -1,4 +1,9 @@
 export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
+  "The sync branch changed. Prepare a new history backup.": "同步分支已变化，请重新备份并预览。",
+  "The selected branch is not a verified ThreadTote sync branch.": "无法确认当前分支为 ThreadTote 同步分支。",
+  "The history backup is missing or incomplete. No changes were published.": "历史备份缺失或不完整，未修改远端。",
+  "Could not confirm the published branch. Check the remote before retrying.": "无法确认发布结果，请先检查远端分支再重试。",
+  "This branch already has a single commit.": "当前分支只有一个提交，无需瘦身。",
   "Storage upgrade requires the matching encryption key pair.": "升级加密存储需要使用原来的配对公钥和私钥。",
   "Shared sync object failed verification.": "共享同步对象校验失败，请检查同步目标后重试。",
   "The storage upgrade preview is stale. Preview again.": "仓库内容或同步设置已变化，请重新预览存储升级。",
