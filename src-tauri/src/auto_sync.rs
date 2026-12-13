@@ -34,7 +34,7 @@ use crate::background_command;
 use crate::hooks::{self, HookContext, HookEvent, HookRunRecord};
 use crate::migration::Selection;
 use mirror_file::{MAX_SOURCE_BYTES, SINGLE_FILE_BYTES};
-pub use receive::resolve_conflict;
+pub use receive::{resolve_conflict, resolve_pending_conflicts};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -255,6 +255,8 @@ pub struct SyncConflict {
     pub reason: String,
     #[serde(default)]
     pub local_missing: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_hash: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -383,6 +385,8 @@ pub struct AutoSyncStatusSnapshot {
     pub preview_config: Option<AutoSyncConfig>,
     pub last_sync_at: Option<u64>,
     pub items: Vec<AutoSyncStatusItem>,
+    #[serde(default)]
+    pub pending_conflicts: Vec<SyncConflict>,
 }
 
 pub fn inspect_auto_sync_status(
@@ -402,8 +406,6 @@ pub fn preview_auto_sync(
 }
 
 type LocalSyncFile = (Agent, String, String, PathBuf);
-
-pub const SYNC_REMOVAL_REVIEW_REQUIRED: &str = "Review remote removals before syncing.";
 
 const STALE_SYNC_PREVIEW: &str = "The sync preview is stale. Preview sync again.";
 
@@ -562,6 +564,7 @@ pub fn preview_sync_removals(
         plan_id: Some(removal_plan_id(config, &previous, &removals)?),
         preview_config: Some(config.clone()),
         last_sync_at: None,
+        pending_conflicts: Vec::new(),
         items,
     })
 }
@@ -744,6 +747,7 @@ fn inspect_auto_sync_snapshot(
         plan_id,
         preview_config: preview.then(|| config.clone()),
         last_sync_at: state.last_sync_at,
+        pending_conflicts: state.pending_conflicts,
         items,
     })
 }
@@ -1396,7 +1400,7 @@ pub fn run_auto_sync_with_plan(
 enum SyncApproval<'a> {
     DeferRemovals,
     FullPlan(&'a str),
-    Removals(Option<&'a str>),
+    Removals(&'a str),
 }
 
 struct SyncRun<'a> {
@@ -1419,7 +1423,7 @@ pub fn run_workbench_sync(
         config,
         SyncRun {
             direction: SyncDirection::Both,
-            approval: SyncApproval::Removals(approved_removals),
+            approval: approved_removals.map_or(SyncApproval::DeferRemovals, SyncApproval::Removals),
             trigger: SyncTrigger::Manual,
         },
         cancel,
@@ -1440,7 +1444,7 @@ pub fn run_auto_sync_with_removal_plan(
         config,
         SyncRun {
             direction,
-            approval: SyncApproval::Removals(Some(approved_removals)),
+            approval: SyncApproval::Removals(approved_removals),
             trigger: SyncTrigger::CommandLine,
         },
         &AtomicBool::new(false),
@@ -1492,8 +1496,8 @@ fn run_sync(
             detail: json!({ "direction": "push" }),
             ..Default::default()
         };
-        let unattended = matches!(approval, SyncApproval::DeferRemovals);
-        if unattended {
+        let defer_removals = matches!(approval, SyncApproval::DeferRemovals);
+        if defer_removals {
             hooks_ran.extend(hooks::run_hooks(
                 &hooks_cfg,
                 HookEvent::PreExport,
@@ -1519,23 +1523,19 @@ fn run_sync(
                 }
                 Some(hashes)
             }
-            SyncApproval::Removals(Some(approved)) => {
+            SyncApproval::Removals(approved) => {
                 if removal_plan_id(config, &previous_index, &removals)? != approved {
                     return Err(STALE_SYNC_PREVIEW.into());
                 }
                 None
-            }
-            SyncApproval::Removals(None) if !removals.is_empty() => {
-                return Err(SYNC_REMOVAL_REVIEW_REQUIRED.into());
             }
             SyncApproval::DeferRemovals => {
                 report.pending_removals = removals.len();
                 removals.clear();
                 None
             }
-            SyncApproval::Removals(None) => None,
         };
-        if !unattended {
+        if !defer_removals {
             hooks_ran.extend(hooks::run_hooks(
                 &hooks_cfg,
                 HookEvent::PreExport,

@@ -1,0 +1,347 @@
+import { Button, Checkbox, CloseButton, Group, Stack, Text, TextInput } from "@mantine/core";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLanguage } from "../i18n/i18n";
+import { IconGitBranch, IconMonitor, IconSearch, IconFolder, IconMessage, IconSettings, IconChevronDown, IconChevronRight } from "../shared/icons";
+import { pill } from "../shared/appearance.css";
+import * as styles from "./SyncProjects.css";
+import { ScanStatus } from "../shared/ScanStatus";
+import { DesktopModal } from "../shared/DesktopModal";
+import { formatSize, pathName } from "../shared/format";
+import { desktop } from "../tauri/native";
+import type { WorkspaceBrowser } from "./workspaceBrowser";
+import type { AgentScopeSummary } from "../export/ExportView.types";
+import { CATEGORIES } from "../export/selection";
+import { groupProjects, type ProjectGroup } from "./projectGroups";
+import type { PendingView } from "./SyncActivity";
+import type { Agent, AutoSyncStatusItem, IncomingStatus, PeerProject, SyncProject, WorkspacePreview } from "../tauri/protocol";
+
+function ProjectInfo({ project }: { project: SyncProject }) {
+  const { t } = useLanguage();
+  return <Stack gap={2}>
+    <Group gap={8}>
+      <Text size="sm" fw={600}>{pathName(project.source)} · {t("{0} sessions", project.sessions)}</Text>
+      <span className={`${pill({ tone: "neutral" })} ${styles.branch}`}><IconGitBranch size={12} /><span className={styles.branchName} title={project.branch || undefined}>{project.branch || t("Detached HEAD")}</span></span>
+      <code className={styles.commit} title={project.head}>{project.head.slice(0, 12)}</code>
+    </Group>
+    <code className={styles.source}>{project.source}</code>
+    <code>{project.origin || t("No portable Git remote")}</code>
+  </Stack>;
+}
+
+type Review = { root: string; include: string[]; preview: WorkspacePreview };
+type Target = { item: PeerProject; action: "link" | "clone"; path: string; changes: boolean; useLocal: boolean };
+
+export function SyncProjects({ browser, revision, onChanged, onPull, disabled, scopes, agents, items, incoming,
+  onOpen, onBrowse, onConfigure, enabled, ready, stale }: {
+  scopes: AgentScopeSummary[];
+  agents: Agent[];
+  items: AutoSyncStatusItem[];
+  incoming?: IncomingStatus;
+  onOpen: (view: PendingView) => void;
+  onBrowse: (group: ProjectGroup) => void;
+  onConfigure: () => void;
+  enabled: boolean;
+  ready: boolean;
+  stale: boolean;
+  browser: WorkspaceBrowser;
+  revision: number;
+  onChanged: (change: "link" | "share") => void;
+  onPull: () => void;
+  disabled: boolean;
+}) {
+  const { t, errorText } = useLanguage();
+  const search = useRef<HTMLInputElement>(null);
+  const previousStep = useRef("list");
+  const activeRow = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState(browser.query);
+  const [expanded, setExpanded] = useState(browser.expanded);
+  const [missingOnly, setMissingOnly] = useState(browser.missingOnly);
+  const [limit, setLimit] = useState(browser.limit);
+  const [listing, setListing] = useState(browser.listing);
+  const [operation, setOperation] = useState<string | null>(null);
+  const busy = operation !== null;
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [review, setReview] = useState<Review>();
+  const [target, setTarget] = useState<Target>();
+  const [linked, setLinked] = useState(browser.linked);
+  const [discoveryError, setDiscoveryError] = useState("");
+  const [loading, setLoading] = useState(false);
+  useLayoutEffect(() => {
+    browser.query = query;
+    browser.expanded = expanded;
+    browser.missingOnly = missingOnly;
+    browser.limit = limit;
+  }, [browser, query, expanded, missingOnly, limit]);
+  const blocked = disabled || busy;
+  const step = target ? "destination" : review ? "review" : "list";
+  useLayoutEffect(() => {
+    if (step === previousStep.current) return;
+    previousStep.current = step;
+    if (step === "list") search.current?.focus({ preventScroll: true });
+  }, [step]);
+  const message = (err: unknown) => errorText(err instanceof Error ? err.message : String(err));
+
+  useEffect(() => { setLinked(browser.linked); }, [browser, revision]);
+
+  async function run(label: string, action: () => Promise<void>) {
+    if (blocked) return;
+    setOperation(label);
+    setError("");
+    setNotice("");
+    try { await action(); }
+    catch (err) { setError(message(err)); }
+    finally { setOperation(null); }
+  }
+
+  function preview(root: string, include: string[]) {
+    void run("Checking workspace changes…", async () => {
+      setReview({ root, include, preview: await desktop.previewWorkspaceChanges(root, include) });
+    });
+  }
+
+  function choose(item: PeerProject, action: Target["action"]) {
+    setError("");
+    setNotice("");
+    setTarget({ item, action, path: action === "link" ? item.matched ?? "" : "", changes: false, useLocal: !item.origin });
+  }
+
+  function back() {
+    setReview(undefined);
+    setTarget(undefined);
+    setError("");
+  }
+
+  function clearSearch() {
+    setQuery("");
+    search.current?.focus();
+  }
+
+  const project = target?.item;
+  const groups = useMemo(() => groupProjects(scopes, agents, items, incoming), [scopes, agents, items, incoming]);
+  const pending = groups.projects.filter(group => group.peers.some(item => !item.matched));
+  const selected = groups.projects.find(group => group.id === expanded);
+  useLayoutEffect(() => {
+    const row = activeRow.current;
+    if (!row) return;
+    const pane = row.closest("section");
+    if (pane && row.getBoundingClientRect().bottom > pane.getBoundingClientRect().bottom) {
+      row.scrollIntoView?.({ block: row.offsetHeight > pane.clientHeight ? "start" : "nearest" });
+    }
+  }, [expanded]);
+  const needsLocal = Boolean(selected?.local);
+  useEffect(() => {
+    if (!needsLocal) { setLoading(false); return; }
+    let active = true;
+    if (!browser.fresh(revision)) {
+      setDiscoveryError("");
+      setLoading(true);
+    }
+    void browser.read(revision).then(items => {
+      if (active) setListing(items);
+    }).catch(err => {
+      if (active) setDiscoveryError(message(err));
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [browser, revision, needsLocal]);
+
+  const term = query.trim().toLowerCase();
+  const visible = (missingOnly && pending.length ? pending : groups.projects).filter(group =>
+    !term || [group.root, ...group.peers.flatMap(item => [item.device, item.source, item.origin, item.branch])]
+      .some(value => value?.toLowerCase().includes(term)));
+  const title = review ? t("Review workspace changes") : target
+    ? t(target.action === "link" ? "Confirm workspace link" : "Clone and link") : t("Project details");
+  const feedback = <>
+    {operation && <ScanStatus key={operation} label={t(operation)} immediate />}
+    {error && <Text size="sm" c="red" role="alert">{error}</Text>}
+    {notice && <Text size="sm" role="status">{notice}</Text>}
+  </>;
+
+  function renderGroup(group: ProjectGroup) {
+    const projectName = group.root ? pathName(group.root) : t(group.id === "global" ? "Global environment" : "Other sessions and files");
+    const open = expanded === group.id;
+    const Icon = group.root ? IconFolder : group.id === "global" ? IconSettings : IconMessage;
+    const Chevron = open ? IconChevronDown : IconChevronRight;
+    const missing = group.peers.some(item => !item.matched);
+    const found = group.peers.some(peer => peer.matched || listing?.remote.some(row => row.token === peer.token && row.matched));
+    const here = group.local && listing?.local.find(item => item.source === group.root);
+    const changes = group.incoming + group.outgoing;
+    const summary = [...group.categories].map(([key, count]) => {
+      const label = CATEGORIES.find(([category]) => key === category)?.[1];
+      return `${label ? t(label) : key} ${count}`;
+    }).join(" · ");
+    const peerSessions = group.peers.reduce((count, peer) => count + peer.sessions, 0);
+    return <div key={group.id} ref={open ? activeRow : undefined} className={styles.group}>
+      <button type="button" data-project={group.root ? projectName : undefined} className={styles.toggle} aria-expanded={open}
+        onClick={() => { setExpanded(open ? undefined : group.id); setDiscoveryError(""); }}>
+        <Chevron size={14} /><Icon size={17} />
+        <span className={styles.name}>
+          <strong>{projectName}</strong>
+          <span>{group.root ? (group.local ? group.root : group.peers.length ? group.peers[0]?.device + " · " + group.root : group.root)
+            : group.id === "global" ? t("Skills, instructions and shared settings") : t("No project association required")}</span>
+        </span>
+        {found ? <span className={styles.found}>{t("Repository matched")}</span>
+          : missing && <span className={styles.missing}>{t("No local checkout found")}</span>}
+        <span className={styles.count}>{changes ? t(changes === 1 ? "1 change" : "{0} changes", changes) : group.removals ? t("Removals {0}", group.removals)
+          : ready ? t("No pending changes") : "—"}</span>
+      </button>
+      {open && <Stack gap={10} className={styles.detail}>
+        <Group gap={8} justify="space-between">
+          <Text size="sm">{summary || (peerSessions ? t("{0} linked sessions", peerSessions) : t("No pending changes"))}</Text>
+          <Group gap={6}>
+            {group.keys.size > 0 && <Button variant="default" onClick={() => onOpen({
+              agent: "all", direction: "all", group: { title: projectName, keys: group.keys },
+            })}>{t("View pending files")}</Button>}
+            {(!group.root || group.local) && <Button variant="subtle" onClick={() => onBrowse(group)}>{t("Browse local files")}</Button>}
+          </Group>
+        </Group>
+        {group.local && <>
+          <Text size="xs" c="dimmed">{t(enabled
+            ? "Sync includes the repository address and revision. Code changes need separate approval."
+            : "Repository sharing is off. Sessions still sync.")}</Text>
+          {loading && !here && <ScanStatus label={t("Finding Git workspaces…")} />}
+          {discoveryError && <Text size="xs" c="red" role="alert">{discoveryError}</Text>}
+          {listing && !here && !loading && !discoveryError && <Text size="xs" c="dimmed">{t("No local repository details are available. Refresh after opening a session in this project.")}</Text>}
+          {here && <Group gap={8}>
+            <IconGitBranch size={14} /><code>{here.branch || t("Detached HEAD")} · {here.head.slice(0, 12)}</code>
+            {here.origin && !group.peers.some(peer => peer.origin === here.origin) && <code className={styles.source}>{here.origin}</code>}
+            <Button variant="default" disabled={blocked || !enabled} onClick={() => preview(here.source, [])}>{t("Preview code changes")}</Button>
+          </Group>}
+          {!enabled && <Button variant="subtle" onClick={onConfigure}>{t("Sync settings")}</Button>}
+        </>}
+        {group.peers.map(peer => {
+          const item = listing?.remote.find(row => row.token === peer.token && row.matched) ?? peer;
+          return <Stack key={item.token} gap={7} className={styles.project}>
+            <Group gap={8}>
+              <span className={styles.device}><IconMonitor size={13} />{item.device}</span>
+              <IconGitBranch size={14} /><code>{item.branch || t("Detached HEAD")} · {item.head.slice(0, 12)}</code>
+              <code className={styles.source}>{item.origin || t("No portable Git remote")}</code>
+            </Group>
+            {item.matched && <span className={styles.match}>{t("Matched checkout: {0}", item.matched)}</span>}
+            {item.local_head && item.local_head !== item.head &&
+              <Text size="xs" c="orange">{t("The local commit differs. Linking preserves your checkout.")}</Text>}
+            {!item.matched && <Text size="xs">{t("Sessions sync without code. Link a folder or clone from the original repository to continue coding.")}</Text>}
+            {Boolean(item.changes) && <Text size="xs">{t("Shared changes: {0}", formatSize(item.changes!))}</Text>}
+            <Group gap={8}>
+              <Button disabled={blocked || stale} variant="default" onClick={() => choose(item, "link")}>
+                {item.matched ? t("Use matched checkout") : t("Link existing repository")}</Button>
+              {(item.origin || item.matched) && <Button disabled={blocked || stale} variant="light" onClick={() => choose(item, "clone")}>{t("Clone into a new folder")}</Button>}
+            </Group>
+          </Stack>;
+        })}
+      </Stack>}
+    </div>;
+  }
+
+  return <>
+    <Stack gap={8} className={styles.body} onKeyDown={event => {
+      if (event.key === "Escape" && !event.nativeEvent.isComposing && query) {
+        event.stopPropagation();
+        event.preventDefault();
+        clearSearch();
+      }
+    }}>
+      {step === "list" && feedback}
+      {linked && <Group gap={8}><Button disabled={blocked} onClick={onPull}>{t("Pull files and refresh session links")}</Button></Group>}
+      {groups.projects.length > 0 && <Group justify="space-between" gap={8}>
+        <Group gap={8}>
+          <strong>{t("Projects ({0})", groups.projects.length)}</strong>
+          {pending.length > 0 && <Button variant={missingOnly ? "light" : "subtle"} color="orange"
+            aria-pressed={missingOnly} onClick={() => { setQuery(""); setMissingOnly(!missingOnly); setLimit(8); }}>
+            {t(missingOnly ? "All projects" : "Unlinked projects ({0})", pending.length)}
+          </Button>}
+        </Group>
+        <TextInput data-list-search ref={search} size="xs" leftSection={<IconSearch size={14} />}
+          rightSection={query && <CloseButton size="sm" aria-label={t("Clear search")} onClick={clearSearch} />}
+          placeholder={t("Search projects")} aria-label={t("Search projects")}
+          value={query} onChange={event => { setQuery(event.currentTarget.value); setLimit(8); }} />
+      </Group>}
+      {missingOnly && pending.length > 0 && <Group gap={8} className={styles.prompt}>
+        <Text size="sm">{t("Link or clone only the repositories you need. Your sessions still sync.")}</Text>
+        <Button variant="subtle" disabled={blocked || loading || stale} onClick={() => void run("Choosing a folder…", async () => {
+          const path = await desktop.pick("project");
+          if (!path) return;
+          setOperation("Finding repositories…");
+          const result = await browser.read(revision, true, path);
+          setListing(result);
+          if (result.remote_error) setError(errorText(result.remote_error));
+        })}>{t("Find repositories in a folder")}</Button>
+      </Group>}
+      <div>
+        {visible.slice(0, limit).map(renderGroup)}
+        {!visible.length && term && <Text size="sm" c="dimmed">{t("No matching repositories")}</Text>}
+        {visible.length > limit && <Button variant="subtle" onClick={() => setLimit(value => value + 20)}>{t("Show more projects")}</Button>}
+        {!term && !(pending.length && missingOnly) && <>
+          {(groups.other.categories.size > 0 || groups.other.keys.size > 0) && renderGroup(groups.other)}
+          {renderGroup(groups.global)}
+        </>}
+      </div>
+    </Stack>
+    <DesktopModal opened={step !== "list"} size="lg" title={title} onClose={back}
+      closeButtonProps={{ "aria-label": t("Close"), disabled: busy }} closeOnClickOutside={false} closeOnEscape={!busy}>
+      <Stack gap="sm" className={styles.body}>
+        {feedback}
+        {target && project ? <>
+          <ProjectInfo project={project} />
+          <Text size="sm">{target.action === "link"
+            ? t("Link the existing checkout without changing its branch or files.")
+            : t("Verify the source before cloning. Only a new directory will be created at the recorded commit.")}</Text>
+          {target.action === "clone" && project.matched && project.origin &&
+            <Checkbox checked={target.useLocal} disabled={blocked}
+              label={t("Copy the matched repository instead of downloading it again")}
+              onChange={event => setTarget({ ...target, useLocal: event.currentTarget.checked })} />}
+          {target.useLocal && target.action === "clone" && <code>{project.matched}</code>}
+          <Group align="end" gap={8}>
+            <TextInput style={{ flex: "1 1 200px" }} data-autofocus size="xs" label={target.action === "link" ? t("Existing repository") : t("New checkout folder")}
+              disabled={blocked} value={target.path} onChange={event => setTarget({ ...target, path: event.currentTarget.value })} />
+            <Button variant="default" disabled={blocked} onClick={() => void run("Choosing a folder…", async () => {
+              const folder = await desktop.pick("project");
+              if (!folder) return;
+              const base = pathName(project.source).replace(/[^a-zA-Z0-9._-]/g, "-").replace(/^\.+/, "") || "project";
+              const separator = folder.includes("\\") ? "\\" : "/";
+              setTarget({ ...target, path: target.action === "link" ? folder : [folder, base].join(separator) });
+            })}>{target.action === "link" ? t("Choose repository") : t("Choose parent folder")}</Button>
+          </Group>
+          {target.action === "clone" && Boolean(project.changes) &&
+            <Checkbox checked={target.changes} disabled={blocked} label={t("Restore shared changes in this new checkout ({0})", formatSize(project.changes!))}
+              onChange={event => setTarget({ ...target, changes: event.currentTarget.checked })} />}
+          {!target.path.trim() && <Text size="xs" c="dimmed">{t(target.action === "link" ? "Choose an existing repository to continue." : "Choose a new destination folder to continue.")}</Text>}
+          <Group justify="flex-end" gap={8}>
+            <Button variant="default" disabled={busy} onClick={back}>{t("Back")}</Button>
+            <Button disabled={blocked || !target.path.trim()} onClick={() => void run(target.action === "link" ? "Linking workspace…" : "Cloning repository…", async () => {
+              const result = await desktop.restoreSyncWorkspace({ action: target.action, device: project.device, token: project.token,
+                path: target.path.trim(), changes: target.changes, from: target.useLocal ? project.matched ?? undefined : undefined });
+              back();
+              browser.linked = true;
+              setLinked(true);
+              onChanged("link");
+              setNotice(t("Workspace linked at {0}. Pull to update session paths.", result.path));
+            })}>{target.action === "link" ? t("Confirm link") : t("Clone and link")}</Button>
+          </Group>
+        </> : review ? <>
+          <code data-autofocus tabIndex={-1}>{review.root} · {review.preview.head.slice(0, 12)}</code>
+          <Text size="sm">{t("Tracked changes include staged and unstaged edits. Select any additional files below. Review them for secrets before sharing.")}</Text>
+          <Text size="xs" fw={600}>{t("Tracked files ({0})", review.preview.files.length)}</Text>
+          {!review.preview.files.length && !review.include.length && <Text size="sm" c="dimmed">
+            {t(review.preview.untracked.length ? "Select an untracked file to include it." : "No changes to share.")}
+          </Text>}
+          {review.preview.files.map(name => <code key={name}>{name}</code>)}
+          {review.preview.untracked.length > 0 && <Text size="xs" fw={600}>{t("Untracked files (optional)")}</Text>}
+          {review.preview.untracked.map(name => <Checkbox key={name} disabled={blocked} label={name} checked={review.include.includes(name)}
+            onChange={event => preview(review.root, event.currentTarget.checked ? [...review.include, name] : review.include.filter(path => path !== name))} />)}
+          <Text size="xs" c={review.preview.encrypted ? "dimmed" : "orange"}>{formatSize(review.preview.bytes)} · {review.preview.encrypted
+            ? t("Encrypted with your sync key") : t("Unencrypted. Anyone with access to the sync destination can read these changes.")}</Text>
+          <Group justify="flex-end" gap={8}>
+            <Button variant="default" disabled={busy} onClick={back}>{t("Back")}</Button>
+            <Button disabled={blocked || !review.preview.files.length && !review.include.length} onClick={() => void run("Sharing selected changes…", async () => {
+              await desktop.shareWorkspaceChanges(review.root, review.include, review.preview.plan);
+              back();
+              onChanged("share");
+              setNotice(t("Changes shared once. Later edits require a new preview."));
+            })}>{t("Share selected changes")}</Button>
+          </Group>
+        </> : null}
+      </Stack>
+    </DesktopModal>
+  </>;
+}

@@ -49,15 +49,15 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-Download the desktop app or the standalone CLI from the [v0.4.26 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.26). The desktop app and CLI use the same bundle format.
+Download the desktop app or the standalone CLI from the [v0.4.27 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.27). The desktop app and CLI use the same bundle format.
 
 | Download | Install |
 | --- | --- |
-| `ThreadTote-0.4.26-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
-| `ThreadTote-0.4.26-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
-| `threadtote-0.4.26-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
-| `threadtote-0.4.26-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
-| `threadtote-0.4.26-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `ThreadTote-0.4.27-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
+| `ThreadTote-0.4.27-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
+| `threadtote-0.4.27-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `threadtote-0.4.27-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
+| `threadtote-0.4.27-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
 
 ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**.
 
@@ -231,7 +231,9 @@ Daily sync skips uploading unchanged files received from another device. Remappi
 
 If a Git download stops, retry **Sync now** or **Repair and sync** with the same destination. On servers supporting partial fetch, ThreadTote keeps completed Git objects and downloads missing ones in batches of up to 64. The progress count measures objects still needed at the start of this attempt. An interrupted batch may be downloaded again. Servers without filtering can send the whole snapshot in one transfer.
 
-**Sync overview** shows incoming files, uploads and any pending removals separately. Click an agent name to expand its file types or a count to open the matching files. Use the pending count below the list to see all changes. When removals are listed, **Review removals** opens a fresh preview. Only **Confirm removals and sync** starts that transfer. Search by device, path or local session title. Search covers the entire list, including files beyond the first page. Press Escape to clear a search or use **Reset filters** to see all pending items. Click the last sync time to open history. Filters change only the view. **Sync now** checks all enabled agents and requires confirmation for remote removals.
+**Sync now** sends and receives changes for all enabled agents in one step. You can stay on the overview. Browsing files, changing filters or opening Git workspaces has no effect on the sync scope.
+
+**Sync overview** counts files to receive and upload. Click a count to see the files or choose **View by app** for a breakdown. The footer opens the complete list. Any remote copies awaiting removal stay in place during normal sync. To remove them, choose **Review removals**, check the fresh list, then choose **Confirm removals and sync**.
 
 **Shared Git storage (CAS).** New Git sync branches use content-addressed storage. Each device keeps its own file index and workspace links. Identical bytes can share a SHA-256 object across paths and devices. Session objects can also share content across compression levels and reversible home-directory mappings. ThreadTote verifies the decoded transcript before restoring its local representation. Encrypted objects are shared only for the same recipient. Shared folders and migration bundles keep their existing formats.
 
@@ -243,7 +245,7 @@ Conversion keeps logical references and local files. The size shown is the sum o
 
 Clear the search and confirm to recheck the list and remove the listed copies in a new commit. Preview again if the branch changed. Choose **Undo cleanup** on this device before the next commit on the branch. You can reopen the dialog from Git storage. Daily sync skips unchanged copies after cleanup. Local files and Git history stay intact. The displayed size measures files in the snapshot, not space reclaimed from Git history. Shared folders are excluded.
 
-Use **Local files** to browse workspaces or global files. A skill can contain multiple files. **Git workspaces** handles linking and cloning. **Sync history** retains error details. The background switch in Local files leaves login settings alone. **Enable & start syncing** in Settings also attempts to enable launch at login and install Stop hooks.
+Use **Local files** to browse workspaces or global files. A skill can contain multiple files. Expand a project in **Sync overview** to link or clone its repository. **Sync history** retains error details. The background switch in the sync footer leaves login settings alone. **Enable & start syncing** in Settings also attempts to enable launch at login and install Stop hooks.
 
 **Push selected files** in Export sends the selected agent files. Open **Sync settings** in the export preview to edit the same destination as daily sync. If no destination is saved, choose **Save and push files** to send just the selection, or **Save settings** to configure it without uploading. Save a bundle to include Git history and working changes.
 
@@ -259,18 +261,24 @@ A shared folder may deliver its index before all its files. ThreadTote lists cop
 
 After an interruption, run **Sync now** again. The result and recent history count received files reconciled from the interrupted run separately from new writes. If a destination changed while the run was interrupted, ThreadTote keeps the local copy and reports a conflict. The same recovered count is available as `pulled_recovered` in CLI output.
 
-When a file that was previously received is missing locally, open **Settings → Auto-sync** and choose **Restore remote copy** or **Keep deleted**. Keeping it deleted applies to that remote version. A newer remote version asks again.
+**Resolve conflicts.** Choose **Resolve conflicts** on the Sync page or in **Settings → Auto-sync**. Use **Keep local** for one file or **Keep all local copies** to skip the listed versions that still have local files. Keeping local neither writes nor uploads files. To use a remote copy, check the source device and file name, then choose **Back up and replace**. The dialog shows the backup path. History records past conflicts even after you resolve them.
+
+When a previously received file is missing locally, choose **Restore remote copy** or **Keep deleted** individually. Keeping it deleted applies to that remote version. A newer remote version asks again.
 
 `threadtote auto-sync run` returns a JSON report and exits with code 3 when incoming items need attention, a previous local copy is missing, or a sync record could not be saved. Check `pull_issues`, `conflicts[].local_missing`, and `recording_error` alongside the counts of files already written. Use `auto-sync resolve --use-remote` or `--keep-local` with the device, agent, category, and path from the report.
 
 ### Workspace sync and recovery
 
-1. **Source device.** Open **Sync → Git workspaces → This device**, review sharing and run **Sync now**. Private Git sync includes the workspace path, credential-stripped HTTPS or SSH origin, branch and commit for linked sessions by default. Shared folders default to file-only sync. You can change this setting for either transport. Older senders must update and push once. Normal sync does not bundle project code.
-2. **Receiver.** Open **Sync → Git workspaces → Other devices**. ThreadTote matches origins against mapped paths, local session repositories and common project folders. Choose a checkout if several match. **Find repositories in a folder** searches up to five levels beneath your chosen folder. Confirm the link to remember your choice. Linking leaves the current branch, index and edits intact.
+Open **Sync overview** and expand a project to see its sessions, associated memories, repository and pending changes. **Other sessions and files** includes items without a reliable project match. **Global environment** groups skills, shared settings, instructions and other unassociated resources. **View pending files** limits the file list to that group. **Sync now** always checks all enabled apps.
+
+The sync repository stores the environment and project references. Project code comes from each original repository. Expand a local project to inspect its checkout. Recent discovery results are reused for 30 seconds. Changing the destination clears them.
+
+1. **Source device.** Choose **Sync now**. Review **Settings → Auto-sync → Project associations** to change sharing. Private Git sync includes the workspace path, credential-stripped HTTPS or SSH origin, branch and commit for linked sessions by default. Shared folders default to file-only sync. You can change this setting for either transport. Older senders must update and push once. Normal sync does not bundle project code.
+2. **Receiver.** Open **Sync overview** and expand a project. Choose **Unlinked projects** to review missing checkouts together. ThreadTote matches origins against mapped paths, local session repositories and common project folders. Choose a checkout if several match. **Find repositories in a folder** searches up to five levels beneath your chosen folder. Confirm the link to remember your choice. Linking leaves the current branch, index and edits intact.
 3. **Missing repository.** Review the origin, choose **Clone into a new folder** and pick a parent and a new folder name. ThreadTote clones the original remote and checks out the recorded commit. Push unpublished commits first or transfer a bundle with the Git workspace. If there is no portable origin, link a local checkout at the same commit. Automatic runs never clone project repositories.
 4. **Session paths.** Choose **Pull files and refresh session links** or run another sync. Review conflicts if a local session changed. When a Claude Code project path moves, a new mapped copy can coexist with the old file.
 
-**Optional changes.** Sync the current commit and sessions first. Under **This device → Preview changes**, review all tracked changes and select individual untracked files. Ignored files are excluded. Confirming shares one snapshot. Later edits need a new preview. On the receiver, opt in while cloning into a new folder, optionally from the matched local checkout. Staged and unstaged edits are restored separately. Existing checkouts are never patched. Encoded snapshots are limited to 32 MiB and submodule changes are unsupported. Workspace catalogs and change snapshots use the configured sync recipient key. Check for sensitive data before sharing without encryption. Disabling sharing cannot erase published Git history.
+**Optional changes.** Sync the current commit and sessions first. Expand a local project and choose **Preview code changes**. Then review all tracked changes and select individual untracked files. Ignored files are excluded. Confirming shares one snapshot. Later edits need a new preview. On the receiver, opt in while cloning into a new folder, optionally from the matched local checkout. Staged and unstaged edits are restored separately. Existing checkouts are never patched. Encoded snapshots are limited to 32 MiB and submodule changes are unsupported. Workspace catalogs and change snapshots use the configured sync recipient key. Check for sensitive data before sharing without encryption. Disabling sharing cannot erase published Git history.
 
 **CLI.** Substitute real paths, device ID, preview plan ID and list token. Use either link or clone for a workspace. Repeat the same untracked selection when sharing.
 

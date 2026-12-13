@@ -1908,7 +1908,7 @@ it("toggles auto-sync controls without crashing or resetting state", async () =>
   await user.click(screen.getByRole("button", { name: "设置" }));
   await user.click(screen.getByRole("button", { name: "自动同步" }));
 
-  const enableSwitch = await screen.findByRole("switch");
+  const enableSwitch = await screen.findByRole("switch", { name: "启用逐文件自动增量同步" });
   expect(enableSwitch).toHaveProperty("checked", false);
   await user.click(enableSwitch);
   expect(enableSwitch).toHaveProperty("checked", true);
@@ -2243,6 +2243,116 @@ it("shows completed writes and incoming issues together in the sync result", asy
   expect(screen.getByText("无法写入同步历史：fixture")).toBeTruthy();
 });
 
+describe("conflict resolution on the sync page", () => {
+  const file = { device_id: "laptop", agent: "claude-code" as const, category: "configuration",
+    relative_path: "settings.json", reason: "File changed on both devices; local copy was preserved.", review_hash: "v1" };
+  const other = { ...file, agent: "codex" as const, relative_path: "config.toml" };
+  const missing = { ...other, relative_path: "old.toml", local_missing: true,
+    reason: "The local copy is missing. Choose whether to restore it from the remote copy." };
+
+  async function open(items: (typeof file | typeof other)[]) {
+    const user = userEvent.setup();
+    const current = await desktop.getAutoSyncConfig();
+    api.getAutoSyncConfig.mockResolvedValue({ ...current, config: {
+      ...current.config, enabled: true, transport: { kind: "folder", path: "/tmp/shared" },
+    } });
+    api.getAutoSyncStatus.mockResolvedValueOnce({ ...await desktop.getAutoSyncStatus(), configured: true, pending_conflicts: items });
+    api.getIncomingSync.mockResolvedValue({ devices: ["laptop"], items: [] });
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: "处理冲突（" + items.length + "）" }));
+    expect(screen.queryByText("没有待同步文件")).toBeNull();
+    return { user, modal: within(await screen.findByRole("dialog", { name: "处理冲突" })) };
+  }
+
+  it("keeps existing local files in one call and leaves deleted files for individual review", async () => {
+    api.resolveAutoSyncConflict.mockResolvedValue({ resolved: true, resolution: "keep_local", local_path: "", remaining_conflicts: [missing] });
+    const { user, modal } = await open([file, other, missing]);
+    await user.click(modal.getByRole("button", { name: "全部保留本机（2）" }));
+    expect(api.resolveAutoSyncConflict).toHaveBeenCalledTimes(1);
+    expect(api.resolveAutoSyncConflict).toHaveBeenCalledWith({ conflicts: [file, other], resolution: "keep_local" });
+    expect(await modal.findByRole("button", { name: "保持删除" })).toBeTruthy();
+    expect(modal.queryByText("settings.json")).toBeNull();
+    expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+  });
+
+  it("requires explicit replacement, shows the backup path and clears the resolved entry", async () => {
+    api.resolveAutoSyncConflict.mockResolvedValue({ resolved: true, resolution: "use_remote", local_path: "settings.json",
+      backup_path: "/tmp/saved/settings.json", remaining_conflicts: [] });
+    const { user, modal } = await open([file]);
+    await user.click(modal.getByRole("button", { name: "采用远端" }));
+    expect(modal.getByText(/设备 laptop/)).toBeTruthy();
+    expect(api.resolveAutoSyncConflict).not.toHaveBeenCalled();
+    await user.click(modal.getByRole("button", { name: "备份并替换" }));
+    expect(api.resolveAutoSyncConflict).toHaveBeenCalledWith({ conflicts: [file], resolution: "use_remote" });
+    await modal.findByText("/tmp/saved/settings.json");
+    await user.click(modal.getByRole("button", { name: "关闭" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "处理冲突（1）" })).toBeNull());
+  });
+
+  it("retains the list if the local file changed since discovery", async () => {
+    api.resolveAutoSyncConflict.mockRejectedValue(new Error("The conflict changed. Sync again before choosing a version."));
+    const { user, modal } = await open([file]);
+    await user.click(modal.getByRole("button", { name: "保留本机" }));
+    expect((await modal.findByRole("alert")).textContent).toContain("冲突状态已变化");
+    expect(modal.getByText("settings.json")).toBeTruthy();
+  });
+});
+
+it("keeps the sync navigation, destination, controls and expanded history when returning to overview", async () => {
+  const user = userEvent.setup();
+  const existing = await desktop.getAutoSyncConfig();
+  api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: {
+    ...existing.config, enabled: true,
+    transport: { kind: "git", repo_url: "https://example.invalid/fixture/sync.git", branch: "main", local_clone: "/tmp/mirror" },
+  } });
+  const run: AutoSyncHistoryEntry = {
+    timestamp: 1700000000, trigger: "manual", direction: "both", device_id: "fixture",
+    pushed_added: 0, pushed_updated: 0, pushed_removed: 0, pushed_unchanged: 0,
+    pulled_new: 0, pulled_updated: 0, pulled_skipped: 0, conflicts: [],
+  };
+  api.getAutoSyncHistory.mockResolvedValue({ pending_conflicts: [], history: [
+    run, { ...run, timestamp: run.timestamp - 60, conflicts: [{
+      device_id: "second", agent: "codex", category: "configuration", relative_path: "config.toml",
+      reason: "File changed on both devices; local copy was preserved.",
+    }] },
+  ] });
+  render(<DesktopApp />);
+  const nav = await screen.findByRole("navigation", { name: "设备同步" });
+  const controls = () => [
+    screen.getByRole("navigation", { name: "设备同步" }),
+    screen.getByText("fixture/sync · main"),
+    screen.getByRole("switch", { name: "后台自动同步" }),
+    screen.getByRole("button", { name: "同步设置" }),
+    screen.getByRole("button", { name: "立即同步" }),
+  ];
+  const original = controls();
+  const checks = api.getIncomingSync.mock.calls.length;
+  expect(api.getAutoSyncHistory).not.toHaveBeenCalled();
+  for (const [step, name] of ["同步记录", "同步概览", "同步记录"].entries()) {
+    const tab = within(nav).getByRole("button", { name });
+    await user.click(tab);
+    expect(tab.getAttribute("aria-current")).toBe("page");
+    expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    controls().forEach((element, i) => expect(element).toBe(original[i]));
+    if (name === "同步概览") {
+      expect(screen.queryByRole("region", { name: "同步记录" })).toBeNull();
+      continue;
+    }
+    const region = screen.getByRole("region", { name });
+    const history = within(region);
+    if (step === 0) {
+      await user.click(await history.findByRole("button", { name: "查看详情" }));
+      region.scrollTop = 96;
+    }
+    expect(history.getByText(/两台设备都修改了这个文件/)).toBeTruthy();
+    expect(history.getByText("当前没有需要接收或上传的变更")).toBeTruthy();
+  }
+  expect(screen.getByRole("region", { name: "同步记录" }).scrollTop).toBe(96);
+  expect(api.getAutoSyncHistory).toHaveBeenCalledTimes(1);
+  expect(api.getIncomingSync).toHaveBeenCalledTimes(checks);
+  expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+});
+
 it("opens cross-workspace pending files and sync history from the Sync workbench", async () => {
   const user = userEvent.setup();
   const existing = await desktop.getAutoSyncConfig();
@@ -2413,7 +2523,7 @@ it("starts workbench sync directly, keeps progress across tabs, and preserves co
   expect(backgroundOutcome.getByText(/Git fetch unavailable.*本轮已确认推送 1 个文件/)).toBeTruthy();
 });
 
-it("only reviews remote removals when the native sync requires approval", async () => {
+it("submits a removal plan only through the separate review action", async () => {
   const user = userEvent.setup();
   const config = await desktop.getAutoSyncConfig();
   api.getAutoSyncConfig.mockResolvedValue({ ...config, config: {
@@ -2424,19 +2534,19 @@ it("only reviews remote removals when the native sync requires approval", async 
     ...pending, configured: true, pending_removal: 1, plan_id: "removals-only",
     items: [{ key: "codex/guidance/AGENTS.md", agent: "codex", category: "guidance", relative_path: "AGENTS.md",
       bytes: 100, status: "pending_removal" }],
-  } : pending);
-  api.runWorkbenchSync.mockRejectedValueOnce("Review remote removals before syncing.")
-    .mockImplementation(() => new Promise<AutoSyncReport>(() => {}));
+  } : { ...pending, pending_removal: 1, items: [{ key: "codex/guidance/AGENTS.md", agent: "codex", category: "guidance",
+    relative_path: "AGENTS.md", bytes: 100, status: "pending_removal" }] });
+  api.runWorkbenchSync.mockImplementation(() => new Promise<AutoSyncReport>(() => {}));
 
   render(<DesktopApp />);
   await waitForExportReady();
   await user.click(screen.getByRole("button", { name: "同步" }));
-  await user.click(await screen.findByRole("button", { name: "立即同步" }));
+  await user.click(await screen.findByRole("button", { name: "核对移除项" }));
   const list = within(await screen.findByRole("list", { name: "待移除的远端文件" }));
   expect(list.getAllByText("AGENTS.md")).toHaveLength(2);
   expect(list.getByText("待从同步目标移除")).toBeTruthy();
   expect(api.getAutoSyncStatus).toHaveBeenCalledWith(false, true);
-  expect(api.runWorkbenchSync).toHaveBeenCalledTimes(1);
+  expect(api.runWorkbenchSync).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "确认移除并同步" }));
   expect(api.runWorkbenchSync).toHaveBeenLastCalledWith("removals-only", expect.any(String));
 });
@@ -2674,6 +2784,8 @@ it("surfaces incoming Claude files independently of local inventory and the firs
     { ...file, category: "configuration", relative_path: "settings.json" },
   ] });
   render(<DesktopApp />);
+  expect(screen.queryByRole("table", { name: "文件明细" })).toBeNull();
+  await user.click(await screen.findByRole("button", { name: "按应用查看" }));
   const incoming = await screen.findByRole("button", { name: "Claude Code · 63 个文件待接收" });
   expect(screen.queryByRole("tab", { name: "全局文件" })).toBeNull();
   expect(screen.getByRole("heading", { name: "有 65 项更改" })).toBeTruthy();
@@ -2703,20 +2815,122 @@ describe("Git workspace sync", () => {
   const project = { source: "/Users/example/Projects/demo", origin: "https://example.invalid/org/demo.git", branch: "feature", head: "a".repeat(40), sessions: 3 };
   const peer = { ...project, device: "source", token: "approved-version", matched: null, local_head: null, changes: 1024 };
   const listing = { enabled: true, remote: [peer], local: [project], legacy: [] };
-  async function open() {
-    const user = userEvent.setup();
-    const existing = await desktop.getAutoSyncConfig();
-    api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: {
-      ...existing.config, enabled: true, transport: { kind: "folder", path: "/tmp/shared" },
+  function setup(matched: string | null = null) {
+    api.inventory.mockResolvedValue({
+      sessions: ["sessions/demo.jsonl"], session_projects: [{ project: project.source, sessions: ["sessions/demo.jsonl"] }],
+      session_locations: { "sessions/demo.jsonl": { git_root: project.source, within_codex_home: false } },
+      skills: [], configuration: [], memories: [], artifacts: [], guidance: [],
+    });
+    api.getAutoSyncConfig.mockResolvedValue({ config_path: "/tmp/sync.toml", config: {
+      device_id: "receiver", enabled: true, agents: ["codex", "claude-code"], interval_minutes: 15, auto_merge: true,
+      transport: { kind: "git", repo_url: "https://example.invalid/team/sync.git", branch: "main", local_clone: "/tmp/cache" },
     } });
+    api.getIncomingSync.mockResolvedValue({ devices: [peer.device], projects: [
+      { ...peer, source: "/remote/demo", matched, local_head: matched ? "b".repeat(40) : null,
+        session_keys: ["codex/sessions/sessions/peer.jsonl"] },
+    ], items: [
+      { device_id: peer.device, agent: "codex", category: "sessions", relative_path: "sessions/peer.jsonl", bytes: 20, review: false },
+      { device_id: peer.device, agent: "codex", category: "guidance", relative_path: "AGENTS.md", bytes: 2, review: false },
+    ] });
+    api.getAutoSyncHistory.mockResolvedValue({ history: [], pending_conflicts: [] });
     render(<DesktopApp />);
-    await user.click(await screen.findByRole("button", { name: "Git 工作区" }));
-    const panel = within(await screen.findByRole("region", { name: "Git 工作区" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("button", { name: "Git 工作区" }).getAttribute("aria-current")).toBe("page");
-    await panel.findByText(project.origin);
+  }
+
+  async function open(matched: string | null = null, local = false) {
+    const user = userEvent.setup();
+    setup(matched);
+    const panel = within(await screen.findByRole("region", { name: "同步概览" }));
+    expect(screen.queryByRole("button", { name: "Git 工作区" })).toBeNull();
+    const row = await panel.findByRole("button", { name: local || matched ? /Projects\/demo/ : /remote\/demo/ });
+    expect(api.listSyncWorkspaces).not.toHaveBeenCalled();
+    await user.click(row);
+    if (!local) await panel.findByText(project.origin);
     return { user, panel };
   }
+
+  it("shows only changes for the chosen project or global environment and keeps sync unfiltered", async () => {
+    const { user, panel } = await open();
+    await user.click(panel.getByRole("button", { name: "查看待同步文件" }));
+    const detail = within(await screen.findByRole("dialog", { name: "demo" }));
+    expect(detail.getByText("peer.jsonl")).toBeTruthy();
+    expect(detail.queryByText("AGENTS.md")).toBeNull();
+    await user.keyboard("{Escape}");
+    await user.click(panel.getByRole("button", { name: /全局环境/ }));
+    await user.click(panel.getByRole("button", { name: "查看待同步文件" }));
+    const global = within(await screen.findByRole("dialog", { name: "全局环境" }));
+    expect(global.getByText("AGENTS.md")).toBeTruthy();
+    expect(global.queryByText("peer.jsonl")).toBeNull();
+    await user.keyboard("{Escape}");
+    expect(api.restoreSyncWorkspace).not.toHaveBeenCalled();
+    expect(api.listSyncWorkspaces).not.toHaveBeenCalled();
+    api.runWorkbenchSync.mockImplementationOnce(() => new Promise(() => {}));
+    await user.click(screen.getByRole("button", { name: "立即同步" }));
+    expect(api.runWorkbenchSync).toHaveBeenCalledWith(undefined, expect.any(String));
+  });
+
+  it("keeps the project filter, scroll and expanded details across sync tabs", async () => {
+    api.listSyncWorkspaces.mockResolvedValue(listing);
+    const { user, panel } = await open(null, true);
+    const region = () => screen.getByRole("region", { name: "同步概览" });
+    await panel.findByRole("button", { name: "预览代码改动" });
+    await user.type(panel.getByRole("textbox"), "demo");
+    region().scrollTop = 108;
+    await user.click(screen.getByRole("button", { name: "同步记录" }));
+    await user.click(screen.getByRole("button", { name: "同步概览" }));
+    expect(panel.getByRole("textbox")).toHaveProperty("value", "demo");
+    expect(panel.getByRole("button", { name: "预览代码改动" })).toBeTruthy();
+    expect(region().scrollTop).toBe(108);
+    expect(api.listSyncWorkspaces).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses discovery if a local project is reopened before the first response", async () => {
+    let finish!: () => void;
+    api.listSyncWorkspaces.mockImplementation(() => new Promise(resolve => { finish = () => resolve(listing); }));
+    const { user, panel } = await open(null, true);
+    const row = panel.getByRole("button", { name: /Projects\/demo/ });
+    await user.click(row);
+    await user.click(row);
+    expect(api.listSyncWorkspaces).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    expect(await panel.findByRole("button", { name: "预览代码改动" })).toBeTruthy();
+  });
+
+  it("collects unmatched projects without starting a clone", async () => {
+    const { user, panel } = await open();
+    await user.click(panel.getByRole("button", { name: /待关联项目/ }));
+    expect(panel.queryByRole("button", { name: /Projects\/demo/ })).toBeNull();
+    expect(panel.getByRole("button", { name: /remote\/demo/ })).toBeTruthy();
+    expect(api.restoreSyncWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("rechecks local details after sync without blanking the current list", async () => {
+    let finish!: () => void;
+    api.listSyncWorkspaces.mockResolvedValueOnce(listing).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ ...listing, local: [{ ...project, branch: "after-sync" }] });
+    }));
+    api.runWorkbenchSync.mockResolvedValueOnce({ timestamp: 2, direction: "both", device_id: "test-mac",
+      pushed_added: 0, pushed_updated: 0, pushed_removed: 0, pushed_unchanged: 0,
+      pulled_new: 0, pulled_updated: 0, pulled_skipped: 0, conflicts: [], hooks_ran: [] });
+    const { user, panel } = await open(null, true);
+    await panel.findByRole("button", { name: "预览代码改动" });
+    await user.click(screen.getByRole("button", { name: "立即同步" }));
+    await waitFor(() => expect(api.listSyncWorkspaces).toHaveBeenCalledTimes(2));
+    expect(panel.getByText(/feature ·/)).toBeTruthy();
+    await act(async () => finish());
+    expect(await panel.findByText(/after-sync/)).toBeTruthy();
+  });
+
+  it("discards previous project details when the destination changes", async () => {
+    const { user, panel } = await open();
+    const current = await desktop.getAutoSyncConfig();
+    api.getAutoSyncConfig.mockResolvedValue({ ...current, config: {
+      ...current.config, transport: { kind: "folder", path: "/tmp/new-target" },
+    } });
+    api.getIncomingSync.mockResolvedValue({ devices: [], items: [] });
+    await user.click(screen.getByRole("button", { name: "刷新同步状态" }));
+    await screen.findByText("new-target");
+    expect(panel.queryByText(project.origin)).toBeNull();
+  });
 
   it("backs out of workspace confirmation and clears the search before closing", async () => {
     api.listSyncWorkspaces.mockResolvedValue(listing);
@@ -2730,7 +2944,6 @@ describe("Git workspace sync", () => {
     await user.keyboard("{Escape}");
     expect(panel.getByRole("textbox")).toHaveProperty("value", "");
     expect(api.restoreSyncWorkspace).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "同步概览" }));
     expect(screen.queryByRole("region", { name: "Git 工作区" })).toBeNull();
     expect(screen.getByRole("heading", { name: "同步概览" })).toBeTruthy();
   });
@@ -2761,7 +2974,7 @@ describe("Git workspace sync", () => {
     api.runAutoSync.mockResolvedValue({ timestamp: 1, direction: "pull", device_id: "receiver", pushed_added: 0,
       pushed_updated: 0, pushed_removed: 0, pushed_unchanged: 0, pulled_new: 1, pulled_updated: 0,
       pulled_skipped: 0, conflicts: [], hooks_ran: [] });
-    const { user, panel } = await open();
+    const { user, panel } = await open(project.source);
     expect(panel.getByText(/本机提交与来源不同/)).toBeTruthy();
     await user.click(panel.getByRole("button", { name: "使用匹配仓库" }));
     await user.click(await screen.findByRole("button", { name: "确认关联" }));
@@ -2777,9 +2990,8 @@ describe("Git workspace sync", () => {
       head: project.head, bytes: 203, plan: include.length ? "new-plan" : "first-plan",
     }));
     api.shareWorkspaceChanges.mockResolvedValue({ bytes: 203 });
-    const { user, panel } = await open();
-    await user.click(panel.getByText("本机（1）"));
-    await user.click(panel.getByRole("button", { name: "预览改动" }));
+    const { user, panel } = await open(null, true);
+    await user.click(await panel.findByRole("button", { name: "预览代码改动" }));
     expect((await screen.findByRole("checkbox", { name: "private.txt" }))).toHaveProperty("checked", false);
     expect(screen.getByText(/未加密。/)).toBeTruthy();
     await user.click(screen.getByRole("checkbox", { name: "chosen.txt" }));
@@ -2823,6 +3035,7 @@ it("drills into a remote category, searches beyond the first page and keeps loca
     agent: "claude-code", category: "memories", device_id: "studio", bytes: 10, relative_path: `notes/topic-${i}.md`, review: false,
   })) });
   render(<DesktopApp />);
+  await user.click(await screen.findByRole("button", { name: "按应用查看" }));
   await user.click(await screen.findByRole("button", { name: "Claude Code 的文件分类" }));
   await user.click(await screen.findByRole("button", { name: "待接收 · Claude Code · 记忆 65" }));
   const pending = within(await screen.findByRole("dialog", { name: "全部待同步" }));
@@ -2964,12 +3177,12 @@ it("starts the remote check before the local inventory completes and reuses fres
   ] });
   const user = userEvent.setup();
   render(<DesktopApp />);
-  await screen.findByRole("button", { name: "Codex · 1 个文件待接收" });
+  await screen.findByRole("button", { name: "待接收 1" });
   await act(async () => finish());
   const localChecks = api.getAutoSyncStatus.mock.calls.length;
   await user.click(screen.getByRole("button", { name: "导出" }));
   await user.click(screen.getByRole("button", { name: "同步" }));
-  await screen.findByRole("button", { name: "Codex · 1 个文件待接收" });
+  await screen.findByRole("button", { name: "待接收 1" });
   expect(api.getAutoSyncStatus).toHaveBeenCalledTimes(localChecks);
   expect(api.getIncomingSync).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole("button", { name: "刷新同步状态" }));
@@ -3047,7 +3260,7 @@ it("shows the completed provider while scanning, allows navigation and keeps row
   expect(screen.queryByText("正在扫描 Codex 文件…")).toBeNull();
 });
 
-it("checks removals before starting a sync and keeps the review separate from uploads", async () => {
+it("syncs additions in one click even with pending removals, and cancels review without deleting", async () => {
   const user = userEvent.setup();
   const existing = await desktop.getAutoSyncConfig();
   api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: { ...existing.config, enabled: true, transport: { kind: "folder", path: "/tmp/example" } } });
@@ -3058,14 +3271,20 @@ it("checks removals before starting a sync and keeps the review separate from up
     items: review ? [removal] : [removal, { ...removal, key: "new", status: "pending_new", relative_path: "new.md" }],
   }));
   render(<DesktopApp />);
-  const review = await screen.findByRole("button", { name: "核对移除项" });
+  api.runWorkbenchSync.mockResolvedValueOnce({ timestamp: 1, direction: "both", device_id: "test-mac",
+    pushed_added: 1, pushed_updated: 0, pushed_removed: 0, pushed_unchanged: 0, pending_removals: 1,
+    pulled_new: 0, pulled_updated: 0, pulled_skipped: 0, conflicts: [], hooks_ran: [] });
+  await screen.findByRole("button", { name: "核对移除项" });
+  expect(screen.getByRole("heading", { name: "有 1 项更改" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "待上传 1" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "待移除 1" })).toBeTruthy();
-  await user.click(review);
+  await user.click(screen.getByRole("button", { name: "立即同步" }));
+  await screen.findByText("同步完成");
+  expect(api.runWorkbenchSync).toHaveBeenCalledWith(undefined, expect.any(String));
+  expect(api.getAutoSyncStatus).not.toHaveBeenCalledWith(false, true);
+  await user.click(screen.getByRole("button", { name: "核对移除项" }));
   await screen.findByRole("button", { name: "确认移除并同步" });
-  expect(api.runWorkbenchSync).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "返回" }));
-  expect(api.runWorkbenchSync).not.toHaveBeenCalled();
+  expect(api.runWorkbenchSync).toHaveBeenCalledTimes(1);
 });
 
 it("uses one status as checks finish independently and keeps the last list during refresh", async () => {

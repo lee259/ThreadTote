@@ -189,6 +189,7 @@ export const scanStatus = style({
   fontSize: 12, color: theme.text.secondary, fontVariantNumeric: "tabular-nums",
 });
 export const titleLine = style({
+  minHeight: "var(--control-height)",
   display: "flex", alignItems: "center", flexWrap: "wrap", gap: "3px 12px",
 });
 

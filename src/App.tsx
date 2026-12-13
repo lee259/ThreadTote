@@ -54,7 +54,8 @@ function isEditing(target: EventTarget | null) {
 function focusListSearch() {
   const container = document.querySelector(".mantine-Modal-content[role=dialog]")
     ?? document.querySelector(".view-shell");
-  const input = container?.querySelector<HTMLInputElement>('[data-list-search], input[type="search"]');
+  const input = Array.from(container?.querySelectorAll<HTMLInputElement>('[data-list-search], input[type="search"]') ?? [])
+    .find(field => !field.closest("[hidden]"));
   input?.focus();
   input?.select();
 }

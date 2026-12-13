@@ -92,7 +92,7 @@ export const desktop: Desktop = {
   syncCleanup: (request, onProgress) => invoke("sync_cleanup", {
     request, progress: onProgress && new Channel(onProgress),
   }),
-  listSyncWorkspaces: search => invoke("sync_workspaces", { request: { action: "list", search } }),
+  listSyncWorkspaces: search => invoke("sync_workspaces", { request: search ? { action: "list", search } : { action: "local" } }),
   previewWorkspaceChanges: (root, include) => invoke("sync_workspaces", { request: { action: "preview", root, include } }),
   shareWorkspaceChanges: (root, include, plan) => invoke("sync_workspaces", { request: { action: "share", root, include, plan } }),
   restoreSyncWorkspace: request => invoke("sync_workspaces", { request }),
@@ -109,13 +109,7 @@ export const desktop: Desktop = {
   installCodexSyncHook: options => invoke<{ settings_path: string; installed: boolean }>("install_codex_sync_hook", options ?? {}),
   testAutoSyncConnection: config => invoke("test_auto_sync_connection", { config }),
   getAutoSyncHistory: limit => invoke("get_auto_sync_history", { limit }),
-  resolveAutoSyncConflict: options => invoke("resolve_auto_sync_conflict", {
-    deviceId: options.device_id,
-    agent: options.agent,
-    category: options.category,
-    relativePath: options.relative_path,
-    resolution: options.resolution,
-  }),
+  resolveAutoSyncConflict: options => invoke("resolve_auto_sync_conflict", options),
   getAutoSyncScheduler: () => invoke("get_auto_sync_scheduler"),
   installAutoSyncScheduler: config => invoke("install_auto_sync_scheduler", { config }),
   uninstallAutoSyncScheduler: () => invoke("uninstall_auto_sync_scheduler"),

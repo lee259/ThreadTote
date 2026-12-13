@@ -10,14 +10,13 @@ import { desktop } from "../tauri/native";
 import type {
   AutoSyncConfig,
   AutoSyncConflict,
-  AutoSyncConflictResolution,
   AutoSyncProgress,
   AutoSyncSchedulerStatus,
   AutostartStatus,
   SyncSchedule,
 } from "../tauri/protocol";
 import { AutoSyncAdvanced } from "./AutoSyncAdvanced";
-import { AutoSyncExtras } from "./AutoSyncExtras";
+import { ConflictActions } from "../sync/ConflictActions";
 import * as styles from "./SettingsModal.css";
 
 function resolveSchedule(config: AutoSyncConfig): SyncSchedule {
@@ -386,30 +385,6 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
     }
   }
 
-  async function resolveConflict(conflict: AutoSyncConflict, resolution: AutoSyncConflictResolution) {
-    setBusy(true);
-    setStatus(undefined);
-    try {
-      const res = await desktop.resolveAutoSyncConflict({
-        device_id: conflict.device_id,
-        agent: conflict.agent,
-        category: conflict.category,
-        relative_path: conflict.relative_path,
-        resolution,
-      });
-      setPendingConflicts(res.remaining_conflicts);
-      setStatus({
-        text: resolution === "use_remote"
-          ? t(res.backup_path ? "Applied remote copy for {0} (local copy backed up)." : "Restored remote copy for {0}.", conflict.relative_path)
-          : t(conflict.local_missing ? "Kept {0} deleted on this device." : "Kept local copy for {0}.", conflict.relative_path),
-      });
-    } catch (error) {
-      setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function installClaudeHook() {
     setBusy(true);
     setStatus(undefined);
@@ -583,6 +558,20 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
           onChange={event => setEnableBackground(event.currentTarget.checked)}
           label={t("Also enable background auto-sync & launch at login")} />
       </div> : <>
+        <div className={styles.card}>
+          <div className={styles.settingRow}>
+            <div className={styles.settingCopy}>
+              <span className={styles.label}>{t("Project associations")}</span>
+              <span className={styles.desc}>{t("Share Git remotes, branches, commits and workspace paths on the next sync")}</span>
+            </div>
+            <Switch size="xs" aria-label={t("Project associations")} disabled={controlsDisabled}
+              checked={config.share_workspaces ?? transportKind === "git"}
+              onChange={event => {
+                const share = event.currentTarget.checked;
+                updateConfig(prev => ({ ...prev, share_workspaces: share }));
+              }} />
+          </div>
+        </div>
         {savedConfig && hasDestination && transportKind === "git" && JSON.stringify(savedConfig) === JSON.stringify(config) && (
           <div className={styles.card}>
             <div className={styles.settingRow}>
@@ -606,11 +595,16 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
               }} />}
           </div>
         )}
-        <AutoSyncExtras
-          disabled={controlsDisabled}
-          pendingConflicts={pendingConflicts}
-          onResolveConflict={(conflict, resolution) => void resolveConflict(conflict, resolution)}
-        />
+        {pendingConflicts.length > 0 && <div className={styles.card}>
+          <div className={styles.settingRow}>
+            <span className={styles.label}>{t("Resolve conflicts")}</span>
+            <ConflictActions disabled={controlsDisabled} conflicts={pendingConflicts} onResolved={remaining => {
+              setPendingConflicts(remaining);
+              if (savedConfig) onConfigSaved?.(savedConfig);
+              if (!remaining.length) setStatus({ text: t("All conflicts resolved.") });
+            }} />
+          </div>
+        </div>}
 
         <div className={styles.groupSection}>
           <h2 className={styles.groupTitle}>{t("Background & schedule")}</h2>

@@ -354,6 +354,7 @@ export interface AutoSyncConflict {
   relative_path: string;
   reason: string;
   local_missing?: boolean;
+  review_hash?: string;
 }
 
 export interface SyncPullIssue {
@@ -410,6 +411,8 @@ export interface SyncProject {
 }
 
 export interface PeerProject extends SyncProject {
+  session_keys?: string[];
+  memory_prefix?: string;
   device: string;
   token: string;
   matched: string | null;
@@ -456,6 +459,7 @@ export interface CleanupResult {
 }
 
 export interface IncomingStatus {
+  projects?: PeerProject[];
   stale_error?: string;
   duplicate_candidates?: number;
   cleanup_undo?: boolean;
@@ -473,6 +477,7 @@ export interface IncomingStatus {
 }
 
 export interface AutoSyncStatusSnapshot {
+  pending_conflicts?: AutoSyncConflict[];
   can_repair_cache?: boolean;
   configured: boolean;
   total: number;
@@ -628,10 +633,7 @@ export interface Desktop {
   testAutoSyncConnection(config?: AutoSyncConfig): Promise<AutoSyncConnectionTest>;
   getAutoSyncHistory(limit?: number): Promise<AutoSyncHistoryResponse>;
   resolveAutoSyncConflict(options: {
-    device_id: string;
-    agent: Agent;
-    category: string;
-    relative_path: string;
+    conflicts: AutoSyncConflict[];
     resolution: AutoSyncConflictResolution;
   }): Promise<AutoSyncConflictResolveResult>;
   getAutoSyncScheduler(): Promise<AutoSyncSchedulerStatus>;

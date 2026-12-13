@@ -450,6 +450,21 @@ pub(super) fn mappings(
     state: &LocalSyncState,
     locals: &mut Option<Vec<Project>>,
 ) -> Result<Bindings, String> {
+    map_projects(home, roots, device, index, config, state, locals, None)
+}
+
+// The overview already visits each peer and resolves checkout mappings.
+// Return the same verified associations without a second scan or Git fetch.
+pub(super) fn map_projects(
+    home: &Path,
+    roots: &Roots,
+    device: &str,
+    index: &DeviceIndex,
+    config: &AutoSyncConfig,
+    state: &LocalSyncState,
+    locals: &mut Option<Vec<Project>>,
+    mut summaries: Option<&mut Vec<Value>>,
+) -> Result<Bindings, String> {
     let mut values = paths::build_path_mappings(config, index.home_dir.as_deref(), home);
     let mut targets = BTreeMap::new();
     let mut previous_paths = values.clone();
@@ -474,6 +489,15 @@ pub(super) fn mappings(
             let discovered = local(home, roots, config)?;
             repo = matching(home, index, &p, config, state, device, &discovered);
             *locals = Some(discovered);
+        }
+        if let Some(rows) = summaries.as_mut() {
+            let mut summary = peer_summary(config, device, index, &p, repo.as_ref());
+            summary["session_keys"] = json!(p.sessions);
+            summary["memory_prefix"] = json!(format!(
+                "projects/{}/memory/",
+                crate::agents::claude::project_key(&p.source)
+            ));
+            rows.push(summary);
         }
         if let Some(repo) = repo {
             if let Some(old) = p
@@ -521,6 +545,9 @@ pub enum Request {
         #[cfg_attr(feature = "cli", arg(long))]
         search: Option<PathBuf>,
     },
+    /// Read only repositories tied to local sessions, without a remote check.
+    #[cfg_attr(feature = "cli", command(skip))]
+    Local,
     /// Preview tracked modifications and explicitly selected untracked paths.
     Preview {
         root: PathBuf,
@@ -568,14 +595,24 @@ fn token(config: &AutoSyncConfig, device: &str, p: &Project, index: &DeviceIndex
     )
 }
 
-fn list(
-    home: &Path,
-    roots: &Roots,
+fn peer_summary(
     config: &AutoSyncConfig,
-    search: Option<PathBuf>,
-) -> Result<Value, String> {
-    let mut locals = local(home, roots, config)?;
-    let mine: Vec<_> = locals
+    device: &str,
+    index: &DeviceIndex,
+    project: &Project,
+    found: Option<&Project>,
+) -> Value {
+    json!({
+        "device": device, "token": token(config, device, project, index),
+        "source": project.source, "origin": project.origin, "branch": project.branch, "head": project.head,
+        "sessions": project.sessions.len(), "matched": found.map(|p| &p.source),
+        "local_head": found.map(|p| &p.head),
+        "changes": index.changes.get(&project.version()).map(|c| c.bytes),
+    })
+}
+
+fn local_summaries(locals: &[Project]) -> Vec<Value> {
+    locals
         .iter()
         .filter(|p| !p.sessions.is_empty())
         .map(|p| {
@@ -584,7 +621,17 @@ fn list(
                 "head": p.head, "sessions": p.sessions.len()
             })
         })
-        .collect();
+        .collect()
+}
+
+fn list(
+    home: &Path,
+    roots: &Roots,
+    config: &AutoSyncConfig,
+    search: Option<PathBuf>,
+) -> Result<Value, String> {
+    let mut locals = local(home, roots, config)?;
+    let mine = local_summaries(&locals);
     if let Some(dir) = search {
         if !dir.is_dir() {
             return Err("Choose an existing projects folder.".into());
@@ -600,14 +647,13 @@ fn list(
         }
         for project in projects(&index, config)? {
             let found = matching(home, &index, &project, config, &state, &device, &locals);
-            let changes = index.changes.get(&project.version());
-            remote.push(json!({
-                "device":device,"token":token(config,&device,&project,&index),
-                "source":project.source,"origin":project.origin,"branch":project.branch,"head":project.head,
-                "sessions":project.sessions.len(),"matched":found.as_ref().map(|p|&p.source),
-                "local_head":found.as_ref().map(|p|&p.head),
-                "changes":changes.map(|c|c.bytes),
-            }));
+            remote.push(peer_summary(
+                config,
+                &device,
+                &index,
+                &project,
+                found.as_ref(),
+            ));
         }
         Ok(())
     });
@@ -634,6 +680,15 @@ pub fn execute(
             return Ok(json!({"enabled":enabled}));
         }
         Request::List { search } => return list(home, roots, config, search),
+        Request::Local => {
+            let files =
+                super::collect_local_files(roots, &config.agents, &DeviceIndex::default(), None)?;
+            let projects = discover(&files, &AtomicBool::new(false))?;
+            return Ok(json!({
+                "enabled": config.shares_workspaces(), "local": local_summaries(&projects),
+                "remote": [], "legacy": []
+            }));
+        }
         Request::Preview { root, include } => {
             return changes::publish(home, config, &root, &include, None)
         }

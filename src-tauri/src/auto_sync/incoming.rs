@@ -11,6 +11,8 @@ pub struct IncomingStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale_error: Option<String>,
     pub devices: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<serde_json::Value>,
     pub duplicate_candidates: usize,
     pub cleanup_undo: bool,
     pub storage_undo: bool,
@@ -76,8 +78,16 @@ fn inspect(
                        index: DeviceIndex,
                        aliases: &std::collections::BTreeMap<String, super::dedup::Alias>|
      -> Result<(), String> {
-        let bindings =
-            workspaces::mappings(home, roots, &device, &index, config, &state, &mut locals)?;
+        let bindings = workspaces::map_projects(
+            home,
+            roots,
+            &device,
+            &index,
+            config,
+            &state,
+            &mut locals,
+            (check != Check::Fresh).then_some(&mut result.projects),
+        )?;
         for (key, file) in index.files {
             if !config.agents.contains(&file.agent) {
                 continue;

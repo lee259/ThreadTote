@@ -6,13 +6,13 @@ import { WorkbenchTask } from "../shared/WorkbenchTask";
 import { RemoteSyncProgress } from "../sync/RemoteSyncProgress";
 import { WorkbenchFooter, WorkbenchLayout, WorkbenchRoute } from "../shared/Workbench";
 import { ActionIcon, Button, Checkbox, CloseButton, Switch, TextInput, VisuallyHidden } from "@mantine/core";
-import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefCallback, useCallback, useMemo, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { agentLogos, agentName } from "../shared/agents";
 import { pill } from "../shared/appearance.css";
 import { formatSize, pathName } from "../shared/format";
 import {
-  IconHistory, IconArrowRight, IconBot, IconBrain, IconCheck, IconCommand, IconFileText, IconFolder, IconGitBranch, IconLock, IconMessage,
+  IconHistory, IconArrowRight, IconBot, IconBrain, IconCheck, IconCommand, IconFileText, IconFolder, IconLock, IconMessage,
   IconPaperclip, IconPlug, IconPuzzle, IconRefresh, IconSearch, IconSettings, IconShieldCheck, IconSliders, IconSparkles, IconSync, IconWebhook,
 } from "../shared/icons";
 import type { Agent, AutoSyncItemStatus, AutoSyncStatusItem, AutoSyncProgress, AutoSyncReport, Dependency } from "../tauri/protocol";
@@ -69,7 +69,6 @@ const CATEGORY_ICONS: Record<Exclude<CategoryKey, "sessions">, typeof IconFolder
 const syncPages = [
   { id: "overview", label: "Sync overview", Icon: IconSync },
   { id: "files", label: "Local files", Icon: IconFolder },
-  { id: "projects", label: "Git workspaces", Icon: IconGitBranch },
   { id: "history", label: "Sync history", Icon: IconHistory },
 ] as const;
 export type SyncPage = typeof syncPages[number]["id"];
@@ -77,10 +76,11 @@ export type SyncPage = typeof syncPages[number]["id"];
 export interface WorkspaceSyncMode {
   repairable?: boolean;
   checkLabel?: string;
-  reviewRemovals?: boolean;
   localByAgent?: Partial<Record<Agent, number>>;
   page: SyncPage;
-  content: ReactNode;
+  overview: ReactNode;
+  history: ReactNode;
+  overviewScroll: RefCallback<HTMLElement>;
   onNavigate: (page: SyncPage) => void;
   deviceLabel: string;
   destinationLabel: string;
@@ -150,7 +150,11 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
     if (element) element.scrollTop = scopeScroll.current;
   }, [scopeScroll]);
 
-  const { workspaces, unlinked, globalByCategory } = useMemo(() => buildScopeGroups(agentScopes), [agentScopes]);
+  // Only the file browser needs to group the full inventory.
+  const browsing = !syncMode || (syncMode.page === "files" && !isSyncPreview);
+  const { workspaces, unlinked, globalByCategory } = useMemo(
+    () => buildScopeGroups(browsing ? agentScopes : []), [browsing, agentScopes],
+  );
   const term = query.trim().toLowerCase();
   const terms = term ? term.split(/\s+/) : [];
   const active = (agent: Agent) => includedAgents.includes(agent);
@@ -248,7 +252,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   }
 
   const activeTab = section;
-  const panel = !isSyncPreview && syncPages.find(item => item.id !== "files" && item.id === syncMode?.page);
+  const panel = browsing || isSyncPreview ? undefined : syncPages.find(item => item.id === syncMode?.page);
   const firstScan = scanning && !agentScopes.some(scope => scope.inventory && scope.count > 0);
   const scanningScopes = agentScopes.filter(scope => scope.scanning);
   const checkingAgent = scanningScopes.length === 1 ? scanningScopes[0]?.agent : undefined;
@@ -630,9 +634,13 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                     )}
                   </>
                 ))}
+                {panel?.id === "overview" && <ActionIcon variant="subtle" color="gray" data-refresh-list
+                  aria-label={t("Refresh sync status")} title={t("Refresh sync status")}
+                  disabled={disabled || effectiveSyncing || Boolean(checkLabel) || syncMode?.previewing}
+                  onClick={onScan}><IconRefresh size={15} /></ActionIcon>}
                 {syncMode && !isSyncPreview && syncMode.destinationWebUrl && syncMode.onOpenRepo && (
                   <Button variant="subtle" onClick={syncMode.onOpenRepo}>
-                    {t("Open repo ↗")}
+                    {t("Open sync repository ↗")}
                   </Button>
                 )}
                 {!showingOptions && !panel && !isSyncPreview && searchControl}
@@ -737,8 +745,15 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                 tone="warning" />
                 : syncMode?.result ?? task}
 
-          {panel ? <section key={panel.id} aria-label={t(panel.label)} className={styles.syncPanel}
-            data-overview={panel.id === "overview" || undefined}>{syncMode?.content}</section> : isSyncPreview ? (
+          {/* Preserve the overview and history scroll positions and expanded rows.
+              The workspace browser owns its cache and restores its own scroll position. */}
+          {panel && syncMode ? syncPages.map(({ id, label }) => {
+            if (id === "files" || !syncMode[id]) return null;
+            return <section key={id} data-panel={id} ref={id === "overview" ? syncMode.overviewScroll : undefined}
+              hidden={panel.id !== id} aria-label={t(label)} className={styles.syncPanel}>
+              {syncMode[id]}
+            </section>;
+          }) : isSyncPreview ? (
             <div className={styles.mainScroll}>
               <SyncPreviewFiles items={syncMode?.previewItems ?? []} disabled={disabled} onPreview={onPreviewItem} />
             </div>

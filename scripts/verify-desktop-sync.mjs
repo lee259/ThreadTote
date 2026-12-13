@@ -181,8 +181,12 @@ export async function verifyInstalledSync({ call, evaluate, waitFor }, root) {
   assert.equal(projects[0].origin, "https://example.invalid/demo/fixture.git");
   assert.equal(projects[0].head, git(root, "-C", "workspace", "rev-parse", "HEAD"));
   assert.equal(manifest.changes, undefined, "Normal sync must not include uncommitted changes");
-  await click("Git workspaces");
-  await waitForText("This device (1)", 'section[aria-label="Git workspaces"]');
+  const projectLabel = await waitFor("a local project in the overview", () =>
+    evaluate(() => document.querySelector('[data-project="workspace"]')?.textContent.trim()));
+  await click(projectLabel);
+  await waitForText("Preview code changes", 'section[aria-label="Sync overview"]');
+  assert.equal(await evaluate(() => [...document.querySelectorAll('nav[aria-label="Device sync"] button')]
+    .some(button => button.textContent.trim() === "Git workspaces")), false);
   assert.equal(await evaluate(dialog => document.querySelectorAll(dialog).length, dialog), 0);
 
   await click("Sync history");
@@ -192,5 +196,20 @@ export async function verifyInstalledSync({ call, evaluate, waitFor }, root) {
       return labels.some(label => label.textContent === "Sent 24 new, 1 updated, 0 removed · Received 0 new, 0 updated"
         && label.parentElement.innerText.includes("Manual sync"));
     }, 'section[aria-label="Sync history"]'));
+  function measureSyncFrame(page) {
+    const nav = document.querySelector('nav[aria-label="Device sync"]');
+    if (nav?.querySelector('[aria-current="page"]')?.textContent.trim() !== page) return null;
+    const elements = [nav, document.querySelector(".view-shell dl"), document.querySelector(".stage-footer"),
+      document.querySelector('.stage-footer [aria-label="Sync settings"]')];
+    if (elements.some(item => !item?.getClientRects().length)) return null;
+    return elements.map(item => {
+      const { x, y, width, height } = item.getBoundingClientRect();
+      return [x, y, width, height];
+    });
+  }
+  const historyFrame = await waitFor("the sync history frame", () => evaluate(measureSyncFrame, "Sync history"));
+  await click("Sync overview");
+  const overviewFrame = await waitFor("the sync overview frame", () => evaluate(measureSyncFrame, "Sync overview"));
+  assert.deepEqual(overviewFrame, historyFrame, "Sync navigation, device row or footer moved between views");
   console.log("Installed sync: preview returned to the original row, only changed files reached Git, and history showed Manual sync");
 }

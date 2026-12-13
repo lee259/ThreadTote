@@ -19,7 +19,10 @@ export function SyncHistoryList({ entries }: { entries: AutoSyncHistoryEntry[] }
     <div className={styles.card}>
       {entries.map((entry, index) => {
         const when = new Date(entry.timestamp * 1000);
-        const summary = t(
+        const unchanged = !entry.pushed_added && !entry.pushed_updated && !entry.pushed_removed
+          && !entry.pulled_new && !entry.pulled_updated && !entry.pulled_recovered
+          && !entry.error && !entry.conflicts.length && !entry.pull_issues?.length && !entry.pending_removals;
+        const summary = unchanged ? t("No changes to send or receive") : t(
           "Sent {0} new, {1} updated, {2} removed · Received {3} new, {4} updated",
           entry.pushed_added,
           entry.pushed_updated,

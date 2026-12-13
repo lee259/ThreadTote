@@ -1,3 +1,4 @@
+import { fileId, type FileGroup } from "./projectGroups";
 import { Button, CloseButton, Group, NativeSelect, Stack, Text, TextInput } from "@mantine/core";
 import { ScanStatus } from "../shared/ScanStatus";
 import { DesktopModal } from "../shared/DesktopModal";
@@ -48,12 +49,14 @@ export function HistoryContent() {
 }
 
 export type PendingView = {
+  group?: FileGroup;
   agent: Agent | "all";
   direction: "all" | "incoming" | "local" | "removals";
   category?: string;
 };
 
-export function SyncActivity({ view, onViewChange, items, incoming = [], remoteUnknown, cached, excluded, scopes, disabled, readPreview }: {
+export function SyncActivity({ hasConflicts, view, onViewChange, items, incoming = [], remoteUnknown, cached, excluded, scopes, disabled, readPreview }: {
+  hasConflicts?: boolean;
   view?: PendingView;
   onViewChange: (view?: PendingView) => void;
   items?: AutoSyncStatusItem[];
@@ -106,8 +109,9 @@ export function SyncActivity({ view, onViewChange, items, incoming = [], remoteU
     const text = [item.relative_path, item.device_id, info?.title, info?.workspace].join(" ").toLowerCase();
     return terms.every(term => text.includes(term));
   };
-  const remote = incoming.filter(matchesAgent);
-  const outbound = (items ?? []).filter(matchesAgent);
+  const inGroup = (file: IncomingStatus["items"][number] | AutoSyncStatusItem) => !view?.group || view.group.keys.has(fileId(file));
+  const remote = incoming.filter(item => inGroup(item) && matchesAgent(item));
+  const outbound = (items ?? []).filter(item => inGroup(item) && matchesAgent(item));
   const removals = outbound.filter(item => item.status === "pending_removal");
   const local = direction === "removals" ? removals : direction === "local"
     ? outbound.filter(item => item.status !== "pending_removal") : outbound;
@@ -154,7 +158,7 @@ export function SyncActivity({ view, onViewChange, items, incoming = [], remoteU
           <Button variant="light" className={styles.pending} onClick={() => onViewChange({ agent: "all", direction: "all" })}>
             {hasRemovals ? t("View full list") : t(cached ? "{0} pending · cached" : remoteUnknown ? "{0} local pending" : "{0} pending sync", count)}
           </Button>
-        ) : remoteUnknown || cached ? null : <Text size="xs" c="dimmed">{t("No files pending sync.")}</Text>)}
+        ) : remoteUnknown || cached || hasConflicts ? null : <Text size="xs" c="dimmed">{t("No files pending sync.")}</Text>)}
         {excluded > 0 && <Text size="xs" c="dimmed">{t("{0} exceed the sync size limit", excluded)}</Text>}
       </Group>
       <DesktopModal opened={opened} closeOnEscape={!query && !showingPreview}
@@ -172,7 +176,7 @@ export function SyncActivity({ view, onViewChange, items, incoming = [], remoteU
         setQuery("");
         setLimit(50);
       }} size="xl"
-        title={t(showingPreview ? "Content preview" : "All pending sync items")}
+        title={showingPreview ? t("Content preview") : view?.group?.title ?? t("All pending sync items")}
         closeButtonProps={{ "aria-label": t("Close") }}
         classNames={{
           content: `${previewStyles.modalContent} ${styles.pendingContent}`,
@@ -193,24 +197,24 @@ export function SyncActivity({ view, onViewChange, items, incoming = [], remoteU
                 data={[{ value: "all", label: t("All agents") }, ...(["codex", "claude-code"] as const).map(id => ({
                   value: id, label: agentName(id),
                 }))]} onChange={event => {
-                  onViewChange({ direction, agent: event.currentTarget.value as PendingView["agent"] });
+                  onViewChange({ group: view.group, direction, agent: event.currentTarget.value as PendingView["agent"] });
                   resetList();
                 }} />
               <Button variant="subtle" disabled={!filtered} onClick={() => {
-                onViewChange({ agent: "all", direction: "all" });
+                onViewChange({ group: view.group, agent: "all", direction: "all" });
                 clearQuery();
               }}>{t("Reset filters")}</Button>
             </Group>
             <Group gap={4}>
               {(["all", "incoming", "local"] as const).map(id =>
                 <Button key={id} aria-pressed={direction === id} variant={direction === id ? "light" : "subtle"}
-                  onClick={() => { onViewChange({ agent, direction: id }); resetList(); }}>
+                  onClick={() => { onViewChange({ group: view.group, agent, direction: id }); resetList(); }}>
                   {id === "incoming" ? t("{0} incoming", remoteUnknown ? "—" : remote.length) : id === "local" ? t("Local pending {0}", outbound.length - removals.length)
                     : t("All {0}", remote.length + outbound.length)}
                 </Button>)}
               {(removals.length > 0 || direction === "removals") && <Button aria-pressed={direction === "removals"}
                 variant={direction === "removals" ? "light" : "subtle"} onClick={() => {
-                  onViewChange({ agent, direction: "removals" }); resetList();
+                  onViewChange({ group: view.group, agent, direction: "removals" }); resetList();
                 }}>{t("Removals {0}", removals.length)}</Button>}
             </Group>
             <Group gap={4} aria-label={t("All categories")} role="group">

@@ -44,19 +44,19 @@ The [theme contract](src/shared/theme.css.ts) gives typed styles access to that 
 - Search and refresh operate on the current view. A dialog owns its keyboard input. Escape clears a filter before leaving a preview, then returns to its list and restores focus. Only close the topmost dialog.
 - Keep feedback below the global header. Show failures within the dialog that initiated the action.
 
-- Sidebar destinations switch the main pane in place and expose one current page. Keep Git workspaces and sync history in that pane. Open a dialog for an individual confirmation, focused preview or settings. Keep brief task details in a popover. Native file and folder pickers open only for a selection.
+- Sidebar destinations switch the main pane in place and expose one current page. Keep projects and their repository actions on the sync overview. Open sync history in the same pane. Open a dialog for an individual confirmation, focused preview or settings. Keep brief task details in a popover. Native file and folder pickers open only for a selection.
 - Sync and Export edit the same destination in Settings → Auto-sync. Saving settings alone never starts a transfer. Keep the selected-file push action explicit and separate from a full sync.
 - Use the shared route card and file picker for both import flows. Show a remembered update destination before the user chooses a bundle.
 - Use the shared 30 px control height in lists, toolbars, settings and dialogs. All workbench footer buttons use 34 px. Use 13 px text, 6 px corners and an 8 px action gap. Leave Mantine Button and ActionIcon sizes unset. Navigation rows and the Settings icon share the standard control height.
 
 ## Shared migration workbench
 
-Mount the brand, update indicator, mode navigation and settings once in the app header. Keep their position stable across views. Use a centered single column for daily sync, workspace management, history, removal review and import. Reserve sidebars for local browsing and export selection or preview. Share the same sync actions across overview and detail footers. Keep the header focused on the current view and its controls. Place task progress and results near the top of the main pane. Keep the source and destination visible where the workflow has resolved them. Reuse the existing file selection, grouping, and detail controls where their behavior matches the task.
+Mount the brand, update indicator, mode navigation and settings once in the app header. Keep their position stable across views. Use a centered single column for daily sync, project details, history, removal review and import. Reserve sidebars for local browsing and export selection or preview. Share the same sync actions across overview and detail footers. Keep the header focused on the current view and its controls. Place task progress and results near the top of the main pane. Keep the source and destination visible where the workflow has resolved them. Reuse the existing file selection, grouping, and detail controls where their behavior matches the task.
 
 | Phase | Interaction |
 | --- | --- |
 | Prepare | Show the current scope and prerequisites. Import starts with a bundle, Export with local selection, and Sync with a configured destination. |
-| Preview | Show the scope before writing. Import and Export use the validated migration plan. Manual Sync starts directly for additions and updates. If the operation would remove files from the sync destination, show those removals and require confirmation. Check for changes from other devices during execution. |
+| Preview | Show the scope before writing. Import and Export use the validated migration plan. Manual Sync starts directly for additions and updates. Defer remote removals until the user separately reviews and confirms the exact list. Check for changes from other devices during execution. |
 | Run | Show the active operation and provide cancellation when supported. Keep the same action area and allow navigation away while a migration task is running. The task continues and its status is available when the user returns. |
 | Result | Preserve the outcome in the workbench. Distinguish files written, items left pending, conflicts, and verification failures. |
 
@@ -68,13 +68,15 @@ File-level sync stores files over 64 MiB as verified parts, up to 256 MiB per so
 
 ## Daily sync
 
-- Lead with a single change count, then show incoming, outgoing, and (when present) pending removal counts. Expand each agent to show its file types. Click counts to open filtered lists. Open the full list below the agent rows. Show previous results as such and never represent an unknown count as zero.
+- Lead with the count of transfers and show incoming and outgoing counts. Keep removals outside that total. Collapse the app breakdown by default. Expand each agent to show its file types. Click counts to open filtered lists. Open the full list from the pending count in the fixed footer. Show previous results as such and never represent an unknown count as zero.
 - Use one status next to the title for local scanning and remote checks. Keep the previous list during refresh. Show elapsed time after three seconds. Allow navigation during discovery. Show the provider that is still scanning when the other finishes.
-- When removals are known, open a fresh removal review before starting a transfer. Require a second, explicit confirmation to remove files and sync.
+- Keep Sync now available even with pending removals. It sends and receives changes across enabled agents without removing remote copies. Review removals is a separate optional action. Revalidate its plan on confirmation.
+- Group changes by verified project identity, other sessions and global environment. Derive remote projects from the same manifest and path matches used for receiving files. Keep unmatched projects visible after file sync, with explicit link or clone actions. Expand a project to load local repository details on demand. Keep search, scroll and cached results scoped to the destination. Keep confirmations and write plans separate from the list.
+- Show pending conflicts directly on Sync and share one resolution dialog with Settings. Keep local copies in bulk only for files that exist. Require individual confirmation before replacing or restoring a file. Historical conflicts are read-only.
 - Keep storage management in Settings → Auto-sync. Keep Git storage upgrades distinct from duplicate cleanup. Show the branch, verified source size and per-device counts. Require explicit confirmation of client compatibility and expose undo until the next commit.
 - Show possible duplicate counts separately from pending transfers. Verify content on request and show both paths before confirmation. Filtering must never silently change which copies are removed. Show the undo deadline.
 - Separate local browsing from transfer actions. Workspace and global filters never limit a sync or hide items in a removal confirmation.
-- Link to Git workspaces below the agent rows and history in the footer. Keep both available alongside local files and the overview in the secondary navigation. Use one settings form for device sync setup and edits. Make changes to login and hooks explicit.
+- Keep the secondary navigation mounted across Sync overview, Local files and Sync history. Share the same device and destination row, status area and footer controls. Preserve scroll and expanded details when switching between history and overview. Only the removal confirmation replaces normal navigation. Use one settings form for device sync setup and edits. Make changes to login and hooks explicit.
 - Use **Update from bundle** under Import for an incremental restore. Use **Push selected files** in Export for the one-way action.
 
 ## Move out

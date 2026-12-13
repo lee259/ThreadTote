@@ -451,7 +451,10 @@ fn tests_connection_records_history_and_resolves_conflicts() {
     )
     .unwrap();
     assert!(resolved.resolved);
-    assert!(resolved.backup_path.is_some());
+    assert_eq!(
+        fs::read_to_string(resolved.backup_path.unwrap()).unwrap(),
+        "# From B\n"
+    );
     assert!(resolved.remaining_conflicts.is_empty());
     assert_eq!(
         fs::read_to_string(home_b.join(".codex/AGENTS.md")).unwrap(),
@@ -1215,7 +1218,7 @@ fn history_persists_the_sync_trigger_and_reads_legacy_entries() {
 }
 
 #[test]
-fn workbench_sync_only_requires_approval_for_remote_removals() {
+fn workbench_sync_transfers_changes_while_deferring_unapproved_removals() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     let sync = dir.path().join("sync");
@@ -1243,13 +1246,48 @@ fn workbench_sync_only_requires_approval_for_remote_removals() {
     assert_eq!(run(None).unwrap().pushed_updated, 1);
 
     fs::remove_file(&source).unwrap();
-    assert_eq!(run(None).unwrap_err(), SYNC_REMOVAL_REVIEW_REQUIRED);
+    let skill = home.join(".codex/skills/demo/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, "new skill").unwrap();
+    let peer = dir.path().join("peer");
+    let incoming = ".agents/skills/peer/SKILL.md";
+    fs::create_dir_all(peer.join(incoming).parent().unwrap()).unwrap();
+    fs::write(peer.join(incoming), "from peer").unwrap();
+    let peer_config = AutoSyncConfig {
+        device_id: "peer".into(),
+        ..config.clone()
+    };
+    run_auto_sync(&peer, Roots::new(&peer), &peer_config, SyncDirection::Push).unwrap();
+    let report = run(None).unwrap();
+    assert_eq!(report.pulled_new, 1);
+    assert_eq!(fs::read(home.join(incoming)).unwrap(), b"from peer");
+    assert_eq!(
+        (
+            report.pushed_added,
+            report.pending_removals,
+            report.pushed_removed
+        ),
+        (1, 1, 0)
+    );
+    assert_eq!(
+        fs::read(sync.join("devices/test/codex/skills/demo/SKILL.md")).unwrap(),
+        b"new skill"
+    );
+    assert_eq!(run(None).unwrap().pending_removals, 1);
     let remote = sync.join("devices/test/codex/guidance/AGENTS.md");
     assert_eq!(fs::read(&remote).unwrap(), b"updated");
     let review = preview_sync_removals(Roots::new(&home), &config).unwrap();
     assert_eq!(review.pending_removal, 1);
     assert_eq!(review.items[0].status, AutoSyncItemStatus::PendingRemoval);
-    assert_eq!(run(review.plan_id.as_deref()).unwrap().pushed_removed, 1);
+    fs::write(&source, "restored locally").unwrap();
+    assert_eq!(
+        run(review.plan_id.as_deref()).unwrap_err(),
+        STALE_SYNC_PREVIEW
+    );
+    assert_eq!(fs::read(&remote).unwrap(), b"updated");
+    fs::remove_file(&source).unwrap();
+    let fresh = preview_sync_removals(Roots::new(&home), &config).unwrap();
+    assert_eq!(run(fresh.plan_id.as_deref()).unwrap().pushed_removed, 1);
     assert!(!remote.exists());
 }
 
@@ -1723,4 +1761,140 @@ fn overview_reuses_manifests_but_rechecks_local_files() {
     fs::write(home.join(".codex/sessions/mac-0.jsonl"), b"fixture").unwrap();
     assert_eq!(inspect(), 3790);
     assert!(!default_clone_dir(&home).exists());
+}
+
+#[test]
+fn pending_conflicts_keep_local_in_one_batch_and_reject_stale_or_destructive_batches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("receiver");
+    let config = |id: &str| AutoSyncConfig {
+        enabled: true,
+        device_id: id.into(),
+        agents: vec![Agent::Codex],
+        transport: SyncTransport::Folder {
+            path: tmp.path().join("shared"),
+        },
+        ..AutoSyncConfig::default_for_home(&home)
+    };
+    let cfg = config("receiver");
+    let file = home.join(".codex/AGENTS.md");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "local").unwrap();
+    for device in ["sender-one", "sender-two"] {
+        let src = tmp.path().join(device);
+        fs::create_dir_all(src.join(".codex")).unwrap();
+        fs::write(src.join(".codex/AGENTS.md"), device).unwrap();
+        run_auto_sync(&src, Roots::new(&src), &config(device), SyncDirection::Push).unwrap();
+    }
+    let pull = || run_auto_sync(&home, Roots::new(&home), &cfg, SyncDirection::Pull).unwrap();
+    let resolve = |items: &[SyncConflict], choice| {
+        resolve_pending_conflicts(
+            &home,
+            Roots::new(&home),
+            &cfg,
+            items,
+            choice,
+            &AtomicBool::new(false),
+        )
+    };
+    let items = pull().conflicts;
+    assert_eq!(items.len(), 2);
+    assert_eq!(
+        inspect_auto_sync_status(&home, Roots::new(&home), &cfg)
+            .unwrap()
+            .pending_conflicts,
+        items
+    );
+    assert!(resolve(&items, ConflictResolution::UseRemote).is_err());
+    fs::write(&file, "newer local edit").unwrap();
+    assert!(resolve(&items[..1], ConflictResolution::UseRemote).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "newer local edit");
+    assert_eq!(pending_conflicts(&home).unwrap(), items);
+    let fresh = pull().conflicts;
+    assert!(resolve(&fresh, ConflictResolution::KeepLocal)
+        .unwrap()
+        .remaining_conflicts
+        .is_empty());
+    assert!(resolve(&fresh, ConflictResolution::KeepLocal).is_err());
+    assert!(pull().conflicts.is_empty());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "newer local edit");
+    fs::remove_file(&file).unwrap();
+    let missing = pull().conflicts;
+    assert_eq!(missing.len(), 2);
+    assert!(resolve(&missing, ConflictResolution::KeepLocal).is_err());
+    assert!(!file.exists());
+    let outcome = resolve(&missing[..1], ConflictResolution::UseRemote).unwrap();
+    assert!(outcome.backup_path.is_none());
+    assert_eq!(fs::read_to_string(&file).unwrap(), missing[0].device_id);
+}
+
+#[test]
+fn conflict_review_rejects_new_peer_content_and_preserves_the_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("receiver");
+    let sender = tmp.path().join("sender");
+    let cfg = AutoSyncConfig {
+        enabled: true,
+        device_id: "receiver".into(),
+        agents: vec![Agent::Codex],
+        transport: SyncTransport::Folder {
+            path: tmp.path().join("shared"),
+        },
+        ..AutoSyncConfig::default_for_home(&home)
+    };
+    let src = AutoSyncConfig {
+        device_id: "sender".into(),
+        ..cfg.clone()
+    };
+    let file = home.join(".codex/AGENTS.md");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::create_dir_all(sender.join(".codex")).unwrap();
+    fs::write(&file, "local before replacement").unwrap();
+    let publish = |text| {
+        fs::write(sender.join(".codex/AGENTS.md"), text).unwrap();
+        run_auto_sync(&sender, Roots::new(&sender), &src, SyncDirection::Push).unwrap();
+    };
+    let pull = || {
+        run_auto_sync(&home, Roots::new(&home), &cfg, SyncDirection::Pull)
+            .unwrap()
+            .conflicts
+    };
+    let apply = |items: &[SyncConflict]| {
+        resolve_pending_conflicts(
+            &home,
+            Roots::new(&home),
+            &cfg,
+            items,
+            ConflictResolution::UseRemote,
+            &AtomicBool::new(false),
+        )
+    };
+    publish("first");
+    let older = pull();
+    assert_eq!(older.len(), 1);
+    publish("a newer version from sender");
+    assert!(apply(&older).is_err());
+    assert_eq!(pending_conflicts(&home).unwrap(), older);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "local before replacement"
+    );
+    let current = pull();
+    assert!(apply(&older).is_err());
+    let result = apply(&current).unwrap();
+    assert_eq!(
+        fs::read_to_string(result.backup_path.unwrap()).unwrap(),
+        "local before replacement"
+    );
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "a newer version from sender"
+    );
+    assert!(pull().is_empty());
+    let mut legacy = serde_json::to_value(&older[0]).unwrap();
+    legacy.as_object_mut().unwrap().remove("review_hash");
+    assert!(serde_json::from_value::<SyncConflict>(legacy)
+        .unwrap()
+        .review_hash
+        .is_none());
 }

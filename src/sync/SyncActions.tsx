@@ -18,7 +18,7 @@ export function SyncActions({ mode, disabled }: { mode: WorkspaceSyncMode; disab
     <ActionIcon variant="subtle" color="gray" disabled={disabled || mode.previewing}
       aria-label={t("Sync settings")} title={t("Sync settings")} onClick={mode.onConfigure}><IconSliders /></ActionIcon>
     <Button disabled={disabled || mode.previewing} leftSection={<IconSync size={14} />} onClick={mode.onSyncNow}>
-      {t(mode.repairable ? "Repair and sync" : mode.reviewRemovals ? "Review removals" : "Sync now")}
+      {t(mode.repairable ? "Repair and sync" : "Sync now")}
     </Button>
   </>;
 }

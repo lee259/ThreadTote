@@ -670,6 +670,10 @@ export const reviewNote = style({
 
 export const syncPanel = style({
   flex: 1, minHeight: 0, overflowY: "auto", padding: "16px 20px",
-  selectors: { "&[data-overview]": { padding: 0, display: "flex", flexDirection: "column" } },
+  selectors: {
+    "&[hidden]": { display: "none" },
+    // Switching to the sidebar layout can change line wraps before React detaches the ref.
+    '&[data-panel="overview"]': { overflowAnchor: "none" },
+  },
   "@media": { [windowWidth.narrow]: { padding: "12px 16px" } },
 });

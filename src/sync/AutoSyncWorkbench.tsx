@@ -1,10 +1,12 @@
-import { DailySync } from "./DailySync";
+import { ConflictActions } from "./ConflictActions";
 import { agentName } from "../shared/agents";
 import { SyncOverview } from "./SyncOverview";
-import { WorkspaceSyncPanel } from "./WorkspaceSyncPanel";
+import { WorkspaceBrowser } from "./workspaceBrowser";
+import { SyncProjects } from "./SyncProjects";
 import { SyncPullIssues } from "./SyncPullIssues";
 import { GitSyncHelp } from "./GitSyncHelp";
 import { HistoryContent, SyncActivity, type PendingView } from "./SyncActivity";
+import { ScanStatus } from "../shared/ScanStatus";
 import { WorkbenchTask } from "../shared/WorkbenchTask";
 import { Button } from "@mantine/core";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -42,14 +44,6 @@ interface AutoSyncWorkbenchProps {
   onNotify?: (text: string, error?: boolean) => void;
 }
 
-const cachedSyncState: {
-  config: AutoSyncConfig | null;
-  snapshot: AutoSyncStatusSnapshot | null;
-} = {
-  config: null,
-  snapshot: null,
-};
-
 const fileStatusPriority: Record<AutoSyncItemStatus, number> = {
   synced: 0,
   pending_new: 1,
@@ -75,9 +69,9 @@ export function AutoSyncWorkbench({
   onOpenSyncSettings,
 }: AutoSyncWorkbenchProps) {
   const { t, errorText } = useLanguage();
-  const [config, setConfig] = useState<AutoSyncConfig | null>(cachedSyncState.config);
-  const [snapshot, setSnapshot] = useState<AutoSyncStatusSnapshot | null>(cachedSyncState.snapshot);
-  const [loadingConfig, setLoadingConfig] = useState(!cachedSyncState.config);
+  const [config, setConfig] = useState<AutoSyncConfig | null>(null);
+  const [snapshot, setSnapshot] = useState<AutoSyncStatusSnapshot | null>(null);
+  const [loadingConfig, setLoadingConfig] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const manualRun = useRef(false);
   const observedRun = useRef(false);
@@ -103,6 +97,14 @@ export function AutoSyncWorkbench({
   const [liveSyncedKeys, setLiveSyncedKeys] = useState<Set<string>>(() => new Set());
   const [savingBackground, setSavingBackground] = useState(false);
   const [page, setPage] = useState<SyncPage>("overview");
+  const workspaceKey = JSON.stringify([configVersion, config?.transport, config?.device_id, config?.agents, config?.path_mappings]);
+  const workspaceBrowser = useMemo(() => new WorkspaceBrowser(), [workspaceKey]);
+  const [workspaceRevision, setWorkspaceRevision] = useState(0);
+  const [historyOpened, setHistoryOpened] = useState(false);
+  function navigateSync(next: SyncPage) {
+    if (next === "history") setHistoryOpened(true);
+    setPage(next);
+  }
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "synced">("all");
   const [scopeEditor, setScopeEditor] = useState<ScopeEditorState>({
     filter: "all",
@@ -115,6 +117,10 @@ export function AutoSyncWorkbench({
   const { itemPreview, openItemPreview, loadMoreItemPreview, closeItemPreview } = useSyncItemPreview(onPreviewItem);
 
   async function refreshSyncStatus(mode: "refresh" | "resume" | "retry" | "completed" = "refresh") {
+    if (mode === "completed") {
+      workspaceBrowser.linked = false;
+      setWorkspaceRevision(value => value + 1);
+    }
     const request = ++snapshotRequest.current;
     try {
       const { config: next } = await desktop.getAutoSyncConfig();
@@ -126,17 +132,13 @@ export function AutoSyncWorkbench({
         setIncoming(undefined);
         setRemoteError(undefined);
       }
-      if (key !== JSON.stringify(cachedSyncState.config)) {
-        cachedSyncState.snapshot = null;
-        setSnapshot(null);
-      }
-      cachedSyncState.config = next;
+      if (key !== JSON.stringify(config)) setSnapshot(null);
       setConfig(next);
       setLoadingConfig(false);
 
       // Switching tabs should not re-hash a recently checked inventory.
       if (mode === "resume" && same && previous.at && !pendingCheck.current && !pendingLocal.current
-        && cachedSyncState.snapshot && !localError && Date.now() - previous.at < 30_000) return;
+        && snapshot && !localError && Date.now() - previous.at < 30_000) return;
 
       // Start both scans independently. A slow inventory must not delay the
       // network request, and a failed preview must not hide local changes.
@@ -148,11 +150,9 @@ export function AutoSyncWorkbench({
         pendingLocal.current = { key, promise };
         void promise.then(data => {
           if (request !== snapshotRequest.current) return;
-          cachedSyncState.snapshot = data;
           setSnapshot(data);
         }).catch(error => {
           if (request !== snapshotRequest.current) return;
-          cachedSyncState.snapshot = null;
           setSnapshot(null);
           setLocalError(error instanceof Error ? error.message : String(error));
         }).finally(() => {
@@ -273,6 +273,7 @@ export function AutoSyncWorkbench({
     setScopeEditor({ filter: "all", query: "", section: "workspaces" });
     setStatusFilter("all");
     setPage("overview");
+    setHistoryOpened(false);
   }, [configVersion]);
 
   const configured = Boolean(
@@ -343,7 +344,6 @@ export function AutoSyncWorkbench({
         return;
       }
       if (fresh.preview_config) {
-        cachedSyncState.config = fresh.preview_config;
         setConfig(fresh.preview_config);
       }
       setPreviewSnapshot(fresh);
@@ -398,7 +398,6 @@ export function AutoSyncWorkbench({
     setSyncing(true);
     setCancelling(false);
     setProgress({ stage: "connecting" });
-    let reviewRemovals = false;
     let cacheLocked = false;
     let completed = false;
     try {
@@ -410,10 +409,7 @@ export function AutoSyncWorkbench({
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
       cacheLocked = !!isCacheLocked(raw);
-      reviewRemovals = raw === "Review remote removals before syncing.";
-      if (!reviewRemovals) {
-        setOutcome({ kind: raw === "Sync cancelled." ? "cancelled" : "failed", message: raw });
-      }
+      setOutcome({ kind: raw === "Sync cancelled." ? "cancelled" : "failed", message: raw });
     } finally {
       manualRun.current = false;
       observedRun.current = false;
@@ -421,8 +417,7 @@ export function AutoSyncWorkbench({
       setSyncing(false);
       setCancelling(false);
       setProgress(null);
-      if (reviewRemovals) await prepareSyncPreview();
-      else if (!cacheLocked) await refreshSyncStatus(completed ? "completed" : "refresh");
+      if (!cacheLocked) await refreshSyncStatus(completed ? "completed" : "refresh");
     }
   }
 
@@ -435,7 +430,6 @@ export function AutoSyncWorkbench({
         enabled,
         keep_running_in_background: enabled ? true : config.keep_running_in_background,
       });
-      cachedSyncState.config = saved.config;
       setConfig(saved.config);
     } catch (err) {
       onNotify?.(errorText(err instanceof Error ? err.message : String(err)), true);
@@ -446,7 +440,13 @@ export function AutoSyncWorkbench({
 
   if (!active) return null;
 
-  if (!loadingConfig && !configured) {
+  if (!config && loadingConfig) {
+    return <section className="view-shell" aria-label={t("Auto-sync")}>
+      <div className={styles.setupShell}><ScanStatus label={t("Reading sync settings…")} /></div>
+    </section>;
+  }
+
+  if (!configured) {
     return (
       <section className="view-shell" aria-label={t("Auto-sync")}>
         <div className={styles.setupShell}>
@@ -468,7 +468,7 @@ export function AutoSyncWorkbench({
   const pending = syncing ? pendingItems.length : snapshotPending;
   const webUrl = config?.transport.kind === "git" ? gitWebUrl(config.transport.repo_url) : null;
   const report = outcome?.kind === "complete" ? outcome.report : undefined;
-  const conflicts = report?.conflicts ?? [];
+  const conflicts = report?.conflicts.length ? report.conflicts : snapshot?.pending_conflicts ?? [];
   const pullIssues = report?.pull_issues ?? [];
   const needsAttention = Boolean(report?.recording_error || pullIssues.length);
   const isFolder = config?.transport.kind === "folder";
@@ -487,26 +487,32 @@ export function AutoSyncWorkbench({
   const failureMessage = failure && errorText(failure);
   const summarize = (message?: string) => message && message.length > 96
     ? `${message.slice(0, 63)}…${message.slice(-30)}` : message;
+  const conflictAction = conflicts.length > 0 && <ConflictActions conflicts={conflicts}
+    disabled={disabled || syncing || repairing || previewing}
+    onResolved={(remaining, wroteFiles) => {
+      setOutcome(current => current?.kind === "complete"
+        ? { ...current, report: { ...current.report, conflicts: remaining } } : current);
+      setSnapshot(previous => previous && { ...previous, pending_conflicts: remaining });
+      if (!remaining.length) onNotify?.(t("All conflicts resolved."));
+      if (wroteFiles) onScan();
+      void refreshSyncStatus("completed");
+    }} />;
   const result = report ? <WorkbenchTask
     label={needsAttention ? t("Sync needs attention") : conflicts.length ? t("Sync completed with conflicts") : t("Sync complete")}
     tone={needsAttention || conflicts.length ? "warning" : "success"}
-    meta={[
+    meta={<>{[
       report.pushed_added + report.pushed_updated > 0 && t(isFolder ? "Written to sync folder: {0}" : "Pushed: {0}", report.pushed_added + report.pushed_updated),
+      page !== "overview" && report.pending_removals ? t("{0} remote removals pending confirmation.", report.pending_removals) : undefined,
       report.pushed_removed > 0 && t(isFolder ? "Removed from sync folder: {0}" : "Removed: {0}", report.pushed_removed),
       report.pulled_new + report.pulled_updated > 0 && t("Pulled: {0}", report.pulled_new + report.pulled_updated),
       report.pulled_recovered ? t("{0} receives recovered after interruption", report.pulled_recovered) : undefined,
-      conflicts.length > 0 && t("Conflicts: {0}", conflicts.length),
       pullIssues.length ? t("{0} incoming items need attention", pullIssues.length) : undefined,
       report.recording_error ? t("Sync records could not be saved") : undefined,
-    ].filter(Boolean).join(" · ")}
-    detail={(needsAttention || conflicts.length > 0 || report.backup_directory) ? <>
+    ].filter(Boolean).join(" · ")} {conflictAction}</>}
+    detail={(needsAttention || report.backup_directory) ? <>
       {report.recording_error?.split("\n").map(error => <div key={error}>{errorText(error)}</div>)}
       {pullIssues.length > 0 && <SyncPullIssues issues={pullIssues} />}
       {pullIssues.length > 0 && <div>{t("Check the sync destination, then run Sync now again.")}</div>}
-      {conflicts.map(item => <div key={JSON.stringify([item.device_id, item.agent, item.category, item.relative_path])}><code>{item.relative_path}</code> · {errorText(item.reason)}</div>)}
-      {conflicts.length > 0 && <Button variant="subtle" onClick={onOpenSyncSettings}>
-        {t("Review conflicts in Settings")}
-      </Button>}
       {report.backup_directory && <code>{report.backup_directory}</code>}
     </> : undefined}
   /> : outcome && outcome.kind !== "complete" ? <WorkbenchTask
@@ -558,32 +564,51 @@ export function AutoSyncWorkbench({
   }
   const localBusy = checkingLocal || scanning;
   const remaining = agentScopes.filter(scope => scope.scanning);
-  const checkLabel = repair || page === "projects" || page === "history" ? undefined
+  const checkLabel = repair || page === "history" ? undefined
     : loadingConfig ? t("Reading sync settings…")
     : localBusy && checkingRemote ? t("Checking local and remote files…")
     : checkingLocal ? t("Scanning local files…")
     : checkingRemote ? t("Checking other devices…")
     : scanning ? remaining.length === 1 ? t("Scanning {0} files…", agentName(remaining[0]!.agent)) : t("Scanning local files…") : undefined;
-  const reviewRemovals = Boolean(snapshot?.pending_removal) && !previewSnapshot && !repairable;
   const syncMode: WorkspaceSyncMode = {
     checkLabel,
-    reviewRemovals,
     localByAgent: snapshot ? localByAgent : undefined,
     deviceLabel: config?.device_id ?? "…",
     page,
-    content: page === "projects" ? <WorkspaceSyncPanel disabled={disabled || syncing || repairing}
-      onPull={() => { setPage("overview"); void runSyncNow(true); }}
-      onChanged={() => void refreshSyncStatus()} />
-      : page === "history" ? <HistoryContent key={snapshot?.last_sync_at} />
-      : <SyncOverview showEmpty={!localBusy && !checkingRemote && !syncing && !repairable && !failure && !needsAttention && !conflicts.length && !snapshot?.excluded_size}
-        lastSync={snapshot?.last_sync_at} onHistory={() => setPage("history")} agents={config?.agents ?? []} incoming={incoming} cached={cached} failed={Boolean(remoteError)} localFailed={Boolean(localError)}
-        local={snapshot ? pendingItems : undefined} onOpen={setPendingView} />,
-    onNavigate: setPage,
+    overviewScroll: workspaceBrowser.restoreScroll,
+    history: historyOpened && <HistoryContent key={snapshot?.last_sync_at} />,
+    overview: <>
+      <SyncOverview showEmpty={!localBusy && !checkingRemote && !syncing && !repairable && !failure && !needsAttention && !conflicts.length && !snapshot?.excluded_size}
+      onReview={() => void prepareSyncPreview()} reviewDisabled={disabled || syncing || repairing || previewing || repairable}
+      lastSync={snapshot?.last_sync_at} onHistory={() => navigateSync("history")} agents={config?.agents ?? []}
+      incoming={incoming} cached={cached} failed={Boolean(remoteError)} localFailed={Boolean(localError)}
+      local={snapshot ? pendingItems : undefined} onOpen={setPendingView} />
+      <SyncProjects key={workspaceKey} browser={workspaceBrowser} revision={workspaceRevision}
+        scopes={agentScopes} agents={config?.agents ?? []} items={snapshot?.items ?? []} incoming={incoming}
+        ready={!!snapshot && !!incoming && !cached && !remoteError && !localError && !syncing}
+        stale={cached || !!remoteError}
+        enabled={config?.share_workspaces ?? config?.transport.kind === "git"}
+        onConfigure={onOpenSyncSettings} onOpen={setPendingView}
+        onBrowse={group => {
+          scopeScroll.current = 0;
+          setStatusFilter("all");
+          setScopeEditor({ filter: "all", query: "", section: group.id === "global" ? "global" : "workspaces",
+            activeGroup: group.root ? `ws:${group.root}` : group.id === "other" ? "unlinked" : undefined });
+          setPage("files");
+        }}
+        disabled={disabled || syncing || repairing || previewing}
+        onPull={() => void runSyncNow(true)}
+        onChanged={() => {
+          setWorkspaceRevision(value => value + 1);
+          void refreshSyncStatus();
+        }} />
+    </>,
+    onNavigate: navigateSync,
     repairable,
     destinationLabel: config ? destinationLabel(config) : "…",
     destinationWebUrl: webUrl,
     backgroundEnabled: Boolean(config?.enabled),
-    activity: <SyncActivity view={pendingView} onViewChange={setPendingView} incoming={incoming?.items} cached={cached} remoteUnknown={!incoming} items={snapshot ? pendingItems : undefined} excluded={snapshot?.excluded_size ?? 0}
+    activity: <SyncActivity hasConflicts={conflicts.length > 0} view={pendingView} onViewChange={setPendingView} incoming={incoming?.items} cached={cached} remoteUnknown={!incoming} items={snapshot ? pendingItems : undefined} excluded={snapshot?.excluded_size ?? 0}
       scopes={agentScopes} disabled={disabled} readPreview={onPreviewItem} />,
     statusFilter,
     onStatusFilterChange: setStatusFilter,
@@ -595,12 +620,12 @@ export function AutoSyncWorkbench({
     previewPending: previewSnapshot?.pending_removal,
     previewItems: previewSnapshot?.items.filter(item => item.status === "pending_removal"),
     confirmedPushes,
-    result: <>{remoteTask}{localError && <WorkbenchTask label={t("Could not check local files")} tone="warning"
+    result: <>{!report && conflictAction && <WorkbenchTask label={t("Sync needs attention")} tone="warning" meta={conflictAction} />}
+      {remoteTask}{localError && <WorkbenchTask label={t("Could not check local files")} tone="warning"
       meta={<>{errorText(localError)} <Button variant="subtle" onClick={() => void refreshSyncStatus()}>{t("Retry")}</Button></>} />}{result}</>,
     onBackToSync: () => { setPreviewSnapshot(undefined); void refreshSyncStatus(); },
     onSyncNow: () => {
       if (repairable && !previewSnapshot) void repairAndSync();
-      else if (reviewRemovals) void prepareSyncPreview();
       else void runSyncNow();
     },
     onCancelSync: () => {
@@ -615,10 +640,12 @@ export function AutoSyncWorkbench({
     onOpenRepo: webUrl ? () => void desktop.openExternalUrl(webUrl).catch(() => {}) : undefined,
   };
 
-  const refresh = () => { setPreviewSnapshot(undefined); onScan(); void refreshSyncStatus(); };
-  if (page === "overview" && !previewSnapshot) {
-    return <DailySync mode={syncMode} disabled={disabled || repairing || savingBackground} refresh={refresh} />;
-  }
+  const refresh = () => {
+    setWorkspaceRevision(value => value + 1);
+    setPreviewSnapshot(undefined);
+    onScan();
+    void refreshSyncStatus();
+  };
   return (
     <>
       <WorkspaceScope

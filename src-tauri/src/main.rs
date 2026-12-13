@@ -645,32 +645,30 @@ async fn get_auto_sync_history(app: AppHandle, limit: Option<usize>) -> Result<V
 #[tauri::command]
 async fn resolve_auto_sync_conflict(
     app: AppHandle,
-    device_id: String,
-    agent: migration::Agent,
-    category: String,
-    relative_path: String,
+    conflicts: Vec<auto_sync::SyncConflict>,
     resolution: auto_sync::ConflictResolution,
 ) -> Result<Value, String> {
-    let home = app.path().home_dir().map_err(|error| error.to_string())?;
-    let roots = Roots::new(&home);
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    let guard = desktop_tray::try_acquire_sync_guard(&app, "manual", None)
+        .ok_or("Another ThreadTote sync is already running for this destination.")?;
+    let cancel = app
+        .state::<AutoSyncCancel>()
+        .begin(guard.run_id(), &app.state::<desktop_tray::TrayState>());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
         let config = auto_sync::load_config(&home)?;
-        let result = auto_sync::resolve_conflict(
+        let result = auto_sync::resolve_pending_conflicts(
             &home,
-            roots,
+            Roots::new(&home),
             &config,
-            &device_id,
-            agent,
-            &category,
-            &relative_path,
+            &conflicts,
             resolution,
+            &cancel,
         )?;
         serde_json::to_value(result).map_err(|error| error.to_string())
     })
     .await
-    .map_err(|error| error.to_string())?;
-    desktop_tray::refresh_tray_menu(&app);
-    result
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

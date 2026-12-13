@@ -120,6 +120,16 @@ fn matches_origins_and_relinks_an_earlier_receive_without_touching_local_code() 
     let listing = list(&b, &roots(&b), &cfg, None).unwrap();
     let target = git_path_name(&found).unwrap();
     assert_eq!(listing["remote"][0]["matched"], target);
+    let overview = crate::auto_sync::inspect_overview(&b, &roots(&b), &cfg).unwrap();
+    assert_eq!(overview.projects.len(), 1);
+    let summary = &overview.projects[0];
+    assert_eq!(summary["matched"], target);
+    assert_eq!(summary["token"], listing["remote"][0]["token"]);
+    assert_eq!(summary["session_keys"], json!(project.sessions));
+    assert_eq!(
+        summary["memory_prefix"],
+        format!("projects/{}/memory/", project_key(&project.source))
+    );
     let result = run_auto_sync(&b, roots(&b), &cfg, SyncDirection::Pull).unwrap();
     assert!(result.pull_issues.is_empty(), "{:?}", result.pull_issues);
     assert_eq!(result.pulled_updated, 1);
@@ -356,4 +366,18 @@ fn existing_local_session_edits_survive_a_late_match_and_legacy_indexes_still_lo
     let next = run_auto_sync(&b, roots(&b), &cb, SyncDirection::Pull).unwrap();
     assert_eq!(next.conflicts.len(), 1);
     assert_eq!(fs::read(&path).unwrap(), local);
+}
+
+#[test]
+fn local_project_details_do_not_require_the_sync_destination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap().join("sender");
+    let repo = init(&home);
+    let offline = home.join("unavailable");
+    let cfg = config(&home, &offline, "sender");
+    let result = execute(&home, &roots(&home), &cfg, Request::Local).unwrap();
+    assert_eq!(result["local"][0]["source"], git_path_name(&repo).unwrap());
+    assert_eq!(result["local"][0]["sessions"], 2);
+    assert!(result["remote_error"].is_null());
+    assert!(!offline.exists());
 }

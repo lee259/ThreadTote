@@ -37,15 +37,21 @@ globalStyle(`${agent} svg`, { color: theme.text.muted });
 export const category = style({ color: theme.text.secondary, fontSize: 12 });
 globalStyle(`${category} th:first-child`, { paddingLeft: 57, "@media": { [windowWidth.narrow]: { paddingLeft: 36 } } });
 globalStyle(`${category} ${count}`, { minHeight: 32, fontWeight: 500 });
-export const review = style({ background: theme.warning.surface, color: theme.warning.text, padding: "9px 16px", fontSize: 12 });
+export const review = style({
+  display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8,
+  borderTop: `1px solid ${theme.border.subtle}`, color: theme.text.secondary, paddingBlock: 10, fontSize: 13,
+});
+export const detailsToggle = style([action, {
+  marginInlineStart: "auto", paddingInline: 8, minHeight: "var(--control-height)", color: theme.text.secondary,
+}]);
 export const meta = style({ display: "flex", gap: 12, alignItems: "center", fontSize: 12, color: theme.text.muted, marginBlock: 8 });
 export const source = style({ minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" });
 export const history = style([action, { marginInlineStart: "auto", flexShrink: 0, padding: "4px 6px" }]);
 export const ready = style({
-  display: "grid", justifyItems: "center", gap: 10, textAlign: "center", padding: "clamp(32px, 8vh, 68px) 16px",
+  display: "grid", justifyItems: "center", gap: 10, textAlign: "center", padding: "10px 16px",
 });
-export const hero = style({ display: "flex", alignItems: "center", gap: 16, margin: "12px 0 28px" });
-export const symbol = style({ width: 56, height: 56, display: "grid", placeItems: "center", borderRadius: 16, color: theme.accent.text, background: theme.accent.surface });
+export const hero = style({ display: "flex", alignItems: "center", gap: 16, margin: "0 0 8px", flexWrap: "wrap" });
+export const symbol = style({ width: 44, height: 44, display: "grid", placeItems: "center", borderRadius: 12, color: theme.accent.text, background: theme.accent.surface });
 globalStyle(`${hero} h2`, { fontSize: 22, margin: 0, fontWeight: 600, letterSpacing: "-0.02em" });
 export const summary = style({ display: "flex", flexWrap: "wrap", gap: "4px 16px", alignItems: "center", fontSize: 13, color: theme.text.secondary, minHeight: 30 });
 globalStyle(`${summary} button`, { color: "inherit", background: "none", font: "inherit", border: 0, padding: 0, height: 30, cursor: "pointer" });

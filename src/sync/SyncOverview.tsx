@@ -1,3 +1,4 @@
+import { Button } from "@mantine/core";
 import { Fragment, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { agentLogos, agentName } from "../shared/agents";
@@ -18,20 +19,29 @@ interface OverviewProps {
   agents: Agent[];
   lastSync?: number | null;
   onHistory: () => void;
+  onReview: () => void;
+  reviewDisabled: boolean;
   onOpen: (view: PendingView) => void;
 }
 
-export function SyncOverview({ incoming, local, failed, localFailed, cached, showEmpty, agents, lastSync, onHistory, onOpen }: OverviewProps) {
+export function SyncOverview({ incoming, local, failed, localFailed, cached, showEmpty, agents, lastSync, onHistory, onReview, reviewDisabled, onOpen }: OverviewProps) {
   const { t, language } = useLanguage();
+  const [details, setDetails] = useState(false);
   const [expanded, setExpanded] = useState<Partial<Record<Agent, boolean>>>({});
   const removals = local?.filter(item => item.status === "pending_removal");
-  const columns = [
+  const uploads = local?.filter(item => item.status !== "pending_removal");
+  const transfers = [
     { direction: "incoming", label: t("Incoming"), icon: IconRestore, items: incoming?.items, error: failed },
-    { direction: "local", label: t("Uploads"), icon: IconExport, items: local?.filter(item => item.status !== "pending_removal"), error: localFailed },
+    { direction: "local", label: t("Uploads"), icon: IconExport, items: uploads, error: localFailed },
+  ] as const;
+  const columns = [
+    ...transfers,
     ...(removals?.length ? [{ direction: "removals", label: t("To remove"), icon: IconTrash, items: removals, error: localFailed } as const] : []),
   ] as const;
-  const ready = showEmpty && Boolean(incoming?.devices.length || lastSync) && incoming?.items.length === 0 && local?.length === 0 && !failed;
-  const total = local && incoming && !cached && !failed && !localFailed ? local.length + incoming.items.length : undefined;
+  const total = uploads && incoming && !cached && !failed && !localFailed
+    ? uploads.length + incoming.items.length : undefined;
+  const ready = showEmpty && Boolean(incoming?.devices.length || lastSync || removals?.length) && total === 0;
+  const DetailsIcon = details ? IconChevronDown : IconChevronRight;
   const source = incoming?.devices.join(", ");
 
   function countCell(column: typeof columns[number], agent: Agent, count?: number, category?: typeof CATEGORIES[number]) {
@@ -55,9 +65,9 @@ export function SyncOverview({ incoming, local, failed, localFailed, cached, sho
       <div className={styles.hero}>
         <span className={styles.symbol}><IconSync size={25} /></span>
         <div>
-          <h2>{total ? t("{0} changes", total) : t("Sync contents")}</h2>
+          <h2>{total ? t(total === 1 ? "1 change" : "{0} changes", total) : t("Sync contents")}</h2>
           <div className={styles.summary}>
-            {columns.map(({ label, direction, items, error }) => {
+            {transfers.map(({ label, direction, items, error }) => {
               const text = label + " " + (items?.length ?? (error ? t("Unavailable") : "—"));
               return items?.length ? <button key={direction} type="button" onClick={() => onOpen({ direction, agent: "all" })}>{text}</button>
                 : <span key={direction}>{text}</span>;
@@ -65,8 +75,11 @@ export function SyncOverview({ incoming, local, failed, localFailed, cached, sho
             {cached && <span className={styles.cached}>{t("Previous check")}</span>}
           </div>
         </div>
+        <button type="button" className={styles.detailsToggle} aria-expanded={details} onClick={() => setDetails(!details)}>
+          {t(details ? "Hide breakdown" : "View by app")}<DetailsIcon size={14} />
+        </button>
       </div>
-      <table className={styles.table} aria-label={t("Files by agent")}>
+      {details && <table className={styles.table} aria-label={t("Files by agent")}>
         <thead><tr>
           <th scope="col">{t("Files by agent")}</th>
           {columns.map(({ direction, label, icon: Icon }) => <th key={direction} scope="col">
@@ -95,8 +108,11 @@ export function SyncOverview({ incoming, local, failed, localFailed, cached, sho
             </Fragment>;
           })}
         </tbody>
-      </table>
-      {Boolean(removals?.length) && <div className={styles.review}>{t("Review before removing remote copies. Local files stay unchanged.")}</div>}
+      </table>}
+    </div>}
+    {!!removals?.length && <div className={styles.review}>
+      <span>{t("{0} remote copies will stay in place unless you confirm removal.", removals.length)}</span>
+      <Button variant="subtle" color="gray" disabled={reviewDisabled} onClick={onReview}>{t("Review removals")}</Button>
     </div>}
     <div className={styles.meta}>
       {source && <span className={styles.source} title={source}>{t("Other devices: {0}", source)}</span>}
