@@ -49,15 +49,15 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-Download the desktop app or the standalone CLI from the [v0.4.29 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.29). The desktop app and CLI use the same bundle format.
+Download the desktop app or the standalone CLI from the [v0.4.30 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.30). The desktop app and CLI use the same bundle format.
 
 | Download | Install |
 | --- | --- |
-| `ThreadTote-0.4.29-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
-| `ThreadTote-0.4.29-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
-| `threadtote-0.4.29-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
-| `threadtote-0.4.29-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
-| `threadtote-0.4.29-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `ThreadTote-0.4.30-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
+| `ThreadTote-0.4.30-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
+| `threadtote-0.4.30-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `threadtote-0.4.30-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
+| `threadtote-0.4.30-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
 
 ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**.
 
@@ -265,7 +265,9 @@ A shared folder may deliver its index before all its files. ThreadTote lists cop
 
 After an interruption, run **Sync now** again. The result and recent history count received files reconciled from the interrupted run separately from new writes. If a destination changed while the run was interrupted, ThreadTote keeps the local copy and reports a conflict. The same recovered count is available as `pulled_recovered` in CLI output.
 
-**Resolve conflicts.** Choose **Resolve conflicts** on the Sync page or in **Settings → Auto-sync**. Use **Keep local** for one file or **Keep all local copies** to skip the listed versions that still have local files. Keeping local neither writes nor uploads files. To use a remote copy, check the source device and file name, then choose **Back up and replace**. The dialog shows the backup path. History records past conflicts even after you resolve them.
+**Resolve conflicts.** Open **Resolve conflicts** on Sync or in **Settings → Auto-sync**. Choose **View differences** to see the local path, source device, file sizes and changed lines with line numbers. Long previews may be shortened. Binary files show sizes only. These are differences between the two current copies. Choosing a version applies the whole file.
+
+**Keep all local copies** skips incoming versions for existing files and leaves missing files for individual review. **Use all remote copies** lists the files that will be backed up and replaced and those that will be restored. Confirm after checking the sources. If multiple devices target one file, choose individually. If either version changes, sync again before resolving it. Copy the backup path from the dialog after replacement. Sync history retains earlier conflicts.
 
 When a previously received file is missing locally, choose **Restore remote copy** or **Keep deleted** individually. Keeping it deleted applies to that remote version. A newer remote version asks again.
 

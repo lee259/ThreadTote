@@ -11,3 +11,13 @@ export const copy = style({
 });
 export const path = style({ fontSize: 13, color: theme.text.primary, overflowWrap: "anywhere", userSelect: "text" });
 export const backups = style({ display: "grid", gap: 4, maxHeight: "16vh", overflowY: "auto" });
+
+export const full = style({ flexBasis: "100%", minWidth: 0, display: "grid", gap: 6 });
+export const diff = style({ maxHeight: "26vh", overflow: "auto", borderRadius: theme.radius.medium, userSelect: "text" });
+const line = style({
+  display: "grid", gridTemplateColumns: "116px minmax(0, 1fr)", gap: 8, padding: "5px 10px",
+  fontSize: 12, lineHeight: 1.6, fontVariantNumeric: "tabular-nums", whiteSpace: "pre-wrap", overflowWrap: "anywhere",
+});
+export const removed = style([line, { background: theme.danger.surface, color: theme.danger.text }]);
+export const added = style([line, { background: theme.success.surface, color: theme.success.text }]);
+export const changed = style({ background: "color-mix(in srgb, currentColor 16%, transparent)", borderRadius: 2, fontWeight: 700 });

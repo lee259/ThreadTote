@@ -1898,3 +1898,83 @@ fn conflict_review_rejects_new_peer_content_and_preserves_the_backup() {
         .review_hash
         .is_none());
 }
+
+#[test]
+fn conflict_preview_and_remote_batch_validate_every_file_and_back_up_originals() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("receiver");
+    let sender = tmp.path().join("sender");
+    let config = |id: &str| AutoSyncConfig {
+        enabled: true,
+        device_id: id.into(),
+        agents: vec![Agent::Codex],
+        transport: SyncTransport::Folder {
+            path: tmp.path().join("shared"),
+        },
+        ..AutoSyncConfig::default_for_home(&home)
+    };
+    for (root, version) in [(&home, "local"), (&sender, "remote")] {
+        fs::create_dir_all(root.join(".codex")).unwrap();
+        fs::write(root.join(".codex/AGENTS.md"), format!("same\n{version}\n")).unwrap();
+        fs::write(
+            root.join(".codex/config.toml"),
+            format!("model = \"{version}\"\n"),
+        )
+        .unwrap();
+    }
+    let cfg = config("receiver");
+    let cancel = AtomicBool::new(false);
+    run_auto_sync(
+        &sender,
+        Roots::new(&sender),
+        &config("sender"),
+        SyncDirection::Push,
+    )
+    .unwrap();
+    let mut items = run_auto_sync(&home, Roots::new(&home), &cfg, SyncDirection::Pull)
+        .unwrap()
+        .conflicts;
+    let initial = items.clone();
+    items.sort_by_key(|item| item.relative_path.clone());
+    assert_eq!(items.len(), 2);
+    let diff = serde_json::to_value(
+        preview_conflict(&home, Roots::new(&home), &cfg, &items[0], &cancel).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(diff["lines"][0]["local"], 2);
+    assert_eq!(diff["lines"][0]["text"], "local");
+    assert_eq!(diff["lines"][1]["remote"], 2);
+    assert_eq!(diff["lines"][1]["text"], "remote");
+    assert_eq!(pending_conflicts(&home).unwrap(), initial);
+    let apply = || {
+        resolve_pending_conflicts(
+            &home,
+            Roots::new(&home),
+            &cfg,
+            &items,
+            ConflictResolution::UseRemote,
+            &cancel,
+        )
+    };
+    let config_file = home.join(".codex/config.toml");
+    let guide = home.join(".codex/AGENTS.md");
+    fs::write(&config_file, "new edit").unwrap();
+    assert!(apply().is_err());
+    assert_eq!(fs::read_to_string(&guide).unwrap(), "same\nlocal\n");
+    assert!(preview_conflict(&home, Roots::new(&home), &cfg, &items[1], &cancel).is_err());
+    fs::write(&config_file, "model = \"local\"\n").unwrap();
+    let result = apply().unwrap();
+    assert!(result.remaining_conflicts.is_empty());
+    let backup = result.backup_path.unwrap();
+    for item in items {
+        let key = logical_key(item.agent, &item.category, &item.relative_path);
+        assert!(fs::read_to_string(backup.join(key))
+            .unwrap()
+            .contains("local"));
+        assert!(
+            fs::read_to_string(home.join(".codex").join(item.relative_path))
+                .unwrap()
+                .contains("remote")
+        );
+    }
+}

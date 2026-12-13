@@ -1,3 +1,4 @@
+mod conflicts;
 use super::paths::{
     decode_session_bytes, encode_session_bytes, local_destination_path, remap_session_jsonl,
 };
@@ -13,6 +14,7 @@ use super::{
     ConflictResolveResult, DeviceIndex, SyncConflict, SyncFileEntry, SyncPullIssue,
 };
 use crate::agents::{Agent, Roots};
+pub use conflicts::ConflictPreview;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
@@ -638,10 +640,11 @@ pub fn resolve_conflict(
         roots,
         config,
         &[request],
-        resolution,
+        Some(resolution),
         false,
         &AtomicBool::new(false),
-    )
+    )?
+    .resolved()
 }
 
 pub fn resolve_pending_conflicts(
@@ -652,27 +655,79 @@ pub fn resolve_pending_conflicts(
     resolution: ConflictResolution,
     cancel: &AtomicBool,
 ) -> Result<ConflictResolveResult, String> {
-    resolve_selection(home, roots, config, selected, resolution, true, cancel)
+    resolve_selection(
+        home,
+        roots,
+        config,
+        selected,
+        Some(resolution),
+        true,
+        cancel,
+    )?
+    .resolved()
 }
 
-// One transport, one index per peer and one state commit. Only KeepLocal
-// batches: a failure before save cannot leave partly replaced local files.
+pub fn preview_conflict(
+    home: &Path,
+    roots: Roots,
+    config: &AutoSyncConfig,
+    item: &SyncConflict,
+    cancel: &AtomicBool,
+) -> Result<ConflictPreview, String> {
+    match resolve_selection(
+        home,
+        roots,
+        config,
+        std::slice::from_ref(item),
+        None,
+        true,
+        cancel,
+    )? {
+        Outcome::Preview(p) => Ok(p),
+        _ => Err(STALE_CONFLICT.into()),
+    }
+}
+
+enum Outcome {
+    Preview(ConflictPreview),
+    Resolved(ConflictResolveResult),
+}
+impl Outcome {
+    fn resolved(self) -> Result<ConflictResolveResult, String> {
+        match self {
+            Self::Resolved(r) => Ok(r),
+            _ => Err(STALE_CONFLICT.into()),
+        }
+    }
+}
+
+// Preview and apply share transport, path mapping and stale-version checks.
 fn resolve_selection(
     home: &Path,
     roots: Roots,
     config: &AutoSyncConfig,
     selected: &[SyncConflict],
-    resolution: ConflictResolution,
+    choice: Option<ConflictResolution>,
     require_pending: bool,
     cancel: &AtomicBool,
-) -> Result<ConflictResolveResult, String> {
-    if selected.is_empty()
-        || (selected.len() > 1
-            && (resolution != ConflictResolution::KeepLocal
-                || selected.iter().any(|item| item.local_missing)))
+) -> Result<Outcome, String> {
+    if selected.is_empty() || (choice.is_none() && selected.len() != 1) {
+        return Err(STALE_CONFLICT.into());
+    }
+    let resolution = choice.unwrap_or(ConflictResolution::UseRemote);
+    if selected.len() > 1
+        && resolution == ConflictResolution::KeepLocal
+        && selected.iter().any(|item| item.local_missing)
     {
         return Err("Only existing local copies can be kept in bulk.".into());
     }
+    let mut writes = Vec::new();
+    let mut destinations = BTreeSet::new();
+    let backup_dir = default_backup_root(home).join(format!(
+        "conflict-resolve-{}-{}",
+        unix_now(),
+        uuid::Uuid::new_v4()
+    ));
     let state_file = state_path(&config_path(home));
     let _state_lock = lock_state(&state_file)?;
     let mut state = read_state(&state_file)?;
@@ -759,21 +814,32 @@ fn resolve_selection(
                 let incoming =
                     ReceivedContents::prepare(plain_bytes, category, relative_path, mappings)?
                         .for_destination(entry, &dest_path)?;
+                if choice.is_none() {
+                    return conflicts::compare(&dest_path, expected.as_deref(), &incoming)
+                        .map(Outcome::Preview);
+                }
+                if selected.len() > 1 && item.review_hash.is_none() {
+                    return Err(STALE_CONFLICT.into());
+                }
+                if !destinations.insert(dest_path.to_string_lossy().to_lowercase()) {
+                    return Err("Multiple devices target the same local file. Choose one version individually.".into());
+                }
                 let bytes_to_write = incoming.local_bytes;
                 if expected.is_some() {
-                    let backup_dir = default_backup_root(home).join(format!(
-                        "conflict-resolve-{}-{}",
-                        unix_now(),
-                        uuid::Uuid::new_v4()
-                    ));
-                    let saved = backup_file(&backup_dir, &key, &dest_path)?;
-                    if destination_hash(&saved)? != expected {
-                        return Err(DESTINATION_CHANGED.into());
-                    }
-                    backup_path = Some(saved);
+                    backup_path = Some(backup_dir.join(safe_relative_path(&key)?));
                 }
-                write_if_expected(&dest_path, expected.as_deref(), &bytes_to_write)?;
                 let hash = sha256_hex(&bytes_to_write);
+                let mut staged = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+                staged
+                    .write_all(&bytes_to_write)
+                    .map_err(|e| e.to_string())?;
+                writes.push(conflicts::Replacement {
+                    path: dest_path.clone(),
+                    expected,
+                    backup: backup_path.clone(),
+                    hash: hash.clone(),
+                    staged: staged.into_temp_path(),
+                });
 
                 state.receipts.insert(
                     state_key.clone(),
@@ -818,15 +884,37 @@ fn resolve_selection(
             logical_key(item.agent, &item.category, &item.relative_path),
         ))
     });
-    save_state(&state_file, &state)?;
-    let (local_path, backup_path) = last.ok_or(STALE_CONFLICT)?;
-    Ok(ConflictResolveResult {
+    let (local_path, mut backup_path) = last.ok_or(STALE_CONFLICT)?;
+    for write in &writes {
+        if let Some(saved) = &write.backup {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Sync cancelled.".into());
+            }
+            let key = saved
+                .strip_prefix(&backup_dir)
+                .ok()
+                .and_then(Path::to_str)
+                .ok_or(STALE_CONFLICT)?;
+            if saved.exists() {
+                return Err(STALE_CONFLICT.into());
+            }
+            backup_file(&backup_dir, key, &write.path)?;
+            if destination_hash(saved)? != write.expected {
+                return Err(DESTINATION_CHANGED.into());
+            }
+        }
+    }
+    conflicts::commit(&writes, cancel, || save_state(&state_file, &state))?;
+    if writes.len() > 1 && writes.iter().any(|w| w.backup.is_some()) {
+        backup_path = Some(backup_dir);
+    }
+    Ok(Outcome::Resolved(ConflictResolveResult {
         resolved: true,
         resolution,
         local_path,
         backup_path,
         remaining_conflicts: state.pending_conflicts,
-    })
+    }))
 }
 
 #[cfg(test)]

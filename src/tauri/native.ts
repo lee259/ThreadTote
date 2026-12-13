@@ -113,6 +113,7 @@ export const desktop: Desktop = {
   installCodexSyncHook: options => invoke<{ settings_path: string; installed: boolean }>("install_codex_sync_hook", options ?? {}),
   testAutoSyncConnection: config => invoke("test_auto_sync_connection", { config }),
   getAutoSyncHistory: limit => invoke("get_auto_sync_history", { limit }),
+  previewAutoSyncConflict: conflict => invoke("preview_auto_sync_conflict", { conflict }),
   resolveAutoSyncConflict: options => invoke("resolve_auto_sync_conflict", options),
   getAutoSyncScheduler: () => invoke("get_auto_sync_scheduler"),
   installAutoSyncScheduler: config => invoke("install_auto_sync_scheduler", { config }),

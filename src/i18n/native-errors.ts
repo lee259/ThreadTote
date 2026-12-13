@@ -1,4 +1,5 @@
 export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
+  "Multiple devices target the same local file. Choose one version individually.": "同一文件有多个来源，请先单独选择要保留的版本。",
   "The sync branch changed. Prepare a new history backup.": "同步分支已变化，请重新备份并预览。",
   "The selected branch is not a verified ThreadTote sync branch.": "无法确认当前分支为 ThreadTote 同步分支。",
   "The history backup is missing or incomplete. No changes were published.": "历史备份缺失或不完整，未修改远端。",

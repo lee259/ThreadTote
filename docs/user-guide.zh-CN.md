@@ -51,13 +51,13 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-桌面端和独立 CLI 可从 [v0.4.29 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.29) 下载，两者可以互读迁移包。
+桌面端和独立 CLI 可从 [v0.4.30 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.30) 下载，两者可以互读迁移包。
 
-- **macOS 桌面端**下载 `ThreadTote-0.4.29-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
-- **Windows 桌面端**运行 `ThreadTote-0.4.29-windows-x64-setup.exe`，安装到当前用户。
-- **macOS CLI** 下载 `threadtote-0.4.29-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
-- **Windows CLI** 下载 `threadtote-0.4.29-windows-x64.zip`，解压出 `threadtote.exe` 并加入 `PATH` 后运行 `threadtote --version`。
-- **Linux CLI** 下载 `threadtote-0.4.29-linux-x64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
+- **macOS 桌面端**下载 `ThreadTote-0.4.30-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
+- **Windows 桌面端**运行 `ThreadTote-0.4.30-windows-x64-setup.exe`，安装到当前用户。
+- **macOS CLI** 下载 `threadtote-0.4.30-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
+- **Windows CLI** 下载 `threadtote-0.4.30-windows-x64.zip`，解压出 `threadtote.exe` 并加入 `PATH` 后运行 `threadtote --version`。
+- **Linux CLI** 下载 `threadtote-0.4.30-linux-x64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
 
 下载安装包无需 Node.js 或 Rust。迁移 Git 项目时需要本机 Git。续接会话时，请在新设备安装对应的 Agent。Release 同时提供 `SHA256SUMS`，可用 `shasum -a 256` 计算下载文件的摘要，与清单核对。
 
@@ -293,7 +293,9 @@ Git 下载中断后，保持同步位置不变，再次点击「立即同步」�
 
 同步中断后，再点一次「立即同步」。结果和同步记录会分别列出本轮新写入的文件，以及从上次中断中确认已落盘的文件。如果目标文件在中断期间有改动，ThreadTote 会保留本机副本并提示冲突。CLI 报告中的 `pulled_recovered` 是已补记的接收数量。
 
-**处理冲突**。点击同步页的「处理冲突」或在「设置 → 自动同步」打开同一清单。按文件选择「保留本机」，或点击「全部保留本机」一次跳过所有仍有本机副本的冲突版本。这不会上传或改写文件。要采用远端版本，先核对来源设备和文件名，再点击「备份并替换」。完成后可在弹窗内查看备份路径。同步记录保留当时发生的冲突，当前待处理数量以同步页为准。
+**处理冲突**。从同步页或「设置 → 自动同步」打开「处理冲突」。点「查看差异」，可查看本机路径、来源设备、文件大小和两边有变化的行及行号。长内容可能只显示一部分，二进制文件只比较大小。对比的是两个当前版本，选择版本会应用整个文件。
+
+「全部保留本机」跳过仍有本机副本的远端版本，已删除的文件留待单独处理。「全部采用远端」会列出将备份并替换的文件和将恢复的文件，核对来源后再确认。多个来源对应同一本机文件时，请单独选择。任一版本变化时，先重新同步再处理。完成后可在弹窗复制备份路径。同步记录保留当时发生的冲突。
 
 如果以前接收过的文件在本机缺失，需单独选择「恢复远端副本」或「保持删除」。「保持删除」适用于当前远端版本，远端有新版时会再次提示。
 

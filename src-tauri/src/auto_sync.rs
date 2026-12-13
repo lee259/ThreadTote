@@ -35,7 +35,7 @@ use crate::background_command;
 use crate::hooks::{self, HookContext, HookEvent, HookRunRecord};
 use crate::migration::Selection;
 use mirror_file::{MAX_SOURCE_BYTES, SINGLE_FILE_BYTES};
-pub use receive::{resolve_conflict, resolve_pending_conflicts};
+pub use receive::{preview_conflict, resolve_conflict, resolve_pending_conflicts, ConflictPreview};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};

@@ -61,6 +61,7 @@ vi.mock("./tauri/native", () => ({
     installCodexSyncHook: vi.fn(),
     testAutoSyncConnection: vi.fn().mockResolvedValue({ ok: true, transport: "git", detail: "Connected", remote_devices: [] }),
     getAutoSyncHistory: vi.fn().mockResolvedValue({ history: [], pending_conflicts: [] }),
+    previewAutoSyncConflict: vi.fn(),
     resolveAutoSyncConflict: vi.fn().mockResolvedValue({ resolved: true, resolution: "keep_local", local_path: "", remaining_conflicts: [] }),
     getAutoSyncScheduler: vi.fn().mockResolvedValue({ supported: true, installed: false, backend: "launchd", detail: "" }),
     installAutoSyncScheduler: vi.fn().mockResolvedValue({ supported: true, installed: true, backend: "launchd", detail: "" }),
@@ -2264,6 +2265,31 @@ describe("conflict resolution on the sync page", () => {
     expect(screen.queryByText("没有待同步文件")).toBeNull();
     return { user, modal: within(await screen.findByRole("dialog", { name: "处理冲突" })) };
   }
+
+  it("compares on demand, confirms all replacements and shows the backup directory", async () => {
+    api.previewAutoSyncConflict.mockResolvedValueOnce({ local_path: "/fixture/settings.json", local_bytes: 8, remote_bytes: 9,
+      binary: false, truncated: false, lines: [{ local: 7, remote: null, text: "old value" }, { local: null, remote: 8, text: "new value" }] });
+    api.resolveAutoSyncConflict.mockResolvedValueOnce({ resolved: true, resolution: "use_remote", local_path: "", backup_path: "/fixture/backup", remaining_conflicts: [] });
+    const { user, modal } = await open([file, other, missing]);
+    expect(api.previewAutoSyncConflict).not.toHaveBeenCalled();
+    await user.click(modal.getAllByRole("button", { name: "查看差异" })[0]!);
+    expect(api.previewAutoSyncConflict).toHaveBeenCalledWith(file);
+    await modal.findByText("本机 第 7 行");
+    expect(modal.getByText("远端 第 8 行")).toBeTruthy();
+    expect(modal.getByText(/new value/)).toBeTruthy();
+    await user.click(modal.getByRole("button", { name: "全部采用远端（3）" }));
+    expect(modal.getByText(/替换 2 个本机文件，恢复 1 个/)).toBeTruthy();
+    expect(api.resolveAutoSyncConflict).not.toHaveBeenCalled();
+    await user.click(modal.getByRole("button", { name: "确认全部采用远端" }));
+    expect(api.resolveAutoSyncConflict).toHaveBeenCalledWith({ conflicts: [file, other, missing], resolution: "use_remote" });
+    await modal.findByText("/fixture/backup");
+  });
+
+  it("prevents choosing multiple remote versions of the same file", async () => {
+    const { modal } = await open([file, { ...file, device_id: "desktop" }]);
+    expect(modal.getByRole("button", { name: "全部采用远端（2）" }).hasAttribute("disabled")).toBe(true);
+    expect(modal.getByText(/同一文件有多个来源/)).toBeTruthy();
+  });
 
   it("keeps existing local files in one call and leaves deleted files for individual review", async () => {
     api.resolveAutoSyncConflict.mockResolvedValue({ resolved: true, resolution: "keep_local", local_path: "", remaining_conflicts: [missing] });

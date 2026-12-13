@@ -347,6 +347,15 @@ export interface AutoSyncConfigResponse {
   icloud_folder?: string | null;
 }
 
+export interface ConflictPreview {
+  local_path: string;
+  local_bytes: number;
+  remote_bytes: number;
+  binary: boolean;
+  truncated: boolean;
+  lines: { local: number | null; remote: number | null; text: string }[];
+}
+
 export interface AutoSyncConflict {
   device_id: string;
   agent: Agent;
@@ -647,6 +656,7 @@ export interface Desktop {
   installCodexSyncHook(options?: { bin?: string; event?: string; command?: string }): Promise<{ settings_path: string; installed: boolean }>;
   testAutoSyncConnection(config?: AutoSyncConfig): Promise<AutoSyncConnectionTest>;
   getAutoSyncHistory(limit?: number): Promise<AutoSyncHistoryResponse>;
+  previewAutoSyncConflict(conflict: AutoSyncConflict): Promise<ConflictPreview>;
   resolveAutoSyncConflict(options: {
     conflicts: AutoSyncConflict[];
     resolution: AutoSyncConflictResolution;

@@ -491,7 +491,17 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"old executable");
 
         let payload = payload_dir.join("threadtote");
-        fs::copy(std::env::current_exe().unwrap(), &payload).unwrap();
+        // The full debug test runner can exceed the updater's 32 MiB limit.
+        // Build a small real arm64 executable so codesign still verifies it.
+        let source = sandbox.path().join("fixture.rs");
+        fs::write(&source, "fn main() {}").unwrap();
+        assert!(Command::new("rustc")
+            .arg(&source)
+            .arg("-o")
+            .arg(&payload)
+            .status()
+            .unwrap()
+            .success());
         let output = Command::new("/usr/bin/tar")
             .arg("-czf")
             .arg(&package)
