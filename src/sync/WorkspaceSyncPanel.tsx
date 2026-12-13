@@ -125,11 +125,11 @@ export function WorkspaceSyncPanel({ onChanged, onPull, disabled }: {
         { value: "local", label: t("This device ({0})", listing?.local.length ?? "—") },
       ]} />
       <Group gap={8}>
-        <TextInput ref={search} size="xs" leftSection={<IconSearch size={14} />}
+        <TextInput data-list-search ref={search} size="xs" leftSection={<IconSearch size={14} />}
           rightSection={query && <CloseButton size="sm" aria-label={t("Clear search")} onClick={clearSearch} />}
           style={{ flex: "1 1 158px" }} placeholder={t("Search repositories")} aria-label={t("Search repositories")}
           value={query} onChange={event => setQuery(event.currentTarget.value)} />
-        <Button variant="subtle" disabled={blocked} onClick={() => void run("Finding Git workspaces…", async () => {
+        <Button data-refresh-list variant="subtle" disabled={blocked} onClick={() => void run("Finding Git workspaces…", async () => {
           setListing(await desktop.listSyncWorkspaces());
         })}>{t("Refresh")}</Button>
         {scope === "remote" && <Button variant="default" disabled={blocked} onClick={() => void run("Finding repositories…", async () => {
@@ -178,7 +178,7 @@ export function WorkspaceSyncPanel({ onChanged, onPull, disabled }: {
         </Stack>)}
       </>}
     </Stack>
-    <DesktopModal opened={step !== "list"} centered size="lg" title={title} onClose={back}
+    <DesktopModal opened={step !== "list"} size="lg" title={title} onClose={back}
       closeButtonProps={{ "aria-label": t("Close"), disabled: busy }} closeOnClickOutside={false} closeOnEscape={!busy}>
       <Stack gap="sm" className={styles.body}>
         {feedback}

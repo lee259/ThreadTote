@@ -74,7 +74,7 @@ export const routeActions = style({
 
 export const dropArea = style({
   display: "grid", alignContent: "center", justifyItems: "center", gap: 12, width: "100%", textAlign: "center",
-  font: "inherit", color: "inherit", background: theme.surface.panel, cursor: "pointer",
+  font: "inherit", color: "inherit", background: theme.surface.canvas, cursor: "pointer",
   minHeight: "clamp(160px, 32vh, 300px)", padding: 24,
   border: `1px dashed ${theme.border.strong}`, borderRadius: theme.radius.medium,
   transition: "border-color 120ms ease, background-color 120ms ease",

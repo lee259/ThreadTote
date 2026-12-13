@@ -30,6 +30,8 @@ import { desktop } from "./tauri/native";
 import { useAutoSyncEvents } from "./sync/useAutoSyncEvents";
 import type { BundleDrag, MenuAction } from "./tauri/protocol";
 
+const mark = new URL("../docs/brand/threadtote-mark.png", import.meta.url).href;
+
 const theme = createTheme({
   primaryColor: "blue",
   primaryShade: { light: 6, dark: 5 },
@@ -40,8 +42,22 @@ const theme = createTheme({
     'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace',
 });
 
+const shortcuts: Partial<Record<string, MenuAction>> = { "1": "view-sync", "2": "view-export", "3": "view-import", ",": "settings" };
+
 type View = "export" | "restore" | "sync" | "auto-sync";
 type Operation = { kind: "picker" } | { kind: "work"; label: string; allowNavigation?: boolean; onCancel?: () => void };
+
+function isEditing(target: EventTarget | null) {
+  return target instanceof HTMLElement && target.matches("input, textarea, select, [contenteditable='true']");
+}
+
+function focusListSearch() {
+  const container = document.querySelector(".mantine-Modal-content[role=dialog]")
+    ?? document.querySelector(".view-shell");
+  const input = container?.querySelector<HTMLInputElement>('[data-list-search], input[type="search"]');
+  input?.focus();
+  input?.select();
+}
 
 export function App() {
   const { language, t, errorText } = useLanguage();
@@ -58,6 +74,7 @@ export function App() {
     ? t("New version {0}", update.state.status.version)
     : update.state.phase === "restart_required" ? t("Update installed. Restart to finish.") : undefined;
 
+  const [keyError, setKeyError] = useState<string>();
   const [generatedRecipient, setGeneratedRecipient] = useState("");
   const [generatedIdentity, setGeneratedIdentity] = useState("");
 
@@ -151,7 +168,22 @@ export function App() {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       // Let the foreground dialog handle Escape and shortcuts before the workbench.
-      if (document.querySelector(".mantine-Modal-content[role=dialog]")) return;
+      if (event.defaultPrevented || event.isComposing) return;
+      // A nested dialog may unmount during capture, before this window listener.
+      // Use the original path so Escape never dismisses its parent as well.
+      if (event.key === "Escape" && event.composedPath().some(node =>
+        node instanceof Element && node.matches(".mantine-Modal-content, .mantine-Popover-dropdown"))) return;
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        handleMenuAction("find");
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "r") {
+        event.preventDefault();
+        if (!isEditing(event.target)) handleMenuAction("rescan");
+        return;
+      }
+      if (document.querySelector(".mantine-Modal-content[role=dialog], .mantine-Popover-dropdown")) return;
       if (event.key === "Escape" && operation?.kind === "work" && operation.onCancel) {
         event.preventDefault();
         cancelActiveWork();
@@ -164,38 +196,15 @@ export function App() {
       }
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
       if (dialog || settingsOpen) return;
-      const target = event.target;
-      const editing = target instanceof HTMLElement && target.matches("input, textarea, select, [contenteditable='true']");
-      if (event.key === "1" && !navigationDisabled) {
+      const action = shortcuts[event.key];
+      if (action) {
         event.preventDefault();
-        navigate("auto-sync");
-      } else if (event.key === "2" && !navigationDisabled) {
-        event.preventDefault();
-        navigate("export");
-      } else if (event.key === "3" && !navigationDisabled) {
-        event.preventDefault();
-        navigate("restore");
-      } else if (disabled) {
-        return;
-      } else if (event.key === ",") {
-        event.preventDefault();
-        openSettings();
-      } else if (event.key.toLowerCase() === "f" && view === "export" && !exportViewProps.exportPreview && !exportViewProps.savedPath) {
-        const search = document.querySelector<HTMLInputElement>("#bundle-scope-search");
-        if (search) {
-          event.preventDefault();
-          search.focus();
-          search.select();
-        }
-      } else if (event.key.toLowerCase() === "r" && !editing &&
-        view === "export" && !exportViewProps.exportPreview) {
-        event.preventDefault();
-        exportViewProps.onScan();
+        handleMenuAction(action);
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [disabled, navigationDisabled, dialog, settingsOpen, view, exportViewProps, operation]);
+  }, [disabled, dialog, settingsOpen, operation]);
 
   const reportHandoffError = useEffectEvent((error: unknown) => {
     setNotice({ text: errorText(String(error)), error: true });
@@ -240,6 +249,18 @@ export function App() {
   }, [language]);
 
   const handleMenuAction = useEffectEvent((action: MenuAction) => {
+    const modal = document.querySelector(".mantine-Modal-content[role=dialog]");
+    if (action === "find") {
+      if (!settingsOpen || modal) focusListSearch();
+      return;
+    }
+    if (modal || dialog || document.querySelector(".mantine-Popover-dropdown")) return;
+    if (settingsOpen && action !== "check-update") return;
+    if (action === "view-sync" || action === "view-export" || action === "view-import" || action === "update-from-bundle") {
+      if (!navigationDisabled) navigate(action === "view-sync" ? "auto-sync" : action === "view-export" ? "export"
+        : action === "view-import" ? "restore" : "sync");
+      return;
+    }
     if (disabled) return;
     if (action === "settings") {
       openSettings("general");
@@ -275,37 +296,8 @@ export function App() {
       restore.viewProps.onOpenRestoreFolder();
       return;
     }
-    if (action === "view-export") {
-      setDialog(undefined);
-      navigate("export");
-      return;
-    }
-    if (action === "view-import") {
-      setDialog(undefined);
-      navigate("restore");
-      return;
-    }
-    if (action === "view-sync") {
-      setDialog(undefined);
-      navigate("sync");
-      return;
-    }
-    if (action === "rescan") {
-      setDialog(undefined);
-      navigate("export");
-      if (!exportViewProps.exportPreview) exportViewProps.onScan();
-      return;
-    }
-    if (action === "find") {
-      setDialog(undefined);
-      if (view !== "export") navigate("export");
-      window.setTimeout(() => {
-        const search = document.querySelector<HTMLInputElement>("#bundle-scope-search");
-        if (search) {
-          search.focus();
-          search.select();
-        }
-      }, 0);
+    if (action === "rescan" && !isEditing(document.activeElement)) {
+      document.querySelector<HTMLButtonElement>(".view-shell [data-refresh-list]")?.click();
     }
   });
 
@@ -350,7 +342,10 @@ export function App() {
       setDraggingBundle(false);
       return;
     }
-    if (!canDropBundle) return;
+    if (!canDropBundle || document.querySelector(".mantine-Modal-content[role=dialog]")) {
+      setDraggingBundle(false);
+      return;
+    }
     const valid = event.paths.length === 1 && /\.(zip|age)$/i.test(event.paths[0] ?? "");
     setDraggingBundle(event.type === "enter" && valid);
     if (event.type === "drop") {
@@ -449,14 +444,20 @@ export function App() {
       {updateNotice && <VisuallyHidden id="update-notice" role="status">{updateNotice}</VisuallyHidden>}
     </>
   );
-  const modeNav = (
-    <div className="sidebar-chrome" data-platform={isMac ? "macos" : "desktop"}>
-      {isMac && (
-        <div className="sidebar-brand-bar" data-tauri-drag-region>
-          {settingsButton}
-        </div>
+  const header = (
+    <header className="app-header" data-platform={isMac ? "macos" : "desktop"} data-tauri-drag-region>
+      <div className="migration-brand" data-tauri-drag-region>
+        <img src={mark} width={21} height={21} alt="" /><span data-tauri-drag-region>ThreadTote</span>
+      </div>
+      {!settingsOpen && (
+        <UpdateBanner
+          disabled={disabled}
+          update={update}
+          onOpenSettings={() => openSettings()}
+          onRestart={() => void work(t("Restarting ThreadTote…"), update.restart)}
+        />
       )}
-      <div className="sidebar-mode-nav">
+      <div className="app-navigation">
         <nav
           className="migration-tabs"
           data-mode={view === "auto-sync" ? "auto-sync" : view === "export" ? "export" : "import"}
@@ -478,22 +479,15 @@ export function App() {
             {t("Import")}
           </button>
         </nav>
-        {!isMac && settingsButton}
+        {settingsButton}
       </div>
-      {!settingsOpen && (
-        <UpdateBanner
-          disabled={disabled}
-          update={update}
-          onOpenSettings={() => openSettings()}
-          onRestart={() => void work(t("Restarting ThreadTote…"), update.restart)}
-        />
-      )}
-    </div>
+    </header>
   );
 
   return (
     <div className="app-shell">
       <main className="app-main" aria-busy={Boolean(busy && !suppressFloatingStatus)}>
+        {header}
         {delayedBusy && !suppressFloatingStatus && (
           <div className="floating-status" role="status" aria-live="polite">
             <div className="floating-status-row">
@@ -558,7 +552,6 @@ export function App() {
         {view === "export" && <ExportView
           {...exportViewProps}
           onCancelTask={cancelActiveWork}
-          modeNav={modeNav}
           onRestore={bundlePath => {
             if (!bundlePath) {
               navigate("restore");
@@ -571,7 +564,6 @@ export function App() {
           }}
         />}
         {view === "restore" && <RestoreView {...restore.viewProps} {...migrationControls}
-          modeNav={modeNav}
           dragging={draggingBundle}
           onOpenSync={() => navigate("sync")}
           onRestoreAnother={() => {
@@ -580,7 +572,6 @@ export function App() {
           }}
         />}
         {view === "sync" && <SyncView {...sync.viewProps} {...migrationControls}
-          modeNav={modeNav}
           dragging={draggingBundle}
           onBackToRestore={() => navigate("restore")}
           onOpenRestoreFolder={() => {
@@ -591,7 +582,6 @@ export function App() {
         <AutoSyncWorkbench
           active={view === "auto-sync"}
           configVersion={autoSync.configVersion}
-          modeNav={modeNav}
           disabled={disabled}
           agentScopes={exportViewProps.agentScopes}
           includedAgents={exportViewProps.includedAgents}
@@ -623,19 +613,21 @@ export function App() {
 
         <KeyModal
           opened={dialog === "receiving-keys" || dialog === "settings-keys"}
-          onClose={() => setDialog(undefined)}
+          onClose={() => { setKeyError(undefined); setDialog(undefined); }}
+          error={keyError}
           generatedRecipient={generatedRecipient}
           identityPath={generatedIdentity}
           disabled={disabled}
           onGenerate={() =>
             void work(t("Generating receiving keys…"), async () => {
+              setKeyError(undefined);
               const key = await desktop.generateKey();
               if (key) {
                 setSource(previous => ({ ...previous, identity: key.identity }));
                 setGeneratedIdentity(key.identity);
                 setGeneratedRecipient(key.recipient);
               }
-            })
+            }, { onError: setKeyError })
           }
         />
       </main>

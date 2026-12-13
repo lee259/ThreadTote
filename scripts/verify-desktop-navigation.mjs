@@ -79,8 +79,8 @@ function visibleNavigation() {
 
 function selectExport(findNavigation, timeOrigin, language, theme, exportLabel) {
   const nav = findNavigation();
-  if (performance.timeOrigin === timeOrigin || document.documentElement.lang !== language
-      || document.documentElement.dataset.mantineColorScheme !== theme || !nav) return false;
+  if (!nav || !document.documentElement || performance.timeOrigin === timeOrigin || document.documentElement.lang !== language
+      || document.documentElement.dataset.mantineColorScheme !== theme) return false;
   const button = [...nav.querySelectorAll("button")].find(button => button.textContent.trim() === exportLabel);
   if (!button || button.disabled) return false;
   if (button.getAttribute("aria-pressed") === "true") return true;
@@ -91,7 +91,7 @@ function selectExport(findNavigation, timeOrigin, language, theme, exportLabel) 
 async function measureNavigation(findNavigation) {
   await document.fonts.ready;
   const nav = findNavigation();
-  const navRow = nav.closest(".sidebar-chrome").querySelector(".sidebar-mode-nav");
+  const navRow = nav.closest(".app-navigation");
   const settings = navRow.querySelector(".migration-settings");
   const buttons = [...nav.querySelectorAll("button"), settings];
   const row = navRow.getBoundingClientRect().toJSON();
@@ -147,19 +147,32 @@ try {
       for (const [width, height, scale] of [[1100, 800, 1], [800, 600, 1.25], [720, 560, 1.5]]) {
         const scenario = `${language} / ${theme} / ${width}x${height} @ ${scale}x`;
         await call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: false });
-        const { row, controls, actions, viewport } = await evaluate(measureNavigation, visibleNavigation);
-        assert.deepEqual(viewport, [width, height, scale], scenario);
-        assert.deepEqual(controls.map(control => control.label), labels, scenario);
-        let right = row.left;
-        for (const { label, box, contentFits, hasHitTarget } of controls) {
-          const message = `${scenario}: ${label} at ${Math.round(box.x)} with width ${Math.round(box.width)}`;
-          assert.ok(box.width > 0 && box.height > 0 && box.left >= right - 1 && box.right <= row.right + 1,
-            `${message} overlaps another control or exceeds the navigation row`);
-          assert.ok(contentFits && hasHitTarget, `${message} clips its content or cannot be clicked`);
-          right = box.right;
-        }
-        for (const action of actions) {
-          assert.equal(action.height, action.footer ? 34 : 30, `${scenario}: inconsistent height for ${action.label}`);
+        let baseline;
+        for (const index of [0, 2, 1]) {
+          await waitFor(`${scenario} / ${labels[index]}`, () => evaluate((findNavigation, index) => {
+            const button = findNavigation()?.querySelectorAll("button")[index];
+            if (!button || button.disabled) return false;
+            if (button.getAttribute("aria-pressed") === "true") return true;
+            button.click();
+            return false;
+          }, visibleNavigation, index));
+          const { row, controls, actions, viewport } = await evaluate(measureNavigation, visibleNavigation);
+          assert.deepEqual(viewport, [width, height, scale], scenario);
+          assert.deepEqual(controls.map(control => control.label), labels, scenario);
+          let right = row.left;
+          for (const { label, box, contentFits, hasHitTarget } of controls) {
+            const message = `${scenario}: ${label} at ${Math.round(box.x)} with width ${Math.round(box.width)}`;
+            assert.ok(box.width > 0 && box.height > 0 && box.left >= right - 1 && box.right <= row.right + 1,
+              `${message} overlaps another control or exceeds the navigation row`);
+            assert.ok(contentFits && hasHitTarget, `${message} clips its content or cannot be clicked`);
+            right = box.right;
+          }
+          for (const action of actions) {
+            assert.equal(action.height, action.footer ? 34 : 30, `${scenario}: inconsistent height for ${action.label}`);
+          }
+          const positions = controls.map(({ box }) => [box.x, box.y, box.width, box.height]);
+          baseline ??= positions;
+          assert.deepEqual(positions, baseline, `${scenario}: navigation moved on ${labels[index]}`);
         }
         console.log(`Navigation fits: ${scenario}`);
       }

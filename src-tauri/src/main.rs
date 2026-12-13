@@ -849,6 +849,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(desktop_update::Installation::default())
+        .manage(desktop_update::UpdateCache::default())
         .manage(desktop_tray::TrayState::default())
         .manage(PendingBundle::default())
         .manage(ExportPreviewCancel::default())

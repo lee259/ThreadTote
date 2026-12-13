@@ -130,6 +130,7 @@ export function HooksTab({ disabled }: { disabled: boolean }) {
                 <div className={styles.controlRight}>
                   <Switch
                     size="xs"
+                    aria-label={t("Enable hook {0}", rule.id)}
                     checked={rule.enabled}
                     disabled={controlsDisabled}
                     onChange={event => {

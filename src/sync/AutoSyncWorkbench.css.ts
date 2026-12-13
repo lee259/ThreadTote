@@ -15,7 +15,7 @@ export const setupCard = style({
   width: "100%",
   maxWidth: 480,
   border: `1px solid ${theme.border.subtle}`,
-  borderRadius: 12,
+  borderRadius: theme.radius.medium,
   background: theme.surface.panel,
   padding: "22px 24px",
   display: "grid",
@@ -24,14 +24,14 @@ export const setupCard = style({
 
 export const setupTitle = style({
   margin: 0,
-  fontSize: 16,
+  fontSize: 20,
   fontWeight: 600,
   color: theme.text.primary,
 });
 
 export const setupDesc = style({
   margin: 0,
-  fontSize: 12.5,
+  fontSize: 13,
   lineHeight: 1.5,
   color: theme.text.secondary,
 });

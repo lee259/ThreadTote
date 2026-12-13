@@ -1,7 +1,7 @@
-import { WorkbenchFooter, WorkbenchLayout, WorkbenchRoute } from "../shared/Workbench";
+import { WorkbenchFooter, WorkbenchRoute } from "../shared/Workbench";
 import { WorkbenchTask } from "../shared/WorkbenchTask";
 import { Button, CopyButton } from "@mantine/core";
-import type { ReactNode, RefObject } from "react";
+import type { RefObject } from "react";
 import { formatSize } from "../shared/format";
 import { useLanguage } from "../i18n/i18n";
 import { IconCheck, IconCopy } from "../shared/icons";
@@ -10,7 +10,6 @@ import * as workbench from "../shared/Workbench.css";
 import * as styles from "./ExportOverview.css";
 
 export function SavedBundlePanel({
-  modeNav,
   disabled,
   savedPath,
   savedBytes,
@@ -18,7 +17,6 @@ export function SavedBundlePanel({
   onRestore,
   onBack,
 }: {
-  modeNav?: ReactNode;
   disabled: boolean;
   savedPath: string;
   savedBytes?: number;
@@ -29,8 +27,7 @@ export function SavedBundlePanel({
   const { t } = useLanguage();
   return (
     <section className="view-shell" aria-label={t("Move out")}>
-      <WorkbenchLayout>
-        <div className={workbench.sidebar}>{modeNav}</div>
+      <div className={workbench.singlePane}>
         <div className={workbench.main}>
           <header className={workbench.mainHeader} data-tauri-drag-region>
             <div className={workbench.mainHeaderTop}>
@@ -63,7 +60,7 @@ export function SavedBundlePanel({
             </div>
           </div>
         </div>
-      </WorkbenchLayout>
+      </div>
       <WorkbenchFooter>
         <p className={stageStyles.metadata}>{t("Migration bundle")}</p>
         <div className={workbench.footerActions}>

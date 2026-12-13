@@ -26,7 +26,7 @@ export function useDesktopUpdate() {
   const phaseRef = useRef<UpdateState["phase"]>("checking");
   const lastCheckedAtRef = useRef(0);
   const requestId = useRef(0);
-  const inFlightRef = useRef(false);
+  const inFlightRef = useRef<ReturnType<typeof checkForUpdate> | null>(null);
 
   phaseRef.current = state.phase;
 
@@ -34,22 +34,23 @@ export function useDesktopUpdate() {
     if (phaseRef.current !== "ready" && phaseRef.current !== "checking") return;
     if (mode === "silent" && inFlightRef.current) return;
     const id = ++requestId.current;
-    inFlightRef.current = true;
+    const pending = inFlightRef.current ?? checkForUpdate();
+    inFlightRef.current = pending;
     lastCheckedAtRef.current = Date.now();
     if (mode === "manual") setState({ phase: "checking" });
 
-    const result = await checkForUpdate();
-    // The macOS menu can start a second check before the startup check finishes.
-    // Only the latest request may change the offer or clear the in-flight flag.
+    // The menu and startup check share a request. An install invalidates
+    // both listeners so a late result never overwrites download progress.
+    const result = await pending;
     if (id !== requestId.current) return;
-    inFlightRef.current = false;
+    inFlightRef.current = null;
     if (mode === "silent" && !result.status) return;
     if (result.status?.status === "available") {
       const version = result.status.version;
       setDismissedVersion(prev => mode === "manual" || prev !== version ? null : prev);
     }
     setState(current => current.phase === "checking" || current.phase === "ready"
-      ? mode === "manual" ? result : { phase: "ready", status: result.status }
+      ? result
       : current);
   }
 
@@ -101,8 +102,9 @@ export function useDesktopUpdate() {
   }
 
   async function install(version: string) {
+    if (phaseRef.current !== "ready") return;
     requestId.current += 1;
-    inFlightRef.current = false;
+    inFlightRef.current = null;
     phaseRef.current = "updating";
     let acceptingProgress = true;
     setState({ phase: "updating" });
@@ -112,7 +114,10 @@ export function useDesktopUpdate() {
         setState(current => current.phase === "updating" ? { ...current, progress } : current);
       });
     } catch (error) {
-      setState({ phase: "ready", status: { status: "available", version }, error: String(error) });
+      const message = String(error);
+      const stale = message === "This update is no longer available. Check again." ||
+        message === "Could not reach the update server. Check your connection and retry.";
+      setState({ phase: "ready", status: stale ? undefined : { status: "available", version }, error: message });
       return;
     } finally {
       acceptingProgress = false;

@@ -11,6 +11,7 @@ const MENU_OPEN_RESTORE_FOLDER: &str = "open-restore-folder";
 const MENU_VIEW_EXPORT: &str = "view-export";
 const MENU_VIEW_IMPORT: &str = "view-import";
 const MENU_VIEW_SYNC: &str = "view-sync";
+const MENU_UPDATE_FROM_BUNDLE: &str = "update-from-bundle";
 const MENU_RESCAN: &str = "rescan";
 const MENU_FIND: &str = "find";
 const MENU_OPEN_GUIDE_EN: &str = "open-guide-en";
@@ -98,38 +99,45 @@ pub fn build_menu(app: &AppHandle, zh: bool) -> tauri::Result<Menu<Wry>> {
         Some("CmdOrCtrl+Shift+O"),
     )?;
 
+    let view_sync = MenuItem::with_id(
+        app,
+        MENU_VIEW_SYNC,
+        label(zh, "Sync", "同步"),
+        true,
+        Some("CmdOrCtrl+1"),
+    )?;
     let view_export = MenuItem::with_id(
         app,
         MENU_VIEW_EXPORT,
         label(zh, "Export", "导出"),
         true,
-        Some("CmdOrCtrl+1"),
+        Some("CmdOrCtrl+2"),
     )?;
     let view_import = MenuItem::with_id(
         app,
         MENU_VIEW_IMPORT,
-        label(zh, "Import Migration Bundle", "导入迁移包"),
-        true,
-        Some("CmdOrCtrl+2"),
-    )?;
-    let view_sync = MenuItem::with_id(
-        app,
-        MENU_VIEW_SYNC,
-        label(zh, "Sync Sessions", "同步会话"),
+        label(zh, "Import", "导入"),
         true,
         Some("CmdOrCtrl+3"),
+    )?;
+    let update_from_bundle = MenuItem::with_id(
+        app,
+        MENU_UPDATE_FROM_BUNDLE,
+        label(zh, "Update from Bundle", "从迁移包更新"),
+        true,
+        None::<&str>,
     )?;
     let rescan = MenuItem::with_id(
         app,
         MENU_RESCAN,
-        label(zh, "Rescan Local Data", "重新扫描本地数据"),
+        label(zh, "Refresh Current View", "刷新当前页面"),
         true,
         Some("CmdOrCtrl+R"),
     )?;
     let find = MenuItem::with_id(
         app,
         MENU_FIND,
-        label(zh, "Search Export List", "搜索导出清单"),
+        label(zh, "Search Current List", "搜索当前清单"),
         true,
         Some("CmdOrCtrl+F"),
     )?;
@@ -244,9 +252,10 @@ pub fn build_menu(app: &AppHandle, zh: bool) -> tauri::Result<Menu<Wry>> {
         label(zh, "View", "视图"),
         true,
         &[
+            &view_sync,
             &view_export,
             &view_import,
-            &view_sync,
+            &update_from_bundle,
             &PredefinedMenuItem::separator(app)?,
             &rescan,
             &find,
@@ -387,6 +396,7 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
         | MENU_VIEW_EXPORT
         | MENU_VIEW_IMPORT
         | MENU_VIEW_SYNC
+        | MENU_UPDATE_FROM_BUNDLE
         | MENU_RESCAN
         | MENU_FIND => {}
         _ => return,

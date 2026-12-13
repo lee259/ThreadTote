@@ -157,12 +157,13 @@ export function SyncActivity({ view, onViewChange, items, incoming = [], remoteU
         ) : remoteUnknown || cached ? null : <Text size="xs" c="dimmed">{t("No files pending sync.")}</Text>)}
         {excluded > 0 && <Text size="xs" c="dimmed">{t("{0} exceed the sync size limit", excluded)}</Text>}
       </Group>
-      <DesktopModal opened={opened} closeOnEscape={!query || showingPreview}
+      <DesktopModal opened={opened} closeOnEscape={!query && !showingPreview}
       onKeyDown={event => {
-        if (!event.nativeEvent.isComposing && event.key === "Escape" && query && !showingPreview) {
+        if (!event.nativeEvent.isComposing && event.key === "Escape" && (query || showingPreview)) {
           event.stopPropagation();
           event.preventDefault();
-          clearQuery();
+          if (showingPreview) closeItemPreview();
+          else clearQuery();
         }
       }} onClose={() => {
         returnTo.current = null;
@@ -170,7 +171,7 @@ export function SyncActivity({ view, onViewChange, items, incoming = [], remoteU
         onViewChange(undefined);
         setQuery("");
         setLimit(50);
-      }} size="xl" centered
+      }} size="xl"
         title={t(showingPreview ? "Content preview" : "All pending sync items")}
         closeButtonProps={{ "aria-label": t("Close") }}
         classNames={{

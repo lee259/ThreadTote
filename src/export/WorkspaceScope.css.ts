@@ -1,4 +1,4 @@
-import { keyframes, style } from "@vanilla-extract/css";
+import { globalStyle, keyframes, style } from "@vanilla-extract/css";
 import { theme, windowWidth } from "../shared/theme.css";
 
 export {
@@ -78,13 +78,13 @@ export const agentRow = style({
   display: "flex",
   alignItems: "center",
   gap: 8,
-  padding: "4px 8px",
+  padding: "1px 8px",
   borderRadius: theme.radius.small,
   transition: "background-color 110ms ease",
   selectors: {
     "&:hover": { background: theme.surface.hover },
     '&[data-active="true"]': {
-      background: "var(--bg-active-nav)",
+      background: theme.accent.surface,
     },
   },
 });
@@ -95,7 +95,7 @@ export const agentFilterBtn = style({
   gap: 7,
   flex: 1,
   minWidth: 0,
-  height: 24,
+  height: "var(--control-height)",
   padding: 0,
   border: 0,
   background: "transparent",
@@ -560,6 +560,7 @@ export const optionsProjectsDisclosure = style({
 });
 
 export const optionsProjectsSummary = style({
+  minHeight: "var(--control-height)",
   display: "flex",
   alignItems: "center",
   justifyContent: "space-between",
@@ -651,15 +652,17 @@ export const readOnlyItem = style({
   minWidth: 0,
 });
 
+export const scopeShell = style({ background: theme.surface.panel });
 export const syncNav = style({
-  padding: "10px 12px",
-  display: "grid",
-  gap: 2,
+  padding: "8px 16px",
+  display: "flex", justifyContent: "center", gap: 8, flexWrap: "wrap",
   borderBottom: `1px solid ${theme.border.subtle}`,
 });
 
+globalStyle(`${syncNav} button`, { width: "auto", paddingInline: 12, fontSize: 13 });
+
 export const reviewNote = style({
-  margin: 16,
+  margin: 0,
   color: theme.text.secondary,
   fontSize: 13,
   lineHeight: 1.6,

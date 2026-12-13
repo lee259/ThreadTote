@@ -2,15 +2,6 @@ import { globalStyle, style } from "@vanilla-extract/css";
 import { theme } from "../shared/theme.css";
 
 export const home = style({ background: theme.surface.panel });
-export const header = style({
-  display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 20px",
-  borderBottom: `1px solid ${theme.border.subtle}`, gap: 12, flexShrink: 0,
-});
-globalStyle(`${header}:has([data-platform="macos"])`, { paddingLeft: 86 });
-globalStyle(`${header} .sidebar-chrome`, { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "flex-end", flexShrink: 1 });
-globalStyle(`${header} .sidebar-brand-bar`, { order: 1, height: "auto", padding: 0 });
-globalStyle(`${header} .sidebar-chrome[data-platform] .sidebar-mode-nav`, { padding: 0, border: 0 });
-globalStyle(`${header} .migration-tabs`, { width: 240 });
 export const scroll = style({ overflowY: "auto", minHeight: 0, flex: 1 });
 export const content = style({ maxWidth: 732, margin: "0 auto", padding: "clamp(16px, 5vh, 44px) 32px 24px" });
 export const tools = style({ display: "flex", gap: 10, alignItems: "center", marginBottom: 14 });

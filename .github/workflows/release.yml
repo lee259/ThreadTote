@@ -62,6 +62,9 @@ jobs:
           pnpm test
           cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli
 
+      - name: Run native desktop update and shutdown tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --bin threadtote-desktop
+
       - name: Build macOS desktop package
         env:
           TAURI_UPDATER_PUBLIC_KEY: ${{ (github.event_name == 'push' || inputs.publish) && secrets.TAURI_UPDATER_PUBLIC_KEY || '' }}
@@ -180,6 +183,9 @@ jobs:
         run: pnpm test
       - name: Run Windows core and CLI tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli
+
+      - name: Run native desktop update and shutdown tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --bin threadtote-desktop
 
       - name: Build Windows desktop installer
         shell: pwsh

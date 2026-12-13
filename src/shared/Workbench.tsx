@@ -2,8 +2,8 @@ import { Paper } from "@mantine/core";
 import type { ReactNode } from "react";
 import * as styles from "./Workbench.css";
 
-export function WorkbenchLayout({ children }: { children: ReactNode }) {
-  return <div className={styles.workbench}>{children}</div>;
+export function WorkbenchLayout({ children, single = false }: { children: ReactNode; single?: boolean }) {
+  return <div className={single ? styles.detailPane : styles.workbench}>{children}</div>;
 }
 
 export function WorkbenchFooter({ children }: { children: ReactNode }) {

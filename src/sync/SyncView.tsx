@@ -1,20 +1,19 @@
+import { ImportTools } from "../shared/ImportTools";
 import { pill } from "../shared/appearance.css";
 import * as styles from "./SyncView.css";
 import * as stage from "../shared/MigrationStage.css";
 import * as workbench from "../shared/Workbench.css";
 import { useLanguage } from "../i18n/i18n";
 import { Alert, Button, Checkbox, NativeSelect } from "@mantine/core";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { WorkbenchFooter } from "../shared/Workbench";
 import { RouteCard } from "../shared/RouteCard";
 import { pathName } from "../shared/format";
 import {
   IconAlertTriangle,
   IconArrowRight,
-  IconFolder,
+  IconChevronRight,
   IconRefresh,
-  IconRestore,
-  IconSync,
   IconTerminal,
 } from "../shared/icons";
 import { SyncResult, warningAlertClasses } from "./SyncResult";
@@ -23,7 +22,6 @@ import { HistoryPanel } from "./HistoryPanel";
 import type { RestoreHistory, RestoreReport, SyncOptions, SyncReport, SyncRollback } from "../tauri/protocol";
 
 export interface SyncViewProps {
-  modeNav?: ReactNode;
   bundlePath: string;
   bundleEncrypted: boolean;
   identityPath: string;
@@ -55,7 +53,6 @@ export interface SyncViewProps {
 }
 
 export function SyncView({
-  modeNav,
   bundlePath,
   bundleEncrypted,
   identityPath,
@@ -107,29 +104,8 @@ export function SyncView({
   const configuration = (syncPreview ?? syncResult)?.configuration;
   return (
     <section className="view-shell" aria-label={t("Update from bundle")}>
-      <div className={workbench.workbench}>
-        <div className={workbench.sidebar}>
-          {modeNav}
-          <aside className={styles.sidebarContent} aria-label={t("Restore tools")}>
-            <div>
-              <div className={workbench.sectionLabel}>{t("Restore tools")}</div>
-              <div className={styles.sidebarNav}>
-                <button type="button" className={workbench.navButton} disabled={disabled} onClick={onBackToRestore}>
-                  <IconRestore size={14} className={workbench.navIcon} />
-                  <span className={styles.sidebarActionLabel}>{t("Import bundle")}</span>
-                </button>
-                <button type="button" className={workbench.navButton} data-active="true" aria-current="page" disabled={disabled}>
-                  <IconSync size={14} className={workbench.navIcon} />
-                  <span className={styles.sidebarActionLabel}>{t("Update from bundle")}</span>
-                </button>
-                <button type="button" className={workbench.navButton} disabled={disabled} onClick={onOpenRestoreFolder}>
-                  <IconFolder size={14} className={workbench.navIcon} />
-                  <span className={styles.sidebarActionLabel}>{t("Open existing restore folder")}</span>
-                </button>
-              </div>
-            </div>
-          </aside>
-        </div>
+      <div className={workbench.importPane} data-review={Boolean(syncPreview || syncResult)}>
+        <ImportTools incremental disabled={disabled} onSwitch={onBackToRestore} onOpenFolder={onOpenRestoreFolder} />
         <div className={workbench.main}>
           <header className={workbench.mainHeader} data-tauri-drag-region>
             <div className={workbench.mainHeaderTop} data-tauri-drag-region>
@@ -137,7 +113,7 @@ export function SyncView({
                 <h1 tabIndex={-1} className={workbench.mainTitle} ref={syncPreview || syncResult || syncError ? undefined : syncHeading}>
                   {t("Update from bundle")}
                 </h1>
-                <p className="view-subtitle">{t("Incremental update: merge newer sessions into an existing restore folder without overwriting conflicts (Codex & Claude Code).")}</p>
+                <p className="view-subtitle">{t("Add newer sessions to an existing restore folder. Conflicting files stay unchanged.")}</p>
               </div>
             </div>
           </header>
@@ -259,7 +235,7 @@ export function SyncView({
                                 conflict_skipped: "Conflict. Existing file kept.",
                               }[item.status])}</p>
                               {error && <p className={styles.syncChangeError} role="alert">{errorText(error.reason)}</p>}
-                              <details className={stage.detail}><summary className={stage.disclosure}>{t("View configuration")}</summary><pre className="item-preview-text">{item.preview}</pre></details>
+                              <details className={stage.detail}><summary className={stage.disclosure}><IconChevronRight size={14} className={stage.disclosureIcon} />{t("View configuration")}</summary><pre className="item-preview-text">{item.preview}</pre></details>
                             </li>
                           );
                         })}

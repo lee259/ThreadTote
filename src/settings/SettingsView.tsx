@@ -11,7 +11,7 @@ import {
   IconSync,
   IconWebhook,
 } from "../shared/icons";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { useLanguage, type Language } from "../i18n/i18n";
 import { desktop } from "../tauri/native";
 import type { AutoSyncConfig } from "../tauri/protocol";
@@ -56,8 +56,10 @@ export function SettingsView({
   });
   const transitionDuration = useReducedMotion() ? 0 : undefined;
   const focusTrapRef = useFocusTrap(true);
+  const scrollPane = useRef<HTMLDivElement>(null);
 
   function openSection(next: SettingsSection) {
+    if (next !== section && scrollPane.current) scrollPane.current.scrollTop = 0;
     setSection(next);
     setVisited(prev => prev[next] ? prev : { ...prev, [next]: true });
   }
@@ -146,7 +148,7 @@ export function SettingsView({
             </ActionIcon>
           </header>
 
-          <div className={styles.body} data-sync={section === "auto-sync" || undefined}>
+          <div ref={scrollPane} className={styles.body} data-sync={section === "auto-sync" || undefined}>
             <div className={styles.container}>
               {section === "general" && (
                 <>

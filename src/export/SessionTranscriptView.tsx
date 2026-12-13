@@ -162,6 +162,8 @@ export function SessionTranscriptView({
     <>
       <div className={styles.contentToolbar}>
         <TextInput
+          data-list-search
+          data-mantine-stop-propagation={query ? "true" : undefined}
           size="xs"
           className={styles.searchInput}
           value={query}
@@ -177,7 +179,8 @@ export function SessionTranscriptView({
           ) : undefined}
           onChange={event => setQuery(event.currentTarget.value)}
           onKeyDown={event => {
-            if (event.key === "Escape" && query) {
+            if (!event.nativeEvent.isComposing && event.key === "Escape" && query) {
+              event.preventDefault();
               event.stopPropagation();
               setQuery("");
             }

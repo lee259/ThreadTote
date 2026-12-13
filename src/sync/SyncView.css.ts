@@ -1,28 +1,6 @@
 import { globalStyle, style } from "@vanilla-extract/css";
 import { theme, windowWidth } from "../shared/theme.css";
 
-export const sidebarContent = style({
-  display: "grid",
-  alignContent: "start",
-  gap: 12,
-  minHeight: 0,
-  overflowY: "auto",
-  padding: "12px 12px",
-  "@media": {
-    [windowWidth.compact]: { padding: "6px 12px", gap: 4 },
-  },
-});
-
-export const sidebarNav = style({
-  display: "grid",
-  gap: 2,
-});
-
-export const sidebarActionLabel = style({
-  minWidth: 0,
-  overflowWrap: "anywhere",
-});
-
 export const body = style({
   flex: 1,
   minHeight: 0,

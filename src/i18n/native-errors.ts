@@ -96,6 +96,8 @@ export const nativeErrorsZhCN: Readonly<Record<string, string>> = {
   "The configuration changed. Refresh the preview.": "配置已变化，请重新预览。",
 
   "Choose a regular migration bundle file.": "请选择一个常规迁移包文件。",
+  "Could not reach the update server. Check your connection and retry.": "暂时无法获取更新信息，请检查网络后重试。",
+  "Update download failed. Check your connection and retry.": "更新包下载失败，请检查网络后重试。",
   "Could not check for updates. {0}": "检查更新失败。{0}",
   "Could not install the update. {0}": "安装更新失败。{0}",
   "Could not restart ThreadTote. {0}": "无法重启 ThreadTote。{0}",

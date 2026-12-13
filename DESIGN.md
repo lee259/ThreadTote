@@ -40,6 +40,10 @@ The [theme contract](src/shared/theme.css.ts) gives typed styles access to that 
 
 ## Interaction and control consistency
 
+- Keep the native View menu and keyboard shortcuts in the same order as the header. Cmd/Ctrl+1, 2 and 3 open Sync, Export and Import. Update from Bundle is a separate import action.
+- Search and refresh operate on the current view. A dialog owns its keyboard input. Escape clears a filter before leaving a preview, then returns to its list and restores focus. Only close the topmost dialog.
+- Keep feedback below the global header. Show failures within the dialog that initiated the action.
+
 - Sidebar destinations switch the main pane in place and expose one current page. Keep Git workspaces and sync history in that pane. Open a dialog for an individual confirmation, focused preview or settings. Keep brief task details in a popover. Native file and folder pickers open only for a selection.
 - Sync and Export edit the same destination in Settings → Auto-sync. Saving settings alone never starts a transfer. Keep the selected-file push action explicit and separate from a full sync.
 - Use the shared route card and file picker for both import flows. Show a remembered update destination before the user chooses a bundle.
@@ -47,7 +51,7 @@ The [theme contract](src/shared/theme.css.ts) gives typed styles access to that 
 
 ## Shared migration workbench
 
-Use the same mode navigation and fixed action bar across modes. Daily sync uses a centered single column with top navigation. Open the sidebar for local browsing, workspaces, history, removal review, Import, and Export. Keep the header focused on the current view and its controls. Place task progress and results near the top of the main pane. Keep the source and destination visible where the workflow has resolved them. Reuse the existing file selection, grouping, and detail controls where their behavior matches the task.
+Mount the brand, update indicator, mode navigation and settings once in the app header. Keep their position stable across views. Use a centered single column for daily sync, workspace management, history, removal review and import. Reserve sidebars for local browsing and export selection or preview. Share the same sync actions across overview and detail footers. Keep the header focused on the current view and its controls. Place task progress and results near the top of the main pane. Keep the source and destination visible where the workflow has resolved them. Reuse the existing file selection, grouping, and detail controls where their behavior matches the task.
 
 | Phase | Interaction |
 | --- | --- |
@@ -70,7 +74,7 @@ File-level sync stores files over 64 MiB as verified parts, up to 256 MiB per so
 - Keep storage management in Settings → Auto-sync. Keep Git storage upgrades distinct from duplicate cleanup. Show the branch, verified source size and per-device counts. Require explicit confirmation of client compatibility and expose undo until the next commit.
 - Show possible duplicate counts separately from pending transfers. Verify content on request and show both paths before confirmation. Filtering must never silently change which copies are removed. Show the undo deadline.
 - Separate local browsing from transfer actions. Workspace and global filters never limit a sync or hide items in a removal confirmation.
-- Link to Git workspaces below the agent rows and history in the footer. Keep both available in the detail sidebar. Use one settings form for device sync setup and edits. Make changes to login and hooks explicit.
+- Link to Git workspaces below the agent rows and history in the footer. Keep both available alongside local files and the overview in the secondary navigation. Use one settings form for device sync setup and edits. Make changes to login and hooks explicit.
 - Use **Update from bundle** under Import for an incremental restore. Use **Push selected files** in Export for the one-way action.
 
 ## Move out
@@ -82,7 +86,7 @@ File-level sync stores files over 64 MiB as verified parts, up to 256 MiB per so
 
 ## Move in
 
-Use the same workbench frame as Move out, with a sidebar, a stage header, a scrollable content area, and a full-width action bar. Keep existing restore folders and session sync in the sidebar during setup and after restoration. Show a compact file drop row and place the file picker in the action bar. After opening a bundle, show its path and destination in compact rows and request the receiving private key inline when the package is encrypted. Use the sidebar for the source and destination during preview. In the main pane, show the agent and summary counts with the full file list collapsed. Restore to a new directory by default and show the planned writes before the primary restore action.
+Use a centered stage with a scrollable body and a full-width action bar. Full restore and incremental import share the same toolbar with a shortcut for existing restore folders. Show a compact file drop row and place the file picker in the action bar. After opening a bundle, show its path and destination in compact rows and request the receiving private key inline when the package is encrypted. Show the source and destination below the preview title. In the main pane, show the agent and summary counts with the full file list collapsed. Restore to a new directory by default and show the planned writes before the primary restore action.
 
 For a combined bundle, preview each provider’s destination and restore all providers under the chosen folder. Let users open the individual provider reports to continue. Show the result summary and copyable resume commands. Place file lists, Git checkout association, reference relinking, verification, configuration activation and history rollback under details. Surface items that need attention and keep successful writes visible when verification fails. Ask users to sign in or configure their provider if the resumed agent requires it.
 

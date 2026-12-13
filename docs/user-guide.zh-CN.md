@@ -51,13 +51,13 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-桌面端和独立 CLI 可从 [v0.4.25 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.25) 下载，两者可以互读迁移包。
+桌面端和独立 CLI 可从 [v0.4.26 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.26) 下载，两者可以互读迁移包。
 
-- **macOS 桌面端**下载 `ThreadTote-0.4.25-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
-- **Windows 桌面端**运行 `ThreadTote-0.4.25-windows-x64-setup.exe`，安装到当前用户。
-- **macOS CLI** 下载 `threadtote-0.4.25-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
-- **Windows CLI** 下载 `threadtote-0.4.25-windows-x64.zip`，解压出 `threadtote.exe` 并加入 `PATH` 后运行 `threadtote --version`。
-- **Linux CLI** 下载 `threadtote-0.4.25-linux-x64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
+- **macOS 桌面端**下载 `ThreadTote-0.4.26-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
+- **Windows 桌面端**运行 `ThreadTote-0.4.26-windows-x64-setup.exe`，安装到当前用户。
+- **macOS CLI** 下载 `threadtote-0.4.26-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
+- **Windows CLI** 下载 `threadtote-0.4.26-windows-x64.zip`，解压出 `threadtote.exe` 并加入 `PATH` 后运行 `threadtote --version`。
+- **Linux CLI** 下载 `threadtote-0.4.26-linux-x64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
 
 下载安装包无需 Node.js 或 Rust。迁移 Git 项目时需要本机 Git。续接会话时，请在新设备安装对应的 Agent。Release 同时提供 `SHA256SUMS`，可用 `shasum -a 256` 计算下载文件的摘要，与清单核对。
 
@@ -316,7 +316,7 @@ threadtote auto-sync run --pull-only
 
 ## 更新 ThreadTote
 
-- **桌面端**启动时会自动检查更新，也可以在侧栏左下角手动检查。发现新版后点「更新」，ThreadTote 会下载、验签、安装并重启。如果已安装的旧版仍通过 DMG 更新，先用 DMG 手动装一次支持应用内更新的版本。
+- **桌面端**启动时会自动检查更新，也可以在「设置 → 通用 → 软件更新」中手动检查。应用会复用 30 分钟内查到的版本信息。网络异常时可重试，或点击「手动下载」打开发行页。发现新版后点「更新」，ThreadTote 会下载、验签、安装并重启。如果已安装的旧版仍通过 DMG 更新，先用 DMG 手动装一次支持应用内更新的版本。
 - **CLI** 通过 Homebrew 安装的版本运行 `brew upgrade lee259/threadtote/threadtote`。通过发行压缩包独立安装的版本运行 `threadtote update` 检查更新，或运行 `threadtote update --apply` 安装更新。
 
 桌面端的应用内更新适用于 Apple Silicon Mac 和 Windows x64，读取 GitHub 的最新稳定发行版。Windows 的当前用户 NSIS 安装器会关闭 ThreadTote、安装更新并重新启动应用。独立安装的 macOS CLI 更新包会按发行版中的 `SHA256SUMS` 核对。
@@ -331,7 +331,7 @@ threadtote auto-sync run --pull-only
 - 手动运行 Release，保持 `publish` 关闭，可进行完整的跨平台打包和安装验证。验证产物可从该次运行下载，不创建发行版。
 - 推送版本标签或手动运行 Release 并开启 `publish`，会对同一提交执行检查、构建、安装验证和发布。发布直接使用已验证的构建产物。正式发布后验证 Windows 应用内升级，也可手动运行该检查。
 
-把两个平台的 `release/bundle/release-assets` 产物放到同一个目录，从仓库根目录运行 `pnpm build:desktop:manifest <产物目录>`，生成同时包含两个平台的 `latest.json`。将清单、DMG、macOS 更新包、Windows 的 `ThreadTote-<version>-windows-x64-setup.exe` 以及两份更新签名 `.sig` 上传到对应的 `v<version>` 发行版。资产齐全后再发布，应用会从 GitHub 的最新稳定发行版读取清单。
+把两个平台的 `release/bundle/release-assets` 产物放到同一个目录，从仓库根目录运行 `pnpm build:desktop:manifest <产物目录>`，使用仓库公钥校验两个更新包及其签名中的版本号，校验通过后生成包含两个平台的 `latest.json`。将清单、DMG、macOS 更新包、Windows 的 `ThreadTote-<version>-windows-x64-setup.exe` 以及两份更新签名 `.sig` 上传到对应的 `v<version>` 发行版。资产齐全后再发布，应用会从 GitHub 的最新稳定发行版读取清单。
 
 ## 开发与构建
 

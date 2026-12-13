@@ -76,7 +76,7 @@ export function CleanupDialog({ storage, destination, disabled, onClose }: {
   const title = t(storage ? "Upgrade Git storage" : "Duplicate cleanup");
   const close = () => { if (!writing) onClose(changed || Boolean(error)); };
   const undo = result?.undo;
-  return <DesktopModal opened centered size="lg" title={title} onClose={close}
+  return <DesktopModal opened size="lg" title={title} onClose={close}
     closeButtonProps={{ "aria-label": t("Close"), disabled: writing }}
     closeOnClickOutside={false} closeOnEscape={!writing && !undoing && !query}
     onKeyDown={event => {

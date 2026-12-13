@@ -1,5 +1,6 @@
+import { ImportTools } from "../shared/ImportTools";
 import { WorkbenchTask } from "../shared/WorkbenchTask";
-import { WorkbenchFooter, WorkbenchLayout, WorkbenchRoute } from "../shared/Workbench";
+import { WorkbenchFooter, WorkbenchRoute } from "../shared/Workbench";
 import { inlineNote, pill, surfaceIcon } from "../shared/appearance.css";
 import * as styles from "./RestoreView.css";
 import { ClaudeProfile, ConfigurationPanel, LinkedCheckout, ReferenceList } from "./RestoreDetails";
@@ -7,7 +8,7 @@ import { CopyCommand, MemoryPanel, SessionVerificationPanel, VerificationList } 
 import { DependencyPanel } from "./DependencyPanel";
 import { useLanguage } from "../i18n/i18n";
 import { Button } from "@mantine/core";
-import { type ReactNode, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { ProviderRestoreList } from "./ProviderRestoreList";
 import { RestoreSetup } from "./RestoreSetup";
 import * as stage from "../shared/MigrationStage.css";
@@ -19,16 +20,12 @@ import {
   IconArrowRight,
   IconCheck,
   IconChevronRight,
-  IconFolder,
   IconInfo,
   IconRefresh,
-  IconRestore,
-  IconSync,
 } from "../shared/icons";
 import type { ReconnectionCheck, ConfigurationAction, ConfigurationPlan, MemoryVerification, RestoreProgress, RestoreReport, SessionVerification } from "../tauri/protocol";
 
 export interface RestoreViewProps {
-  modeNav?: ReactNode;
   paths: { bundle: string; identity: string; destination: string; project: string };
   bundleEncrypted: boolean;
   dragging: boolean;
@@ -67,7 +64,6 @@ export interface RestoreViewProps {
 }
 
 export function RestoreView({
-  modeNav,
   paths,
   bundleEncrypted,
   dragging,
@@ -123,35 +119,8 @@ export function RestoreView({
 
   return (
     <section className="view-shell" aria-label={t("Restore bundle")}>
-      <WorkbenchLayout>
-        <div className={workbench.sidebar}>
-          {modeNav}
-          <aside className={styles.sidebarContent} aria-label={t(restorePreview ? "Restore folder" : "Restore tools")}>
-            {(report || restoreOperation) && <WorkbenchRoute
-              source={{ label: t("Migration bundle"), value: pathName(paths.bundle), path: true }}
-              destination={{ label: t("Restore folder"), value: report?.destination ?? paths.destination, path: true }}
-            />}
-            {!restorePreview && (
-              <div>
-                <div className={workbench.sectionLabel}>{t("Restore tools")}</div>
-                <div className={styles.secondaryActions}>
-                  <button type="button" className={workbench.navButton} data-active="true" aria-current="page" disabled={disabled}>
-                    <IconRestore size={14} className={workbench.navIcon} />
-                    <span className={styles.sidebarActionLabel}>{t("Import bundle")}</span>
-                  </button>
-                  <button type="button" className={workbench.navButton} disabled={disabled} onClick={onOpenSync}>
-                    <IconSync size={14} className={workbench.navIcon} />
-                    <span className={styles.sidebarActionLabel}>{t("Update from bundle")}</span>
-                  </button>
-                  <button type="button" className={workbench.navButton} disabled={disabled} onClick={onOpenRestoreFolder}>
-                    <IconFolder size={14} className={workbench.navIcon} />
-                    <span className={styles.sidebarActionLabel}>{t("Open existing restore folder")}</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </aside>
-        </div>
+      <div className={workbench.importPane} data-review={Boolean(report || restoreOperation)}>
+        {!restorePreview && <ImportTools disabled={disabled} onSwitch={onOpenSync} onOpenFolder={onOpenRestoreFolder} />}
         <div className={workbench.main}>
           <header className={workbench.mainHeader} data-tauri-drag-region>
             <div className={workbench.mainHeaderTop} data-tauri-drag-region>
@@ -170,7 +139,7 @@ export function RestoreView({
                 ) : (
                   <div>
                     <h1 className={workbench.mainTitle} tabIndex={-1} ref={restoreError ? undefined : restoreHeading}>{t("Move in")}</h1>
-                    <p className="view-subtitle">{t("Full restore into a new empty folder (best for first-time setup on a new computer).")}</p>
+                    <p className="view-subtitle">{t("Restore the bundle into a new folder on this device.")}</p>
                   </div>
                 )}
               </div>
@@ -180,6 +149,12 @@ export function RestoreView({
                 </Button>
               )}
             </div>
+            {(report || restoreOperation) && <aside aria-label={t("Restore folder")}>
+              <WorkbenchRoute
+                source={{ label: t("Migration bundle"), value: pathName(paths.bundle), path: true }}
+                destination={{ label: t("Restore folder"), value: report?.destination ?? paths.destination, path: true }}
+              />
+            </aside>}
           </header>
           <div className={styles.body}>
             {restoreOperation ? (
@@ -375,7 +350,7 @@ export function RestoreView({
             ) : null}
           </div>
         </div>
-      </WorkbenchLayout>
+      </div>
       {(!restored || needsVerification) && (
         <WorkbenchFooter>
               {restorePreview

@@ -9,7 +9,7 @@ export const overlay = style({
   alignItems: "center",
   justifyContent: "center",
   padding: 24,
-  background: "color-mix(in srgb, var(--mantine-color-black) 42%, transparent)",
+  background: "var(--dialog-overlay)",
   backdropFilter: "blur(4px)",
   WebkitBackdropFilter: "blur(4px)",
   "@media": {
@@ -23,6 +23,7 @@ export const panel = style({
   height: "min(640px, calc(100vh - 48px))",
   minHeight: 460,
   borderRadius: "var(--radius-lg)",
+  color: theme.text.primary,
   overflow: "hidden",
   background: theme.surface.panel,
   border: `1px solid ${theme.border.subtle}`,
@@ -77,7 +78,7 @@ export const topBar = style({
   alignItems: "center",
   justifyContent: "space-between",
   minHeight: 54,
-  padding: "0 16px 0 24px",
+  padding: "0 16px 0 20px",
   borderBottom: `1px solid ${theme.border.subtle}`,
   flexShrink: 0,
 });
@@ -99,6 +100,7 @@ export const body = style({
   flex: 1,
   minHeight: 0,
   overflowY: "auto",
+  scrollPaddingTop: 12,
   padding: "24px 36px 36px",
   selectors: { "&[data-sync]": { paddingBottom: 0, scrollPaddingBottom: 84 } },
   scrollbarWidth: "thin",
@@ -124,6 +126,7 @@ export const groupSection = style({
 export const groupHeadingRow = style({
   display: "flex",
   alignItems: "baseline",
+  flexWrap: "wrap",
   justifyContent: "space-between",
   gap: 12,
 });
@@ -138,7 +141,7 @@ export const groupTitle = style({
 export const card = style({
   display: "flex",
   flexDirection: "column",
-  borderRadius: 10,
+  borderRadius: theme.radius.medium,
   border: `1px solid ${theme.border.subtle}`,
   background: theme.surface.panel,
   overflow: "hidden",
@@ -181,6 +184,7 @@ export const label = style({
 export const desc = style({
   color: theme.text.muted,
   fontSize: 12,
+  overflowWrap: "anywhere",
   lineHeight: 1.45,
 });
 
@@ -313,7 +317,7 @@ export const statusError = style({
 export const emptyCard = style({
   margin: 0,
   padding: "20px 16px",
-  borderRadius: 10,
+  borderRadius: theme.radius.medium,
   border: `1px dashed ${theme.border.strong}`,
   color: theme.text.muted,
   fontSize: 12.5,
@@ -321,6 +325,7 @@ export const emptyCard = style({
 });
 
 export const hookTitle = style({
+  overflowWrap: "anywhere",
   display: "inline-flex",
   alignItems: "center",
   gap: 6,

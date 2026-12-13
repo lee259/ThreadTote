@@ -7,7 +7,7 @@ import { WorkspaceScope } from "./WorkspaceScope";
 import { ExportPreviewPanel } from "./ExportPreviewPanel";
 import { useLanguage } from "../i18n/i18n";
 import { Checkbox, TextInput } from "@mantine/core";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { ItemPreviewModal, type PreviewItem } from "./ItemPreviewModal";
 import { isValidRecipient } from "./selection";
 import type { Agent, ItemPreview } from "../tauri/protocol";
@@ -70,10 +70,8 @@ export function ExportView({
   onSyncToRemote,
   onOpenRemoteSetup,
   onCancelRemoteSync,
-  modeNav,
   onCancelTask,
 }: ExportViewProps & {
-  modeNav?: ReactNode;
   onCancelTask: () => void;
   onRestore: (bundlePath?: string) => void;
 }) {
@@ -162,7 +160,6 @@ export function ExportView({
   if (savedPath) {
     return (
       <SavedBundlePanel
-        modeNav={modeNav}
         disabled={disabled}
         savedPath={savedPath}
         savedBytes={savedBytes}
@@ -180,7 +177,6 @@ export function ExportView({
     }
     return (
       <ExportPreviewPanel
-        modeNav={modeNav}
         task={task}
         onCancelTask={preparingPreview ? onCancelTask : undefined}
         plan={exportPreview.plan}
@@ -213,7 +209,6 @@ export function ExportView({
   return (
     <>
       <WorkspaceScope
-        modeNav={modeNav}
         task={task}
         onCancelTask={preparingPreview ? onCancelTask : undefined}
         agentScopes={agentScopes}

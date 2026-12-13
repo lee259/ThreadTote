@@ -1438,6 +1438,22 @@ describe("桌面迁移", () => {
     expect(screen.getByRole("button", { name: "需要接收设备公钥" })).toBeTruthy();
   });
 
+  it("密钥生成失败时在最上层对话框提示，关闭后返回设置", async () => {
+    const user = userEvent.setup();
+    api.generateKey.mockRejectedValueOnce(new Error("Fixture key error"));
+    render(<DesktopApp />);
+    await waitForExportReady();
+    await user.click(screen.getByRole("button", { name: "设置" }));
+    await user.click(screen.getByRole("button", { name: "接收密钥" }));
+    const keys = within(await screen.findByRole("dialog", { name: "加密接收设置" }));
+    await user.click(keys.getByRole("button", { name: "生成接收密钥" }));
+    expect((await keys.findByRole("alert")).textContent).toBe("Fixture key error");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "加密接收设置" })).toBeNull());
+    expect(screen.getByRole("dialog", { name: "设置" })).toBeTruthy();
+    expect(screen.queryByText("Fixture key error")).toBeNull();
+  });
+
   it("从设置打开接收密钥，可生成并复制公钥", async () => {
     const user = userEvent.setup();
     api.generateKey.mockResolvedValueOnce({
@@ -1470,7 +1486,13 @@ describe("桌面迁移", () => {
     const user = userEvent.setup();
     render(<DesktopApp />);
     const nav = () => within(screen.getByRole("navigation", { name: "迁移方式" }));
-    const tabNames = () => nav().getAllByRole("button").map(button => button.textContent);
+    const header = document.querySelector(".app-header");
+    expect(header).toBeTruthy();
+    const tabNames = () => {
+      expect(document.querySelectorAll(".app-header")).toHaveLength(1);
+      expect(header?.contains(screen.getByRole("navigation", { name: "迁移方式" }))).toBe(true);
+      return nav().getAllByRole("button").map(button => button.textContent);
+    };
     const moveIn = () => nav().getByRole("button", { name: "导入" });
     expect(tabNames()).toEqual(["同步", "导出", "导入"]);
     expect(moveIn().getAttribute("aria-pressed")).toBe("false");
@@ -1535,7 +1557,7 @@ describe("桌面迁移", () => {
     expect(api.restartAfterUpdate).toHaveBeenCalledTimes(1);
   });
 
-  it("菜单检查先返回时，迟到的启动检查不能把下载进度改回发现新版", async () => {
+  it("菜单复用启动检查，安装时不再检查版本", async () => {
     const user = userEvent.setup();
     const offer = { status: "available" as const, version: "0.4.23" };
     let completeStartup!: (status: typeof offer) => void;
@@ -1550,13 +1572,57 @@ describe("桌面迁移", () => {
     render(<DesktopApp />);
     await waitForExportReady();
     await act(async () => api.onMenuAction.mock.calls[0]![0]("check-update"));
-    await user.click(await screen.findByRole("button", { name: "安装更新" }));
+    expect(api.checkUpdate).toHaveBeenCalledTimes(1);
     await act(async () => completeStartup(offer));
+    await user.click(await screen.findByRole("button", { name: "安装更新" }));
+    expect(api.checkUpdate).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "安装更新" })).toBeNull();
     expect(screen.getByRole("progressbar", { name: "正在准备下载…" })).toBeTruthy();
     await act(async () => report({ phase: "downloading", percent: 37 }));
     expect(screen.getByRole("progressbar", { name: "正在下载更新…" }).getAttribute("aria-valuenow")).toBe("37");
     await act(async () => finish());
+  });
+
+  it("安装时版本已失效会清除旧提示，重新检查后显示新版本", async () => {
+    const user = userEvent.setup();
+    api.checkUpdate.mockResolvedValueOnce({ status: "available", version: "0.4.24" })
+      .mockResolvedValueOnce({ status: "available", version: "0.4.25" });
+    api.installUpdate.mockRejectedValueOnce("This update is no longer available. Check again.");
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: "设置" }));
+    await user.click(await screen.findByRole("button", { name: "安装更新" }));
+    await screen.findByText("此更新已不可用，请重新检查。");
+    expect(screen.queryByText("发现新版 0.4.24")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "检查更新" }));
+    await within(screen.getByRole("region", { name: "设置" })).findByText("发现新版 0.4.25");
+    expect(api.restartAfterUpdate).not.toHaveBeenCalled();
+  });
+
+  it("手动检查离线时保留下载入口，恢复连接后可重新检查", async () => {
+    const user = userEvent.setup();
+    api.checkUpdate.mockRejectedValueOnce("Could not reach the update server. Check your connection and retry.")
+      .mockResolvedValueOnce({ status: "current", current_version: "0.4.25" });
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: "设置" }));
+    await screen.findByRole("link", { name: "手动下载" });
+    await user.click(screen.getByRole("button", { name: "检查更新" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(api.checkUpdate).toHaveBeenCalledTimes(2);
+    expect(api.installUpdate).not.toHaveBeenCalled();
+  });
+
+  it("更新包下载失败时提供手动下载并保留重试，不触发重启", async () => {
+    const user = userEvent.setup();
+    api.checkUpdate.mockResolvedValue({ status: "available", version: "0.4.25" });
+    api.installUpdate.mockRejectedValueOnce("Update download failed. Check your connection and retry.");
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: "设置" }));
+    await user.click(await screen.findByRole("button", { name: "安装更新" }));
+    await user.click(await screen.findByRole("link", { name: "手动下载" }));
+    expect(api.openExternalUrl).toHaveBeenCalledWith("https://github.com/lee259/ThreadTote/releases/latest");
+    expect(screen.getByRole("alert").textContent).toContain("更新包下载失败");
+    expect(screen.getByRole("button", { name: "安装更新" })).toBeTruthy();
+    expect(api.restartAfterUpdate).not.toHaveBeenCalled();
   });
 
   it("安装失败后可重试，重启失败后可以只重启", async () => {
@@ -1780,6 +1846,15 @@ it("handles native menu actions and syncs menu language", async () => {
   await act(async () => {
     dispatchMenu?.("view-sync");
   });
+  expect(screen.getByRole("dialog", { name: "设置" })).toBeTruthy();
+  fireEvent.keyDown(window, { key: "Escape" });
+  await act(async () => dispatchMenu?.("view-sync"));
+  expect(screen.getByRole("button", { name: "同步" }).getAttribute("aria-pressed")).toBe("true");
+  await act(async () => dispatchMenu?.("view-export"));
+  expect(screen.getByRole("button", { name: "导出" }).getAttribute("aria-pressed")).toBe("true");
+  await act(async () => dispatchMenu?.("view-import"));
+  expect(screen.getByRole("button", { name: "导入" }).getAttribute("aria-pressed")).toBe("true");
+  await act(async () => dispatchMenu?.("update-from-bundle"));
   await screen.findByRole("heading", { name: "从迁移包更新" });
 
   await act(async () => {
@@ -1915,7 +1990,7 @@ it("enables auto-sync, turns on launch at login, and syncs in one click without 
   });
 });
 
-it("shows a dismissible sidebar update banner and re-checks silently after reconnect", async () => {
+it("shows a dismissible header update banner and re-checks silently after reconnect", async () => {
   const user = userEvent.setup();
   const baseTime = 1_700_000_000_000;
   const nowSpy = vi.spyOn(Date, "now").mockReturnValue(baseTime);
@@ -2121,6 +2196,9 @@ it("shows synced and pending items in the Sync workbench tab", async () => {
   await screen.findByRole("region", { name: "自动同步" });
 
   await user.click(await screen.findByRole("button", { name: "本机文件" }));
+  fireEvent.keyDown(window, { key: "f", metaKey: true });
+  expect(document.activeElement?.id).toBe("bundle-scope-search");
+  expect(screen.getByRole("button", { name: "同步" }).getAttribute("aria-pressed")).toBe("true");
   await user.click(await screen.findByRole("tab", { name: "全局文件" }));
   await user.click(await screen.findByRole("button", { name: /共享 Skill/ }));
   await screen.findByText("keep-skill");
@@ -2229,6 +2307,9 @@ it("opens cross-workspace pending files and sync history from the Sync workbench
   await act(async () => resolveFirstPreview({ kind: "text", text: "Stale preview content", truncated: false }));
   expect(screen.queryByText("Stale preview content")).toBeNull();
   expect(pendingDialog.getByText("Second preview content")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(secondPreview);
+  expect(pendingDialog.getByRole("list", { name: "全部待同步" })).toBeTruthy();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.getByRole("button", { name: "2 项待同步" })).toBe(document.activeElement);
@@ -2796,6 +2877,17 @@ describe("Git duplicate cleanup", () => {
     await modal.findByText("windows / codex/sessions/a.jsonl.zst");
     return { user, modal };
   }
+
+  it("returns to the storage trigger on Escape without closing settings", async () => {
+    api.syncCleanup.mockResolvedValueOnce(preview);
+    const { user, modal } = await open();
+    modal.getByRole("button", { name: "移除 1 份副本" }).focus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "清理重复副本" })).toBeNull();
+    const settings = within(screen.getByRole("dialog", { name: "设置" }));
+    expect(settings.getByRole("button", { name: "预览去重" })).toBe(document.activeElement);
+    expect(api.syncCleanup).toHaveBeenCalledTimes(1);
+  });
 
   it("previews both paths, blocks filtered confirmation and requires explicit undo", async () => {
     api.syncCleanup.mockResolvedValueOnce(preview)

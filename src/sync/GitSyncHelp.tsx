@@ -46,7 +46,7 @@ export function GitSyncHelp({ raw = "", repo, repairable = false }: {
   return <>
     <Button variant="subtle" onClick={() => setOpened(true)}>{t("Troubleshoot")}</Button>
     <DesktopModal opened={opened} onClose={() => { setOpened(false); setPort(""); }}
-      size="lg" centered title={t("Git sync troubleshooting")} closeButtonProps={{ "aria-label": t("Close") }}>
+      size="lg" title={t("Git sync troubleshooting")} closeButtonProps={{ "aria-label": t("Close") }}>
       <Stack gap="sm">
         {issue === "path" && <>
           <Text size="sm">{t("On Windows, ThreadTote already enables long paths for sync. If the same file still fails, check for an unusually long folder or file name. Keep original sessions in place.")}</Text>

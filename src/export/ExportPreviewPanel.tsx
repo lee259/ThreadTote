@@ -61,7 +61,6 @@ function CollapsibleDependencies({ plan, disabled }: { plan: ExportPreview; disa
 }
 
 interface ExportPreviewPanelProps {
-  modeNav?: ReactNode;
   task?: ReactNode;
   onCancelTask?: () => void;
   plan: ExportPreview;
@@ -90,7 +89,6 @@ interface ExportPreviewPanelProps {
 }
 
 export function ExportPreviewPanel({
-  modeNav,
   task,
   onCancelTask, plan, heading, count, providerCounts, source, encrypt, recipient, includesMemories,
   disabled, onIncludeProject, onBackToSelect, onSave, onRefreshPreview, staleReason, changedPaths,
@@ -124,7 +122,6 @@ export function ExportPreviewPanel({
     <section className="view-shell" aria-label={t("Export preview")}>
       <WorkbenchLayout>
         <aside className={workbench.sidebar} aria-label={t("Export preview")}>
-          {modeNav}
           <nav className={previewStyles.sidebarNav} aria-label={t("Bundle scope")}>
             <span className={workbench.sectionLabel}>{t("Bundle scope")}</span>
             {providerList.length > 1 && (

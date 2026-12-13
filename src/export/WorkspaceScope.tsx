@@ -1,3 +1,4 @@
+import { SyncActions } from "../sync/SyncActions";
 import { ScanStatus } from "../shared/ScanStatus";
 import { WorkspaceFileRow } from "./WorkspaceFileRow";
 import { SyncPreviewFiles } from "../sync/SyncPreviewFiles";
@@ -67,10 +68,11 @@ const CATEGORY_ICONS: Record<Exclude<CategoryKey, "sessions">, typeof IconFolder
 
 const syncPages = [
   { id: "overview", label: "Sync overview", Icon: IconSync },
+  { id: "files", label: "Local files", Icon: IconFolder },
   { id: "projects", label: "Git workspaces", Icon: IconGitBranch },
   { id: "history", label: "Sync history", Icon: IconHistory },
 ] as const;
-export type SyncPage = typeof syncPages[number]["id"] | "files";
+export type SyncPage = typeof syncPages[number]["id"];
 
 export interface WorkspaceSyncMode {
   repairable?: boolean;
@@ -114,7 +116,6 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   encrypted: boolean;
   needsKey: boolean;
   encryption: ReactNode;
-  modeNav?: ReactNode;
   task?: ReactNode;
   onCancelTask?: () => void;
   syncMode?: WorkspaceSyncMode;
@@ -132,7 +133,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
     exportHeading, onToggleAgent, onToggleWorkspace, onToggleFile, onBatchToggleFiles,
     onClearAgents, onSelectAllAgents, onWorkspacesChange, onDependenciesChange, onToggleDependency, onBatchToggleDependencies, onPickProject,
     onRemoveProject, onPickKnowledge, onRemoveKnowledge, onExtrasChange, onScan, onPreview,
-    encrypted, needsKey, encryption, modeNav, syncMode, lastRemoteSyncReport, task, onCancelTask,
+    encrypted, needsKey, encryption, syncMode, lastRemoteSyncReport, task, onCancelTask,
     syncingRemote, remoteSyncCancelling, remoteSyncProgress,
     onCancelRemoteSync, onPreviewItem,
   } = props;
@@ -247,7 +248,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   }
 
   const activeTab = section;
-  const panel = !isSyncPreview && syncPages.find(item => item.id === syncMode?.page);
+  const panel = !isSyncPreview && syncPages.find(item => item.id !== "files" && item.id === syncMode?.page);
   const firstScan = scanning && !agentScopes.some(scope => scope.inventory && scope.count > 0);
   const scanningScopes = agentScopes.filter(scope => scope.scanning);
   const checkingAgent = scanningScopes.length === 1 ? scanningScopes[0]?.agent : undefined;
@@ -359,7 +360,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   const currentCheckedWorkspaces = currentEnabledAgents.filter(agent => currentGroup?.workspace?.included.has(agent)).length;
 
   const searchControl = (
-    <TextInput id="bundle-scope-search" ref={searchInput} size="xs" className={styles.mainSearch}
+    <TextInput data-list-search id="bundle-scope-search" ref={searchInput} size="xs" className={styles.mainSearch}
       aria-label={t("Search workspaces and content")} placeholder={t("Search workspaces and content")}
       leftSection={<IconSearch size={13} />} value={query} rightSectionPointerEvents="auto"
       rightSection={query ? (
@@ -370,7 +371,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
           }} />
       ) : null}
       onKeyDown={event => {
-        if (event.key === "Escape" && query) {
+        if (!event.nativeEvent.isComposing && event.key === "Escape" && query) {
           event.stopPropagation();
           onScopeEditorChange(previous => ({ ...previous, query: "" }));
         }
@@ -382,23 +383,21 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   );
 
   return (
-    <section className="view-shell" aria-label={syncMode ? t("Auto-sync") : t("Bundle export")}>
+    <section className={`view-shell ${styles.scopeShell}`} aria-label={syncMode ? t("Auto-sync") : t("Bundle export")}>
       <VisuallyHidden>
         <h1 tabIndex={-1} ref={exportHeading}>{syncMode ? t("Sync") : t("Move out")}</h1>
       </VisuallyHidden>
 
-      <WorkbenchLayout>
-        <aside className={styles.sidebar} aria-label={t("Scope groups")}>
-          {modeNav}
-          {syncMode && !isSyncPreview && <nav className={styles.syncNav} aria-label={t("Device sync")}>
-            {syncPages.map(({ id, label, Icon }) => <button key={id} type="button" className={styles.navButton}
-              aria-current={syncMode.page === id ? "page" : undefined} data-active={syncMode.page === id || undefined}
-              onClick={() => syncMode.onNavigate(id)}>
-              <Icon size={15} className={styles.navIcon} />{t(label)}
-            </button>)}
-          </nav>}
-          {isSyncPreview && <p className={styles.reviewNote}>{t("These files are absent locally. Confirm to remove their copies at the sync destination.")}</p>}
-          {!isSyncPreview && <div className={styles.agentPanel} role="group" aria-label={syncMode ? t("Local files") : t("Bundle scope")}>
+      {syncMode && !isSyncPreview && <nav className={styles.syncNav} aria-label={t("Device sync")}>
+        {syncPages.map(({ id, label, Icon }) => <button key={id} type="button" className={styles.navButton}
+          aria-current={syncMode.page === id ? "page" : undefined} data-active={syncMode.page === id || undefined}
+          onClick={() => syncMode.onNavigate(id)}>
+          <Icon size={15} className={styles.navIcon} />{t(label)}
+        </button>)}
+      </nav>}
+      <WorkbenchLayout single={Boolean(panel || isSyncPreview)}>
+        {!panel && !isSyncPreview && <aside className={styles.sidebar} aria-label={t("Scope groups")}>
+          <div className={styles.agentPanel} role="group" aria-label={syncMode ? t("Local files") : t("Bundle scope")}>
             <div className={styles.agentPanelHead}>
               <span>{syncMode ? t("Local files") : t("Bundle scope")}</span>
               <div className={styles.agentPanelActions}>
@@ -409,7 +408,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                   </Button>
                 )}
                 <ActionIcon variant="subtle" color="gray" disabled={disabled || effectiveSyncing || Boolean(checkLabel) || syncMode?.previewing}
-                  aria-label={syncMode ? t("Refresh sync status") : t("Rescan")} title={syncMode ? t("Refresh sync status") : t("Rescan")} onClick={onScan}>
+                  data-refresh-list aria-label={syncMode ? t("Refresh sync status") : t("Rescan")} title={syncMode ? t("Refresh sync status") : t("Rescan")} onClick={onScan}>
                   <IconRefresh size={13} />
                 </ActionIcon>
               </div>
@@ -492,9 +491,8 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                 </div>
               );
             })}
-          </div>}
+          </div>
 
-          {!isSyncPreview && <>
           <div className={styles.sidebarTabs} role="tablist" aria-label={t("Scope groups")}>
             <span className={styles.sidebarTabIndicator} data-tab={activeTab} aria-hidden="true" />
             <button type="button" role="tab" aria-selected={activeTab === "workspaces"}
@@ -564,8 +562,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
               </div>
             )}
           </div>
-          </>}
-        </aside>
+        </aside>}
 
         <div className={styles.scopeMain}>
           <div className={styles.mainHeader} data-tauri-drag-region>
@@ -726,6 +723,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                 )}
               </div>
             )}
+            {isSyncPreview && <p className={styles.reviewNote}>{t("These files are absent locally. Confirm to remove their copies at the sync destination.")}</p>}
             {!showSkeleton && syncMode && <WorkbenchRoute
               source={{ label: t("This device"), value: syncMode.deviceLabel }}
               destination={{ label: t("Sync location"), value: syncMode.destinationLabel, path: true }}
@@ -884,45 +882,23 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
               sourceBytes={sourceBytes} incompleteSourceSize={incompleteSourceSize} />
           )}
           <div className={styles.footerActions}>
-            {effectiveSyncing ? (
-              <Button variant="subtle" color="red" disabled={effectiveCancelling} onClick={syncMode ? syncMode.onCancelSync : onCancelRemoteSync}>
-                {effectiveCancelling ? t("Cancelling…") : t("Cancel")}
-              </Button>
-            ) : onCancelTask ? (
-              <Button variant="subtle" onClick={onCancelTask}>{t("Cancel")}</Button>
-            ) : syncMode?.previewPending !== undefined ? (
+            {syncMode ? (
               <>
-                <Button variant="subtle" onClick={syncMode.onBackToSync}>{t("Back")}</Button>
-                <Button disabled={disabled} leftSection={<IconSync size={14} />} onClick={syncMode.onSyncNow}>
-                  {t("Confirm removals and sync")}
-                </Button>
-              </>
-            ) : syncMode ? (
-              <>
-                <Switch
+                {!syncMode.syncing && !isSyncPreview && <Switch
                   size="xs"
                   label={t("Background sync")}
                   checked={syncMode.backgroundEnabled}
                   disabled={disabled}
                   onChange={e => syncMode.onToggleBackground(e.currentTarget.checked)}
-                />
-                <Button
-                  variant="subtle"
-                  color="gray"
-                  disabled={disabled}
-                  leftSection={<IconSettings size={13} />}
-                  onClick={syncMode.onConfigure}
-                >
-                  {t("Sync settings")}
-                </Button>
-                <Button
-                  leftSection={<IconSync size={14} />}
-                  disabled={disabled || syncMode.previewing}
-                  onClick={syncMode.onSyncNow}
-                >
-                  {t(syncMode.repairable ? "Repair and sync" : syncMode.reviewRemovals ? "Review removals" : "Sync now")}
-                </Button>
+                />}
+                <SyncActions mode={syncMode} disabled={disabled} />
               </>
+            ) : effectiveSyncing ? (
+              <Button variant="subtle" color="red" disabled={effectiveCancelling} onClick={onCancelRemoteSync}>
+                {effectiveCancelling ? t("Cancelling…") : t("Cancel")}
+              </Button>
+            ) : onCancelTask ? (
+              <Button variant="subtle" onClick={onCancelTask}>{t("Cancel")}</Button>
             ) : (
               <>
                 {!canExport && !needsKey && bundleCount === 0 && !scanning && (

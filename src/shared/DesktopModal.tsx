@@ -7,5 +7,5 @@ type DesktopModalProps = Omit<ModalProps, "closeButtonProps" | "transitionProps"
 
 export function DesktopModal(props: DesktopModalProps) {
   const reducedMotion = useReducedMotion();
-  return <Modal {...props} transitionProps={{ duration: reducedMotion ? 0 : 120 }} />;
+  return <Modal centered radius="var(--radius-lg)" {...props} transitionProps={{ duration: reducedMotion ? 0 : 120 }} />;
 }

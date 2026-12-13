@@ -49,15 +49,15 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-Download the desktop app or the standalone CLI from the [v0.4.25 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.25). The desktop app and CLI use the same bundle format.
+Download the desktop app or the standalone CLI from the [v0.4.26 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.26). The desktop app and CLI use the same bundle format.
 
 | Download | Install |
 | --- | --- |
-| `ThreadTote-0.4.25-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
-| `ThreadTote-0.4.25-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
-| `threadtote-0.4.25-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
-| `threadtote-0.4.25-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
-| `threadtote-0.4.25-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `ThreadTote-0.4.26-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
+| `ThreadTote-0.4.26-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
+| `threadtote-0.4.26-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `threadtote-0.4.26-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
+| `threadtote-0.4.26-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
 
 ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**.
 
@@ -288,7 +288,7 @@ threadtote auto-sync run --pull-only
 
 ## Update ThreadTote
 
-- **Desktop:** ThreadTote checks for updates at launch. Use **Check for updates** in the lower-left sidebar to check again. When a new version appears, choose **Update**. ThreadTote downloads it, verifies the signature, installs it, and restarts. If your installed version still downloads a DMG, install the first release with in-app updates from its DMG once.
+- **Desktop:** ThreadTote checks for updates at launch. Open **Settings → General → Updates** to check again. An update offer stays valid for 30 minutes. If the network fails, retry or choose **Download manually** to open the official release page. When a new version appears, choose **Update**. ThreadTote downloads it, verifies the signature, installs it, and restarts. If your installed version still downloads a DMG, install the first release with in-app updates from its DMG once.
 - **CLI:** For Homebrew installations, run `brew upgrade lee259/threadtote/threadtote`. For a standalone CLI installed from the release archive, run `threadtote update` to check or `threadtote update --apply` to install.
 
 In-app desktop updates support Apple Silicon Macs and Windows x64 and follow the latest stable GitHub release. On Windows, the current-user NSIS installer closes ThreadTote, installs the update, and launches it again. Standalone macOS CLI updates verify downloads against the release's `SHA256SUMS`.
@@ -303,7 +303,7 @@ Use the public updater key in `src-tauri/updater.pub` for both platforms and fut
 - Run Release manually with `publish` off for full cross-platform builds and installation checks. The artifacts are downloadable from the run without creating a release.
 - Push a version tag or run Release manually with `publish` on to test, build, verify and publish the same commit. Publication consumes the tested artifacts. Windows in-app upgrade verification follows a stable release and can also run manually.
 
-Collect both hosts' `release/bundle/release-assets` outputs in one folder. From the repository root, run `pnpm build:desktop:manifest <asset-directory>`. The resulting `latest.json` lists both platforms. Upload it with the DMG, the macOS updater archive, the Windows `ThreadTote-<version>-windows-x64-setup.exe`, and both updater `.sig` files to the matching `v<version>` release. Publish the release once all assets are present because the updater reads them from GitHub's latest stable release.
+Collect both hosts' `release/bundle/release-assets` outputs in one folder. From the repository root, run `pnpm build:desktop:manifest <asset-directory>`. The resulting `latest.json` lists both platforms. The manifest command verifies both packages against the repository public key and signed version before writing the manifest. Upload it with the DMG, the macOS updater archive, the Windows `ThreadTote-<version>-windows-x64-setup.exe`, and both updater `.sig` files to the matching `v<version>` release. Publish the release once all assets are present because the updater reads them from GitHub's latest stable release.
 
 ## Build from source
 

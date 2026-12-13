@@ -261,6 +261,7 @@ export type MenuAction =
   | "view-export"
   | "view-import"
   | "view-sync"
+  | "update-from-bundle"
   | "rescan"
   | "find";
 

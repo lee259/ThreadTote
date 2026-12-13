@@ -6,6 +6,7 @@ import { IconCheck, IconCopy, IconKey, IconLock } from "../shared/icons";
 
 export interface KeyModalProps {
   opened: boolean;
+  error?: string;
   onClose: () => void;
   generatedRecipient: string;
   identityPath: string;
@@ -15,6 +16,7 @@ export interface KeyModalProps {
 
 export function KeyModal({
   opened,
+  error,
   onClose,
   generatedRecipient,
   identityPath,
@@ -35,9 +37,7 @@ export function KeyModal({
           <span>{t("Encryption keys")}</span>
         </span>
       }
-      centered
       size="md"
-      radius={12}
     >
       <Stack gap="md">
         <Text size="sm" c="dimmed" lh={1.55}>{t("Generate a key pair on the receiving device. Keep the private key here and send the public key to the source device.")}</Text>
@@ -51,6 +51,7 @@ export function KeyModal({
           >{t("Generate receiving keys")}</Button>
         </Group>
 
+        {error && <Text role="alert" className={styles.error}>{error}</Text>}
         {generatedRecipient && (
           <Stack gap="sm" className={styles.resultBox}>
             {identityPath && (

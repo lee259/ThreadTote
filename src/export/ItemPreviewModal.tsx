@@ -212,9 +212,7 @@ export function ItemPreviewModal({ preview, onClose, ...content }: Omit<ItemPrev
       onClose={onClose}
       title={<span className="modal-title">{t("Content preview")}</span>}
       closeButtonProps={{ "aria-label": t("Close content preview") }}
-      centered
       size="xl"
-      radius={12}
       classNames={{
         content: styles.modalContent,
         header: styles.modalHeader,

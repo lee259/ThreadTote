@@ -1,3 +1,4 @@
+import { verifyUpdaterSignature } from "./verify-updater-signature.mjs";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -21,30 +22,17 @@ const targets = {
   },
 };
 
-function readSignature(path) {
-  const signature = readFileSync(path, "utf8").trim();
-  const [, encodedPacket, trustedComment] = Buffer.from(signature, "base64").toString("utf8").split(/\r?\n/);
-  const packet = Buffer.from(encodedPacket ?? "", "base64");
-  if (packet.length !== 74 || !trustedComment?.startsWith("trusted comment: ") ||
-      !trustedComment.split("\t").includes(`version:${version}`)) {
-    throw new Error(`Expected an updater signature bound to version ${version} in ${path}.`);
-  }
-  // A minisign signature packet begins with the 2-byte algorithm and 8-byte key ID.
-  return { signature, keyId: packet.subarray(2, 10).toString("hex") };
-}
-
 function writeManifest(directory) {
-  const keyIds = new Set();
+  const publicKey = readFileSync("src-tauri/updater.pub", "utf8").trim();
   const platforms = Object.fromEntries(Object.entries(targets).map(([platform, { asset }]) => {
     if (!statSync(join(directory, asset)).size) throw new Error(`${asset} is empty.`);
-    const { signature, keyId } = readSignature(join(directory, `${asset}.sig`));
-    keyIds.add(keyId);
+    const signature = readFileSync(join(directory, `${asset}.sig`), "utf8").trim();
+    verifyUpdaterSignature(readFileSync(join(directory, asset)), signature, version, publicKey);
     return [platform, {
       url: `${repository}/releases/download/v${version}/${asset}`,
       signature,
     }];
   }));
-  if (keyIds.size !== 1) throw new Error("Sign both desktop packages with the same updater key.");
   writeFileSync(join(directory, "latest.json"), JSON.stringify({ version, platforms }, null, 2) + "\n");
 }
 
@@ -59,6 +47,9 @@ function buildRelease() {
   const pubkey = process.env.TAURI_UPDATER_PUBLIC_KEY?.trim();
   if (!pubkey || !process.env.TAURI_SIGNING_PRIVATE_KEY?.trim()) {
     throw new Error("Set TAURI_UPDATER_PUBLIC_KEY and TAURI_SIGNING_PRIVATE_KEY before building a desktop release.");
+  }
+  if (pubkey !== readFileSync("src-tauri/updater.pub", "utf8").trim()) {
+    throw new Error("Updater key differs from the key trusted by existing installations.");
   }
   const metadata = JSON.parse(execFileSync("cargo", [
     "metadata", "--no-deps", "--locked", "--format-version", "1", "--manifest-path", "src-tauri/Cargo.toml",
@@ -86,7 +77,7 @@ function buildRelease() {
   const bundles = join(metadata.target_directory, "release", "bundle");
   const source = join(bundles, ...target.source);
   const output = join(bundles, "release-assets");
-  readSignature(`${source}.sig`);
+  verifyUpdaterSignature(readFileSync(source), readFileSync(`${source}.sig`, "utf8"), version, pubkey);
   mkdirSync(output, { recursive: true });
   copyFileSync(source, join(output, target.asset));
   copyFileSync(`${source}.sig`, join(output, `${target.asset}.sig`));

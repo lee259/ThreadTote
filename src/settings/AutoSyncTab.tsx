@@ -35,6 +35,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
   const [config, setConfig] = useState<AutoSyncConfig | null>(null);
   const [savedConfig, setSavedConfig] = useState<AutoSyncConfig>();
   const [storage, setStorage] = useState<"duplicates" | "storage">();
+  const storageOpener = useRef<HTMLButtonElement | null>(null);
   const [enableBackground, setEnableBackground] = useState(false);
   const [testing, setTesting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -42,6 +43,10 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
   const activeRunId = useRef<string | undefined>(undefined);
   const [syncProgress, setSyncProgress] = useState<AutoSyncProgress | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const advancedToggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (showAdvanced) advancedToggle.current?.scrollIntoView?.({ block: "start" });
+  }, [showAdvanced]);
   const [status, setStatus] = useState<{ text: string; error?: boolean; raw?: string }>();
   const [pendingConflicts, setPendingConflicts] = useState<AutoSyncConflict[]>([]);
   const [scheduler, setScheduler] = useState<AutoSyncSchedulerStatus>();
@@ -579,17 +584,24 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
           label={t("Also enable background auto-sync & launch at login")} />
       </div> : <>
         {savedConfig && hasDestination && transportKind === "git" && JSON.stringify(savedConfig) === JSON.stringify(config) && (
-          <div className={styles.groupSection}>
+          <div className={styles.card}>
             <div className={styles.settingRow}>
-              <span>{t("Git storage")}</span>
+              <span className={styles.label}>{t("Git storage")}</span>
               <div className={styles.actionRow}>
-                <Button variant="default" disabled={controlsDisabled} onClick={() => setStorage("duplicates")}>{t("Preview cleanup")}</Button>
-                <Button variant="default" disabled={controlsDisabled} onClick={() => setStorage("storage")}>{t("Preview storage upgrade")}</Button>
+                <Button variant="default" disabled={controlsDisabled} onClick={event => {
+                  storageOpener.current = event.currentTarget;
+                  setStorage("duplicates");
+                }}>{t("Preview cleanup")}</Button>
+                <Button variant="default" disabled={controlsDisabled} onClick={event => {
+                  storageOpener.current = event.currentTarget;
+                  setStorage("storage");
+                }}>{t("Preview storage upgrade")}</Button>
               </div>
             </div>
             {storage && <CleanupDialog storage={storage === "storage"} destination={destinationLabel(savedConfig)} disabled={controlsDisabled}
               onClose={changed => {
                 setStorage(undefined);
+                storageOpener.current?.focus({ preventScroll: true });
                 if (changed) onConfigSaved?.(savedConfig);
               }} />}
           </div>
@@ -636,6 +648,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
         <div className={styles.actionRow}>
           <Button
             variant="subtle"
+            ref={advancedToggle}
             aria-expanded={showAdvanced}
             onClick={() => setShowAdvanced(prev => !prev)}
           >

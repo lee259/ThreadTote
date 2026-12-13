@@ -1,3 +1,5 @@
+import * as stage from "../shared/MigrationStage.css";
+import { IconChevronRight } from "../shared/icons";
 import * as styles from "./RestoreView.css";
 import { Button } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
@@ -61,7 +63,7 @@ export function ClaudeProfile({ profile, restored }: {
               : "MEMORY.md was not selected. Claude Code may need the index to load these notes.")}</p>
           ) : <p>{t("Archive only. Include the matching Git workspace to restore auto memory.")}</p>}
           <details className={styles.restorePathDetails}>
-            <summary>{t("Show path")}</summary>
+            <summary className={stage.disclosure}><IconChevronRight size={14} className={stage.disclosureIcon} />{t("Show path")}</summary>
             <p className="mono item-preview-path">{memory.destination ?? memory.source}</p>
           </details>
         </div>
@@ -106,7 +108,7 @@ export function ConfigurationPanel({ files, plan, onPlan, disabled }: {
                   already_missing: "Activated copy already missing",
                   edited_skipped: "File edited since activation. Kept.",
                 }[item.status])}</p>
-                {item.preview && <details className={styles.restorePathDetails}><summary>{t("View configuration")}</summary><pre className="item-preview-text">{item.preview}</pre></details>}
+                {item.preview && <details className={stage.detail}><summary className={stage.disclosure}><IconChevronRight size={14} className={stage.disclosureIcon} />{t("View configuration")}</summary><pre className="item-preview-text">{item.preview}</pre></details>}
               </li>
             ))}
           </ul>

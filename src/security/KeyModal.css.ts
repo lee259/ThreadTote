@@ -24,3 +24,5 @@ globalStyle(`${savedPath} code`, {
   overflowWrap: "anywhere",
   color: theme.text.muted,
 });
+
+export const error = style({ color: theme.danger.text, fontSize: 13, overflowWrap: "anywhere" });

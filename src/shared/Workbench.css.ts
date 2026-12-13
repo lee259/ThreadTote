@@ -1,4 +1,4 @@
-import { style } from "@vanilla-extract/css";
+import { globalStyle, style } from "@vanilla-extract/css";
 import { theme, windowWidth } from "./theme.css";
 
 export const workbench = style({
@@ -10,6 +10,14 @@ export const workbench = style({
   "@media": {
     [windowWidth.narrow]: { gridTemplateColumns: "228px minmax(0, 1fr)" },
   },
+});
+
+export const detailPane = style({
+  display: "flex", flex: 1, minHeight: 0, width: "100%", maxWidth: 960, marginInline: "auto",
+});
+
+export const singlePane = style({
+  display: "flex", flex: 1, minHeight: 0, width: "100%", maxWidth: 732, marginInline: "auto",
 });
 
 export const sidebar = style({
@@ -58,7 +66,7 @@ export const navButton = style({
   background: "transparent",
   color: theme.text.secondary,
   font: "inherit",
-  fontSize: 12.5,
+  fontSize: 13,
   fontWeight: 500,
   textAlign: "left",
   cursor: "pointer",
@@ -70,8 +78,8 @@ export const navButton = style({
     },
     "&:disabled": { color: theme.text.muted, cursor: "not-allowed" },
     '&[data-active="true"]': {
-      background: "var(--bg-active-nav)",
-      color: theme.text.primary,
+      background: theme.accent.surface,
+      color: theme.accent.text,
       fontWeight: 600,
     },
     "&:focus-visible": {
@@ -183,3 +191,23 @@ export const scanStatus = style({
 export const titleLine = style({
   display: "flex", alignItems: "center", flexWrap: "wrap", gap: "3px 12px",
 });
+
+export const importPane = style({
+  display: "flex", flexDirection: "column", flex: 1, minHeight: 0,
+  background: theme.surface.panel, paddingTop: "clamp(12px, 3vh, 28px)",
+  selectors: { '&[data-review="true"]': { paddingTop: 8 } },
+});
+globalStyle(`${importPane} > ${main}, ${singlePane} > ${main}`, {
+  background: theme.surface.panel, width: "100%", maxWidth: 708, marginInline: "auto",
+});
+globalStyle(`${importPane}[data-review="true"] > ${main}`, { maxWidth: 960 });
+globalStyle(`${importPane} ${mainHeader}`, { borderBottom: 0, paddingBottom: 0 });
+export const importTools = style({
+  display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
+  width: "100%", maxWidth: 708, marginInline: "auto", padding: "0 20px 8px",
+  "@media": { [windowWidth.compact]: { paddingInline: 16 } },
+});
+globalStyle(`${importPane}[data-review="true"] ${importTools}`, { maxWidth: 960 });
+export const importModes = style({ display: "flex", alignItems: "center", gap: 4 });
+globalStyle(`${importModes} ${navButton}`, { width: "auto", fontSize: 13, paddingInline: 12 });
+globalStyle(`${importModes} ${navButton}[data-active="true"]`, { cursor: "default" });

@@ -1,9 +1,32 @@
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 #[cfg(target_os = "macos")]
 use tauri::Manager;
 use tauri::{async_runtime::Mutex, ipc::Channel, AppHandle, State};
-use tauri_plugin_updater::{Updater, UpdaterExt};
+use tauri_plugin_updater::{Error as UpdateError, Update, Updater, UpdaterExt};
+
+const OFFER_LIFETIME: Duration = Duration::from_secs(30 * 60);
+const CHECK_NETWORK: &str = "Could not reach the update server. Check your connection and retry.";
+const DOWNLOAD_NETWORK: &str = "Update download failed. Check your connection and retry.";
+
+// Keep the actual native offer in memory. The webview can select only the
+// announced version and never supplies a package URL or signature.
+struct Offer<T> {
+    version: String,
+    checked: Instant,
+    value: T,
+}
+
+impl<T> Offer<T> {
+    fn matching(&self, version: &str, now: Instant) -> Option<&T> {
+        (self.version == version && now.duration_since(self.checked) < OFFER_LIFETIME)
+            .then_some(&self.value)
+    }
+}
+
+#[derive(Default)]
+pub struct UpdateCache(Mutex<Option<Offer<Update>>>);
 
 #[derive(Default)]
 pub struct Installation(Mutex<bool>);
@@ -99,25 +122,55 @@ fn updater(app: &AppHandle) -> Result<Updater, String> {
     if !SUPPORTED || !updater_is_configured(app) {
         return Err("In-app updates are not configured for this build.".into());
     }
-    app.updater()
+    app.updater_builder()
+        .timeout(Duration::from_secs(10))
+        .configure_client(|client| {
+            client
+                .connect_timeout(Duration::from_secs(8))
+                .read_timeout(Duration::from_secs(30))
+        })
+        .build()
         .map_err(|error| format!("Could not check for updates. {error}"))
 }
 
+async fn refresh_offer(app: &AppHandle, cache: &mut Option<Offer<Update>>) -> Result<(), String> {
+    let updater = updater(app)?;
+    let result = match updater.check().await {
+        Err(UpdateError::Reqwest(e)) if e.is_connect() || e.is_timeout() => updater.check().await,
+        result => result,
+    };
+    let update = result.map_err(|err| match err {
+        UpdateError::Reqwest(_) | UpdateError::ReleaseNotFound => CHECK_NETWORK.to_owned(),
+        _ => format!("Could not check for updates. {err}"),
+    })?;
+    *cache = update.map(|mut update| {
+        // The short manifest deadline must not limit the entire package download.
+        update.timeout = None;
+        Offer {
+            version: update.version.clone(),
+            checked: Instant::now(),
+            value: update,
+        }
+    });
+    Ok(())
+}
+
 #[tauri::command]
-pub async fn check_update(app: AppHandle) -> Result<UpdateStatus, String> {
+pub async fn check_update(
+    app: AppHandle,
+    cache: State<'_, UpdateCache>,
+) -> Result<UpdateStatus, String> {
     if !SUPPORTED {
         return Ok(UpdateStatus::Unsupported);
     }
     if !updater_is_configured(&app) {
         return Ok(UpdateStatus::Unconfigured);
     }
-    let update = updater(&app)?
-        .check()
-        .await
-        .map_err(|error| format!("Could not check for updates. {error}"))?;
-    Ok(match update {
+    let mut offer = cache.0.lock().await;
+    refresh_offer(&app, &mut offer).await?;
+    Ok(match offer.as_ref() {
         Some(update) => UpdateStatus::Available {
-            version: update.version,
+            version: update.version.clone(),
         },
         None => UpdateStatus::Current {
             current_version: app.package_info().version.to_string(),
@@ -128,6 +181,7 @@ pub async fn check_update(app: AppHandle) -> Result<UpdateStatus, String> {
 #[tauri::command]
 pub async fn install_update(
     app: AppHandle,
+    cache: State<'_, UpdateCache>,
     installation: State<'_, Installation>,
     tray: State<'_, crate::desktop_tray::TrayState>,
     version: String,
@@ -145,28 +199,53 @@ pub async fn install_update(
         return Err("Finish or cancel the current sync before updating.".into());
     }
 
-    let update = updater(&app)?
-        .check()
-        .await
-        .map_err(|error| format!("Could not check for updates. {error}"))?
-        .filter(|update| update.version == version)
-        .ok_or("This update is no longer available. Check again.")?;
+    let update = {
+        let mut offer = cache.0.lock().await;
+        if offer
+            .as_ref()
+            .is_none_or(|o| o.checked.elapsed() >= OFFER_LIFETIME)
+        {
+            refresh_offer(&app, &mut offer).await?;
+        }
+        offer
+            .as_ref()
+            .and_then(|o| o.matching(&version, Instant::now()))
+            .cloned()
+            .ok_or("This update is no longer available. Check again.")?
+    };
 
-    let mut meter = DownloadMeter::default();
-    // On Windows, Tauri hands off to NSIS, which exits this process and
-    // launches the updated app. macOS returns so the frontend can relaunch.
+    // Retry only the network operation, never the installer or a signature failure.
+    // Do not silently restart a large transfer after progress has been reported.
+    let mut retried = false;
+    let bytes = loop {
+        let mut meter = DownloadMeter::default();
+        let result = update
+            .download(
+                |chunk_len, total| {
+                    if let Some(event) = meter.record(chunk_len, total, Instant::now()) {
+                        let _ = progress.send(event);
+                    }
+                },
+                || {
+                    let _ = progress.send(UpdateProgress::Installing);
+                },
+            )
+            .await;
+        match result {
+            Ok(bytes) => break bytes,
+            Err(UpdateError::Reqwest(e))
+                if !retried && meter.received == 0 && (e.is_connect() || e.is_timeout()) =>
+            {
+                retried = true
+            }
+            Err(UpdateError::Reqwest(_) | UpdateError::Network(_)) => {
+                return Err(DOWNLOAD_NETWORK.into())
+            }
+            Err(error) => return Err(format!("Could not install the update. {error}")),
+        }
+    };
     update
-        .download_and_install(
-            |chunk_len, total| {
-                if let Some(event) = meter.record(chunk_len, total, std::time::Instant::now()) {
-                    let _ = progress.send(event);
-                }
-            },
-            || {
-                let _ = progress.send(UpdateProgress::Installing);
-            },
-        )
-        .await
+        .install(bytes)
         .map_err(|error| format!("Could not install the update. {error}"))?;
     *installed = true;
     Ok(())
@@ -247,7 +326,18 @@ fn reopen_macos_app(env: &tauri::Env) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    #[test]
+    fn reuses_only_the_announced_version_until_expiry() {
+        let checked = Instant::now();
+        let offer = Offer {
+            version: "0.4.25".into(),
+            checked,
+            value: 42,
+        };
+        assert_eq!(offer.matching("0.4.25", checked), Some(&42));
+        assert_eq!(offer.matching("0.4.24", checked), None);
+        assert_eq!(offer.matching("0.4.25", checked + OFFER_LIFETIME), None);
+    }
 
     #[test]
     fn reports_bytes_when_content_length_is_missing_or_zero() {

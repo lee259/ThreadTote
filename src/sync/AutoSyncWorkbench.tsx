@@ -5,17 +5,15 @@ import { WorkspaceSyncPanel } from "./WorkspaceSyncPanel";
 import { SyncPullIssues } from "./SyncPullIssues";
 import { GitSyncHelp } from "./GitSyncHelp";
 import { HistoryContent, SyncActivity, type PendingView } from "./SyncActivity";
-import { WorkbenchLayout } from "../shared/Workbench";
 import { WorkbenchTask } from "../shared/WorkbenchTask";
 import { Button } from "@mantine/core";
-import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { AgentScopeSummary, ScopeEditorState } from "../export/ExportView.types";
 import { ItemPreviewModal } from "../export/ItemPreviewModal";
 import type { CategoryKey } from "../export/selection";
 import { WorkspaceScope, type SyncPage, type WorkspaceSyncMode } from "../export/WorkspaceScope";
 import { useLanguage } from "../i18n/i18n";
 import { destinationLabel, gitWebUrl } from "./destination";
-import * as workbench from "../shared/Workbench.css";
 import { desktop } from "../tauri/native";
 import type {
   Agent,
@@ -34,7 +32,6 @@ import { useSyncItemPreview } from "./useSyncItemPreview";
 interface AutoSyncWorkbenchProps {
   active: boolean;
   configVersion?: number;
-  modeNav?: ReactNode;
   disabled: boolean;
   agentScopes: AgentScopeSummary[];
   includedAgents: Agent[];
@@ -68,7 +65,6 @@ const noop = () => {};
 export function AutoSyncWorkbench({
   active,
   configVersion = 0,
-  modeNav,
   disabled,
   agentScopes,
   includedAgents,
@@ -453,17 +449,14 @@ export function AutoSyncWorkbench({
   if (!loadingConfig && !configured) {
     return (
       <section className="view-shell" aria-label={t("Auto-sync")}>
-        <WorkbenchLayout>
-          <aside className={workbench.sidebar}>{modeNav}</aside>
-          <div className={styles.setupShell}>
-            <div className={styles.setupCard}>
-              <h1 className={styles.setupTitle}>{t("Connect your devices")}</h1>
-              <p className={styles.setupDesc}>{t("Choose the same private Git repository or shared folder on both devices. Test the connection and save before your first sync.")}</p>
-              {remoteError && <p role="alert">{errorText(remoteError)}</p>}
-              <div><Button onClick={onOpenSyncSettings} disabled={disabled}>{t("Set up sync")}</Button></div>
-            </div>
+        <div className={styles.setupShell}>
+          <div className={styles.setupCard}>
+            <h1 className={styles.setupTitle}>{t("Connect your devices")}</h1>
+            <p className={styles.setupDesc}>{t("Choose the same private Git repository or shared folder on both devices. Test the connection and save before your first sync.")}</p>
+            {remoteError && <p role="alert">{errorText(remoteError)}</p>}
+            <div><Button onClick={onOpenSyncSettings} disabled={disabled}>{t("Set up sync")}</Button></div>
           </div>
-        </WorkbenchLayout>
+        </div>
       </section>
     );
   }
@@ -624,12 +617,11 @@ export function AutoSyncWorkbench({
 
   const refresh = () => { setPreviewSnapshot(undefined); onScan(); void refreshSyncStatus(); };
   if (page === "overview" && !previewSnapshot) {
-    return <DailySync mode={syncMode} nav={modeNav} disabled={disabled || repairing || savingBackground} refresh={refresh} />;
+    return <DailySync mode={syncMode} disabled={disabled || repairing || savingBackground} refresh={refresh} />;
   }
   return (
     <>
       <WorkspaceScope
-        modeNav={modeNav}
         syncMode={syncMode}
         agentScopes={agentScopes}
         includedAgents={config?.agents ?? includedAgents}

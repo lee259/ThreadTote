@@ -1,6 +1,7 @@
 import { ActionIcon, Button, Progress } from "@mantine/core";
 import { formatSize } from "../shared/format";
 import { useLanguage } from "../i18n/i18n";
+import { desktop } from "../tauri/native";
 import { IconRefresh } from "../shared/icons";
 import type { Work } from "../shared/migrationFlow";
 import type { useDesktopUpdate } from "./useDesktopUpdate";
@@ -78,6 +79,8 @@ export function UpdateControls({ disabled, work, update }: {
           ? t("In-app updates are available on Apple Silicon Macs and Windows x64.")
           : status?.status === "current" && t("ThreadTote {0} is up to date.", status.current_version);
   const error = "error" in state ? state.error : undefined;
+  const networkError = error === "Could not reach the update server. Check your connection and retry."
+    || error === "Update download failed. Check your connection and retry.";
 
   return (
     <div className={styles.row}>
@@ -85,7 +88,13 @@ export function UpdateControls({ disabled, work, update }: {
         <h2 id="settings-updates" className={styles.title}>{t("Updates")}</h2>
         {message && <p className={offer ? styles.availableMessage : styles.message} role="status">{message}</p>}
         {offer && disabled && <p className={styles.message}>{t("Update available after the current task finishes.")}</p>}
-        {error && <p className={styles.error} role="alert">{errorText(error)}</p>}
+        {error && <p className={styles.error} role="alert">{errorText(error)}
+          {networkError && <>{" "}<a href="https://github.com/lee259/ThreadTote/releases/latest"
+            onClick={event => {
+              event.preventDefault();
+              void desktop.openExternalUrl(event.currentTarget.href);
+            }}>{t("Download manually")}</a></>}
+        </p>}
       </div>
       <div className={styles.actions}>
         {state.phase === "restart_required" ? (
