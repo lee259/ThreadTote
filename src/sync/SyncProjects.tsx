@@ -11,7 +11,7 @@ import { desktop } from "../tauri/native";
 import type { WorkspaceBrowser } from "./workspaceBrowser";
 import type { AgentScopeSummary } from "../export/ExportView.types";
 import { CATEGORIES } from "../export/selection";
-import { groupProjects, type ProjectGroup } from "./projectGroups";
+import { checkoutKey, groupProjects, type ProjectGroup } from "./projectGroups";
 import type { PendingView } from "./SyncActivity";
 import type { Agent, AutoSyncStatusItem, IncomingStatus, PeerProject, SyncProject, WorkspacePreview } from "../tauri/protocol";
 
@@ -164,7 +164,8 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
     const Chevron = open ? IconChevronDown : IconChevronRight;
     const missing = group.peers.some(item => !item.matched);
     const found = group.peers.some(peer => peer.matched || listing?.remote.some(row => row.token === peer.token && row.matched));
-    const here = group.local && listing?.local.find(item => item.source === group.root);
+    const root = group.root && checkoutKey(group.root);
+    const here = group.local && listing?.local.find(item => checkoutKey(item.source) === root);
     const changes = group.incoming + group.outgoing;
     const summary = [...group.categories].map(([key, count]) => {
       const label = CATEGORIES.find(([category]) => key === category)?.[1];
@@ -177,7 +178,7 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
         <Chevron size={14} /><Icon size={17} />
         <span className={styles.name}>
           <strong>{projectName}</strong>
-          <span>{group.root ? (group.local ? group.root : group.peers.length ? group.peers[0]?.device + " · " + group.root : group.root)
+          <span>{root ? (group.local ? root : group.peers.length ? group.peers[0]?.device + " · " + root : root)
             : group.id === "global" ? t("Skills, instructions and shared settings") : t("No project association required")}</span>
         </span>
         {found ? <span className={styles.found}>{t("Repository matched")}</span>

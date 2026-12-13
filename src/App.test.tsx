@@ -2815,10 +2815,10 @@ describe("Git workspace sync", () => {
   const project = { source: "/Users/example/Projects/demo", origin: "https://example.invalid/org/demo.git", branch: "feature", head: "a".repeat(40), sessions: 3 };
   const peer = { ...project, device: "source", token: "approved-version", matched: null, local_head: null, changes: 1024 };
   const listing = { enabled: true, remote: [peer], local: [project], legacy: [] };
-  function setup(matched: string | null = null) {
+  function setup(matched: string | null = null, root = project.source) {
     api.inventory.mockResolvedValue({
-      sessions: ["sessions/demo.jsonl"], session_projects: [{ project: project.source, sessions: ["sessions/demo.jsonl"] }],
-      session_locations: { "sessions/demo.jsonl": { git_root: project.source, within_codex_home: false } },
+      sessions: ["sessions/demo.jsonl"], session_projects: [{ project: root, sessions: ["sessions/demo.jsonl"] }],
+      session_locations: { "sessions/demo.jsonl": { git_root: root, within_codex_home: false } },
       skills: [], configuration: [], memories: [], artifacts: [], guidance: [],
     });
     api.getAutoSyncConfig.mockResolvedValue({ config_path: "/tmp/sync.toml", config: {
@@ -2847,6 +2847,18 @@ describe("Git workspace sync", () => {
     if (!local) await panel.findByText(project.origin);
     return { user, panel };
   }
+
+  it("shows code preview for a Windows verbatim inventory path and a Git checkout path", async () => {
+    const user = userEvent.setup();
+    const source = String.raw`D:\work\workspace`;
+    api.listSyncWorkspaces.mockResolvedValue({ ...listing, local: [{ ...project, source }] });
+    setup(source, String.raw`\\?\D:\work\workspace`);
+    const current = within(await screen.findByRole("region", { name: "同步概览" }));
+    await user.click((await current.findAllByRole("button", { name: /workspace/ }))[0]!);
+    expect(await current.findByRole("button", { name: "预览代码改动" })).toBeTruthy();
+    expect(current.getAllByRole("button", { name: /workspace/ })).toHaveLength(1);
+    expect(api.previewWorkspaceChanges).not.toHaveBeenCalled();
+  });
 
   it("shows only changes for the chosen project or global environment and keeps sync unfiltered", async () => {
     const { user, panel } = await open();

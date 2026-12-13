@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentScopeSummary } from "../export/ExportView.types";
 import type { AutoSyncStatusItem, IncomingStatus, PeerProject } from "../tauri/protocol";
-import { fileId, groupProjects } from "./projectGroups";
+import { checkoutKey, fileId, groupProjects } from "./projectGroups";
 
 const local = "/work/demo";
 const session = "sessions/local.jsonl";
@@ -31,6 +31,12 @@ function received(category: string, relative_path: string, device_id = "windows"
 }
 
 describe("project and environment overview", () => {
+  it("matches verbatim drive and UNC paths without merging unrelated roots", () => {
+    expect(checkoutKey(String.raw`\\?\C:\work\repo`)).toBe(String.raw`C:\work\repo`);
+    expect(checkoutKey(String.raw`\\?\UNC\server\share\repo`)).toBe(String.raw`\\server\share\repo`);
+    expect(checkoutKey("/tmp/Repo")).not.toBe(checkoutKey("/tmp/repo"));
+  });
+
   it("counts each transfer exactly once across agents, project memories, global files and removals", () => {
     const localFiles = [item("sessions", session), item("memories", "note.md"), item("artifacts", "plan.md"),
       item("skills", "review/SKILL.md"), { ...item("configuration", "config.toml"), status: "pending_removal" as const }];

@@ -24,6 +24,14 @@ function bucket(id: string, root?: string): ProjectGroup {
     incoming: 0, outgoing: 0, removals: 0 };
 }
 
+// Windows canonicalization adds a verbatim prefix that Git strips. Preserve
+// the original inventory path for browsing and the Git path for operations.
+export function checkoutKey(path: string) {
+  if (path.startsWith("\\\\?\\UNC\\")) return "\\\\" + path.slice(8);
+  if (path.startsWith("\\\\?\\")) return path.slice(4);
+  return path;
+}
+
 // Only a verified checkout match may merge projects from different devices.
 // A folder name or similar-looking remote path is not a repository identity.
 export function groupProjects(scopes: AgentScopeSummary[], agents: Agent[], items: AutoSyncStatusItem[],
@@ -39,7 +47,7 @@ export function groupProjects(scopes: AgentScopeSummary[], agents: Agent[], item
     if (!value) { value = bucket(id, root); projects.set(id, value); }
     return value;
   };
-  const localProject = (root: string) => project(JSON.stringify(["local", root]), root);
+  const localProject = (root: string) => project(JSON.stringify(["local", checkoutKey(root)]), root);
   const associate = (map: Map<string, ProjectGroup | null>, key: string, group: ProjectGroup) => {
     map.set(key, map.has(key) && map.get(key) !== group ? null : group);
   };
