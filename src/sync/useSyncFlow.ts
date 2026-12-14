@@ -32,7 +32,7 @@ function requestSync(request: SyncRequest, approval?: { plan: string; codexBin?:
 }
 
 type SyncFlowProps = Omit<SyncViewProps,
-  "disabled" | "dragging" | "onPickBundle" | "onPickIdentity" | "onPickCodex" | "onOpenKeyModal" | "onBackToRestore" | "onOpenRestoreFolder"
+  "disabled" | "dragging" | "onPickBundle" | "onPickIdentity" | "onPickCodex" | "onBackToRestore" | "onOpenRestoreFolder"
 >;
 
 export function useSyncFlow({ source, work, codexBin }: {

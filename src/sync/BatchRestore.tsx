@@ -57,7 +57,7 @@ export function BatchRestore({ review, disabled, onClose }: {
           checked={!!choices.length && choices.length === available.length}
           indeterminate={!!choices.length && choices.length < available.length}
           onChange={() => select(new Set(choices.length === available.length ? [] : available.map(row => row.token)))} />
-      </> : <Text role="status" size="sm">{t("{0} linked · {1} failed", completed, results.size - completed)}</Text>}
+      </> : <Text role="status" size="sm">{results.size === completed ? t("All {0} projects linked.", completed) : t("{0} linked · {1} failed", completed, results.size - completed)}</Text>}
       <div className={styles.reviewList}>
         {rows.map(row => {
           const peer = byToken.get(row.token)!;
@@ -85,10 +85,11 @@ export function BatchRestore({ review, disabled, onClose }: {
       {choices.some(row => !row.link && byToken.get(row.token)?.origin?.startsWith("http://")) &&
         <Text size="xs" c="orange">{t("HTTP is unencrypted. Verify the repository address and use a trusted network.")}</Text>}
       {error && <Text role="alert" size="sm" c="red">{error}</Text>}
-      {busy && <Progress size="xs" value={100 * progress / choices.length} />}
+      {busy && <Progress aria-label={t("Restore projects")} size="xs" value={100 * progress / choices.length} />}
       <Group justify="space-between" gap={8}>
         <Text size="xs" role="status">{busy ? t("Restoring project {0} of {1}…", progress + 1, choices.length)
-          : !finished && t("Link {0} · Clone {1}", links, choices.length - links)}</Text>
+          : !finished && (!available.length ? t("Review these projects individually in the overview.")
+            : !choices.length ? t("Choose at least one project.") : t("Link {0} · Clone {1}", links, choices.length - links))}</Text>
         <Group gap={8}>
           <Button variant="default" disabled={busy} onClick={close}>{t("Close")}</Button>
           {finished && !choices.length && completed > 0 &&

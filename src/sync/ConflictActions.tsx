@@ -1,5 +1,7 @@
-import { Button, CopyButton, Group, Stack, Text } from "@mantine/core";
-import { useRef, useState } from "react";
+import { CopyAction } from "../shared/CopyAction";
+import { Button, Group, Stack, Text } from "@mantine/core";
+import { ScanStatus } from "../shared/ScanStatus";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { formatSize } from "../shared/format";
 import { agentName } from "../shared/agents";
@@ -48,10 +50,43 @@ export function ConflictActions({ conflicts, disabled, onResolved }: {
   const duplicate = items && new Set(items.map(i => JSON.stringify([i.agent, i.category, i.relative_path]))).size < items.length;
   const request = useRef(0);
 
+  const list = useRef<HTMLDivElement>(null);
+  const reviewPane = useRef<HTMLDivElement>(null);
+  const reviewOffset = useRef(0);
+  const restore = useRef<{ index: number; offset: number; action: string } | null>(null);
+  const stepStart = useRef<HTMLButtonElement>(null);
+  const bulkRemote = useRef<HTMLButtonElement>(null);
+  const index = items && expanded ? items.indexOf(expanded) : -1;
+  const sameReason = items && items.length > 1 && items.every(item => item.reason === items[0]?.reason);
+  const remember = (item: AutoSyncConflict, action: string) => {
+    if (list.current) restore.current = { index: items?.indexOf(item) ?? 0, offset: list.current.scrollTop, action };
+  };
+  useLayoutEffect(() => {
+    if (busy) return;
+    if (remote || expanded) {
+      if (reviewPane.current) reviewPane.current.scrollTop = reviewOffset.current;
+      stepStart.current?.focus({ preventScroll: true });
+      return;
+    }
+    const saved = restore.current;
+    if (!list.current || !saved) return;
+    restore.current = null;
+    list.current.scrollTop = saved.offset;
+    if (saved.index === -1) { bulkRemote.current?.focus({ preventScroll: true }); return; }
+    const row = list.current.children[Math.min(saved.index, list.current.children.length - 1)];
+    const trigger = row?.querySelector<HTMLButtonElement>(`[data-action="${saved.action}"]`);
+    trigger?.focus({ preventScroll: true });
+    if (row && (row.getBoundingClientRect().bottom > list.current.getBoundingClientRect().bottom ||
+      row.getBoundingClientRect().top < list.current.getBoundingClientRect().top)) row.scrollIntoView?.({ block: "nearest" });
+  }, [remote, expanded, busy, items]);
+
   async function compare(item: AutoSyncConflict) {
+    if (busy || disabled) return;
+    if (!expanded) remember(item, "compare");
+    else if (restore.current && items) restore.current.index = items.indexOf(item);
     setError("");
     setPreview(undefined);
-    if (expanded === item) { setExpanded(undefined); return; }
+    reviewOffset.current = 0;
     setExpanded(item);
     setReading(true);
     const id = ++request.current;
@@ -76,6 +111,9 @@ export function ConflictActions({ conflicts, disabled, onResolved }: {
     setExpanded(undefined);
     setReading(false);
     setPreview(undefined);
+    setError("");
+    if (expanded) return;
+    restore.current = null;
     setItems(undefined);
     if (changed.current && items) onResolved(items, wrote.current);
   }
@@ -108,6 +146,7 @@ export function ConflictActions({ conflicts, disabled, onResolved }: {
 
   return <>
     <Button variant="light" color="orange" disabled={disabled} onClick={() => {
+      restore.current = null;
       changed.current = false;
       wrote.current = false;
       setBackups([]);
@@ -115,7 +154,7 @@ export function ConflictActions({ conflicts, disabled, onResolved }: {
       setItems(conflicts);
     }}>{t("Resolve conflicts ({0})", conflicts.length)}</Button>
     <DesktopModal opened={!!items} size="xl" title={t("Resolve conflicts")} onClose={close}
-      closeButtonProps={{ "aria-label": t("Close conflict dialog"), disabled: busy }}
+      closeButtonProps={{ "aria-label": remote || expanded ? t("Back") : t("Close conflict dialog"), disabled: busy }} withCloseButton={!remote && !expanded}
       closeOnClickOutside={!busy && !remote} closeOnEscape={!busy}>
       <Stack gap="sm">
         {error && <Text role="alert" size="sm" c="red">{error}</Text>}
@@ -139,45 +178,32 @@ export function ConflictActions({ conflicts, disabled, onResolved }: {
             </div>)}
           </div>
           <Group justify="flex-end" gap={8}>
-            <Button variant="default" disabled={busy} onClick={close}>{t("Back")}</Button>
+            <Button ref={stepStart} variant="default" disabled={busy} onClick={close}>{t("Back")}</Button>
             <Button color="orange" disabled={blocked} onClick={() => void apply(remote, "use_remote")}>
               {t(remote.length > 1 ? "Confirm use of all remote copies" : missing ? "Confirm restore" : "Back up and replace")}
             </Button>
           </Group>
-        </> : items && <>
-          {items.length ? <>
-            {items.length > 1 && <Group gap={8}>
-              <Button variant="default" disabled={blocked || !local.length} onClick={() => void apply(local, "keep_local")}>
-                {t("Keep all local copies ({0})", local.length)}
-              </Button>
-              <Button variant="default" disabled={blocked || duplicate} onClick={() => { setError(""); setRemote(items); }}>
-                {t("Use all remote copies ({0})", items.length)}
-              </Button>
-            </Group>}
-            {duplicate && <Text size="xs" c="orange">{t("Multiple devices target the same local file. Choose one version individually.")}</Text>}
-            <Text size="xs" c="dimmed">{t("Keep local skips this remote version. Use remote backs up existing files before replacing them.")}</Text>
-            <div className={styles.list}>
-              {items.map(item => <div key={JSON.stringify([item.device_id, item.agent, item.category, item.relative_path])} className={styles.row}>
-                <div className={styles.copy}>
-                  <code className={styles.path}>{item.relative_path}</code>
-                  <span>{agentName(item.agent)} · {item.device_id}</span>
-                  <span>{errorText(item.reason)}</span>
-                </div>
-                <Group gap={8}>
-                  <Button variant="subtle" disabled={blocked} aria-expanded={expanded === item} onClick={() => void compare(item)}>
-                    {t(expanded === item ? "Hide differences" : "View differences")}
-                  </Button>
-                  <Button variant="default" disabled={blocked} onClick={() => void apply([item], "keep_local")}>
-                    {t(item.local_missing ? "Keep deleted" : "Keep local")}
-                  </Button>
-                  <Button variant="light" disabled={blocked} onClick={() => { setError(""); setRemote([item]); }}>
-                    {t(item.local_missing ? "Restore remote copy" : "Use remote")}
-                  </Button>
-                </Group>
-                {expanded === item && reading && <Text className={styles.full} role="status" size="xs">{t("Comparing versions…")}</Text>}
-                {expanded === item && preview && <div className={styles.full}>
-                  <code className={styles.path}>{preview.local_path}</code>
-                  <Text size="xs" c="dimmed">{t("Local {0} · {1} {2}", item.local_missing ? t("Deleted locally") : formatSize(preview.local_bytes), item.device_id, formatSize(preview.remote_bytes))}</Text>
+        </> : expanded && items ? <>
+          <Group gap={8} justify="space-between">
+            <Button ref={stepStart} variant="default" disabled={busy} onClick={close}>{t("Back to conflicts")}</Button>
+            <Group gap={8}>
+              <Button variant="subtle" disabled={blocked || index <= 0} onClick={() => void compare(items[index - 1]!)}>{t("Previous conflict")}</Button>
+              <Text size="xs" c="dimmed" className="tabular">{index + 1} / {items.length}</Text>
+              <Button variant="subtle" disabled={blocked || index + 1 >= items.length} onClick={() => void compare(items[index + 1]!)}>{t("Next conflict")}</Button>
+            </Group>
+          </Group>
+          <div className={styles.review} key={index} ref={reviewPane} tabIndex={0} aria-busy={reading}>
+            <div className={styles.reviewInfo}>
+              <code className={styles.path}>{expanded.relative_path}</code>
+              <span>{agentName(expanded.agent)} · {expanded.device_id} · {errorText(expanded.reason)}</span>
+            </div>
+            {reading && <ScanStatus immediate label={t("Comparing versions…")} />}
+            {preview && <>
+                  <Group gap={8} wrap="nowrap">
+                    <code className={styles.path}>{preview.local_path}</code>
+                    <CopyAction compact value={preview.local_path} label={t("Copy path")} />
+                  </Group>
+                  <Text size="xs" c="dimmed">{t("Local {0} · {1} {2}", expanded.local_missing ? t("Deleted locally") : formatSize(preview.local_bytes), expanded.device_id, formatSize(preview.remote_bytes))}</Text>
                   {preview.binary ? <Text size="xs">{t("This file cannot be compared as text.")}</Text>
                     : <div className={styles.diff}>
                       {preview.lines.map((line, i) => <div className={line.local != null ? styles.removed : styles.added} key={i}>
@@ -187,7 +213,52 @@ export function ConflictActions({ conflicts, disabled, onResolved }: {
                     </div>}
                   {!preview.lines.length && !preview.binary && !preview.truncated && <Text size="xs">{t("No text differences.")}</Text>}
                   {preview.truncated && <Text size="xs" c="orange">{t("Partial preview. Using remote replaces the entire file.")}</Text>}
-                </div>}
+            </>}
+          </div>
+          <Group justify="flex-end" gap={8}>
+            {error && !preview && <Button variant="default" disabled={blocked} onClick={() => void compare(expanded)}>{t("Retry")}</Button>}
+            <Button variant="default" disabled={blocked || !preview} onClick={() => void apply([expanded], "keep_local")}>
+              {t(expanded.local_missing ? "Keep deleted" : "Keep local")}
+            </Button>
+            <Button disabled={blocked || !preview} onClick={() => { reviewOffset.current = reviewPane.current?.scrollTop ?? 0; setError(""); setRemote([expanded]); }}>
+              {t(expanded.local_missing ? "Restore remote copy" : "Use remote")}
+            </Button>
+          </Group>
+        </> : items && <>
+          {items.length ? <>
+            {items.length > 1 && <Group gap={8}>
+              <Button variant="default" disabled={blocked || !local.length} onClick={() => void apply(local, "keep_local")}>
+                {t("Keep all local copies ({0})", local.length)}
+              </Button>
+              <Button ref={bulkRemote} variant="default" disabled={blocked || duplicate} onClick={() => {
+                restore.current = { index: -1, offset: list.current?.scrollTop ?? 0, action: "bulk" };
+                setError("");
+                setRemote(items);
+              }}>
+                {t("Use all remote copies ({0})", items.length)}
+              </Button>
+            </Group>}
+            {local.length < items.length && items.length > 1 && <Text size="xs" c="dimmed">{t("Keeping all local copies skips missing files. Review those separately.")}</Text>}
+            {duplicate && <Text size="xs" c="orange">{t("Multiple devices target the same local file. Choose one version individually.")}</Text>}
+            <Text size="xs" c="dimmed">{sameReason && errorText(items[0]!.reason)} {t("Keep local skips this remote version. Use remote backs up existing files before replacing them.")}</Text>
+            <div ref={list} className={styles.list} role="group" aria-label={t("Resolve conflicts")}>
+              {items.map(item => <div key={JSON.stringify([item.device_id, item.agent, item.category, item.relative_path])} className={styles.row}>
+                <div className={styles.copy}>
+                  <code className={styles.path}>{item.relative_path}</code>
+                  <span>{agentName(item.agent)} · {item.device_id}</span>
+                  {!sameReason && <span>{errorText(item.reason)}</span>}
+                </div>
+                <Group gap={8}>
+                  <Button variant="subtle" disabled={blocked} data-action="compare" onClick={() => void compare(item)}>
+                    {t("View differences")}
+                  </Button>
+                  <Button data-action="local" variant="default" disabled={blocked} onClick={() => { remember(item, "local"); void apply([item], "keep_local"); }}>
+                    {t(item.local_missing ? "Keep deleted" : "Keep local")}
+                  </Button>
+                  <Button data-action="remote" variant="light" disabled={blocked} onClick={() => { remember(item, "remote"); setError(""); setRemote([item]); }}>
+                    {t(item.local_missing ? "Restore remote copy" : "Use remote")}
+                  </Button>
+                </Group>
               </div>)}
             </div>
           </> : <Text role="status" size="sm">{t("All conflicts resolved.")}</Text>}
@@ -195,12 +266,12 @@ export function ConflictActions({ conflicts, disabled, onResolved }: {
             <Text size="xs">{t("Local backups")}</Text>
             {backups.map(path => <Group key={path} gap={8}>
               <code className={styles.path}>{path}</code>
-              <CopyButton value={path}>{({ copy, copied }) => <Button variant="subtle" onClick={copy}>{t(copied ? "Copied" : "Copy path")}</Button>}</CopyButton>
+              <CopyAction value={path} label={t("Copy path")} />
             </Group>)}
           </div>}
           <Group justify="flex-end"><Button variant="default" disabled={busy} onClick={close}>{t("Close")}</Button></Group>
         </>}
-        {busy && <Text role="status" size="sm">{t("Resolving conflicts…")}</Text>}
+        {busy && <ScanStatus immediate label={t("Resolving conflicts…")} />}
       </Stack>
     </DesktopModal>
   </>;

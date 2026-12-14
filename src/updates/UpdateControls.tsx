@@ -7,7 +7,8 @@ import type { Work } from "../shared/migrationFlow";
 import type { useDesktopUpdate } from "./useDesktopUpdate";
 import * as styles from "./UpdateControls.css";
 
-export function UpdateControls({ disabled, work, update }: {
+export function UpdateControls({ disabled, unsaved, work, update }: {
+  unsaved: boolean;
   disabled: boolean;
   work: Work;
   update: ReturnType<typeof useDesktopUpdate>;
@@ -87,7 +88,8 @@ export function UpdateControls({ disabled, work, update }: {
       <div className={styles.info}>
         <h2 id="settings-updates" className={styles.title}>{t("Updates")}</h2>
         {message && <p className={offer ? styles.availableMessage : styles.message} role="status">{message}</p>}
-        {offer && disabled && <p className={styles.message}>{t("Update available after the current task finishes.")}</p>}
+        {unsaved && (offer || state.phase === "restart_required") && <p className={styles.message}>{t("Save or discard your edits before installing or restarting.")}</p>}
+        {offer && disabled && !unsaved && <p className={styles.message}>{t("Update available after the current task finishes.")}</p>}
         {error && <p className={styles.error} role="alert">{errorText(error)}
           {networkError && <>{" "}<a href="https://github.com/lee259/ThreadTote/releases/latest"
             onClick={event => {
@@ -100,7 +102,7 @@ export function UpdateControls({ disabled, work, update }: {
         {state.phase === "restart_required" ? (
           <Button
             variant="filled"
-            disabled={disabled}
+            disabled={disabled || unsaved}
             onClick={() => void work(t("Restarting ThreadTote…"), restart)}
           >
             {t("Restart ThreadTote")}
@@ -110,10 +112,10 @@ export function UpdateControls({ disabled, work, update }: {
             <Button
               variant="filled"
               aria-label={t("Install update")}
-              disabled={disabled}
+              disabled={disabled || unsaved}
               onClick={() => void work(t("Updating ThreadTote…"), () => install(offer.version))}
             >
-              {t("Update")}
+              {error ? t("Retry update") : t("Update")}
             </Button>
             <ActionIcon
               variant="subtle"

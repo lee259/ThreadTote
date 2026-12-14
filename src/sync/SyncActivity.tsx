@@ -187,7 +187,7 @@ export function SyncActivity({ hasConflicts, view, onViewChange, items, incoming
           {view && !showingPreview && <Stack gap={6} mb="xs">
             {cached && <Text size="xs" c="dimmed">{t("Showing the previous device list.")}</Text>}
             <Group gap={8}>
-              <TextInput ref={search} data-autofocus size="xs" type="search" style={{ flex: "1 1 160px" }}
+              <TextInput ref={search} rightSectionPointerEvents="auto" data-autofocus size="xs" type="search" style={{ flex: "1 1 160px" }}
                 leftSection={<IconSearch size={14} />} aria-label={t("Search files or devices")}
                 rightSection={query && <CloseButton size="sm" aria-label={t("Clear search")} onClick={clearQuery} />}
                 placeholder={t("Search files or devices")} value={query}

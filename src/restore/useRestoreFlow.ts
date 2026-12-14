@@ -50,7 +50,7 @@ interface RestoreFlowOptions {
 }
 
 type RestoreFlowProps = Omit<RestoreViewProps,
-  "disabled" | "dragging" | "onRestoreAnother" | "onPickBundle" | "onPickIdentity" | "onPickCodex" | "onOpenKeyModal" | "onOpenSync"
+  "disabled" | "dragging" | "onRestoreAnother" | "onPickBundle" | "onPickIdentity" | "onPickCodex" | "onOpenSync"
 >;
 
 const editing: RestorePhase = { status: "editing" };

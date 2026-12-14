@@ -45,7 +45,6 @@ export interface SyncViewProps {
   onPickDestination: () => void;
   onPickIdentity: () => void;
   onPickCodex: () => void;
-  onOpenKeyModal: () => void;
   onPreview: () => void;
   onApply: () => void;
   onBackToRestore: () => void;
@@ -68,7 +67,6 @@ export function SyncView({
   onPickDestination,
   onPickIdentity,
   onPickCodex,
-  onOpenKeyModal,
   onPreview,
   onApply,
   onBackToRestore,
@@ -132,7 +130,6 @@ export function SyncView({
                 onPickBundle={onPickBundle}
                 onPickDestination={onPickDestination}
                 onPickIdentity={onPickIdentity}
-                onOpenKeyModal={onOpenKeyModal}
               />
 
               {syncDestination && (

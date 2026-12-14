@@ -1,3 +1,4 @@
+import { transferSummary } from "../sync/transferSummary";
 import { CompactHistoryDialog } from "../sync/CompactHistoryDialog";
 import { CleanupDialog } from "../sync/CleanupDialog";
 import { destinationLabel } from "../sync/destination";
@@ -5,7 +6,8 @@ import { ScanStatus } from "../shared/ScanStatus";
 import { GitSyncHelp } from "../sync/GitSyncHelp";
 import { RemoteSyncProgress } from "../sync/RemoteSyncProgress";
 import { Button, Checkbox, SegmentedControl, Switch, TextInput } from "@mantine/core";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import type { DraftHandle, DraftState } from "./SettingsView";
+import { type Ref, useLayoutEffect, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { desktop } from "../tauri/native";
 import type {
@@ -25,12 +27,15 @@ function resolveSchedule(config: AutoSyncConfig): SyncSchedule {
 }
 
 interface AutoSyncTabProps {
+  ref?: Ref<DraftHandle>;
+  onStateChange: (state: DraftState) => void;
+  hookDraftOpen: boolean;
   disabled: boolean;
   onPushSelection?: () => void;
   onConfigSaved?: (config: AutoSyncConfig) => void;
 }
 
-export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSyncTabProps) {
+export function AutoSyncTab({ ref, disabled, onStateChange, hookDraftOpen, onConfigSaved, onPushSelection }: AutoSyncTabProps) {
   const { t, errorText } = useLanguage();
   const [config, setConfig] = useState<AutoSyncConfig | null>(null);
   const [savedConfig, setSavedConfig] = useState<AutoSyncConfig>();
@@ -57,6 +62,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
   const [gitMemory, setGitMemory] = useState({ repo_url: "", branch: "main", local_clone: "" });
   const [folderMemory, setFolderMemory] = useState("");
 
+  const [attempt, setAttempt] = useState(0);
   const reportLoadError = useEffectEvent((error: unknown) => {
     setStatus({ text: errorText(String(error)), error: true });
   });
@@ -121,10 +127,17 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
       disposeAutoSync?.();
       disposeProgress?.();
     };
-  }, []);
+  }, [attempt]);
+
+  const dirty = !!config && !!savedConfig && (JSON.stringify(config) !== JSON.stringify(savedConfig) || enableBackground);
+  useLayoutEffect(() => { onStateChange({ dirty, busy }); }, [busy, dirty, onStateChange]);
+  useImperativeHandle(ref, () => ({ dirty, busy, save: () => save() }));
 
   if (!config) {
-    return status ? <p role="alert" className={styles.statusError}>{status.text}</p> : <ScanStatus label={t("Reading sync settings…")} />;
+    return status ? <div className={styles.groupSection}>
+      <p role="alert" className={styles.statusError}>{status.text}</p>
+      <Button variant="default" onClick={() => { setStatus(undefined); setAttempt(value => value + 1); }}>{t("Retry")}</Button>
+    </div> : <ScanStatus label={t("Reading sync settings…")} />;
   }
 
   const transportKind = config.transport.kind;
@@ -190,14 +203,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
     } else {
       setPendingConflicts(report.conflicts);
     }
-    const base = t(
-      "Sent {0} new, {1} updated, {2} removed · Received {3} new, {4} updated",
-      report.pushed_added,
-      report.pushed_updated,
-      report.pushed_removed,
-      report.pulled_new,
-      report.pulled_updated,
-    );
+    const base = transferSummary(t, report);
     const pending = report.pending_removals
       ? t("{0} remote removals pending confirmation.", report.pending_removals)
       : undefined;
@@ -208,13 +214,34 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
     const incoming = report.pull_issues?.length ? t("{0} incoming items need attention", report.pull_issues.length) : undefined;
     const recording = report.recording_error?.split("\n").map(errorText).join(" ");
     setStatus({
-      text: [base, pending, conflicts, incoming, recovered, recording, suffix].filter(Boolean).join(" "),
+      text: [base, pending, conflicts, incoming, recovered, recording, suffix].filter(Boolean).join(" ") || t("No changes to send or receive"),
       error: Boolean(conflicts || incoming || recording),
     });
   }
 
+  async function savePreference(change: Partial<AutoSyncConfig>) {
+    if (!config || busy) return;
+    if (dirty || !hasDestination || onPushSelection) {
+      updateConfig(prev => ({ ...prev, ...change }));
+      return;
+    }
+    setBusy(true);
+    setStatus(undefined);
+    setConfig({ ...config, ...change });
+    try {
+      const saved = await desktop.saveAutoSyncConfig({ ...config, ...change });
+      setConfig(saved.config);
+      setSavedConfig(saved.config);
+      onConfigSaved?.(saved.config);
+      setStatus({ text: t("Auto-sync settings saved.") });
+    } catch (error) {
+      setConfig(config);
+      setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
+    } finally { setBusy(false); }
+  }
+
   async function save(push = false) {
-    if (!config) return;
+    if (!config || busy) return false;
     setBusy(true);
     setStatus(undefined);
     try {
@@ -225,11 +252,13 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
       setConfig(saved.config);
       setSavedConfig(saved.config);
       onConfigSaved?.(saved.config);
-      if (enable) await desktop.setAutostartEnabled(true);
+      if (enable) { await desktop.setAutostartEnabled(true); setEnableBackground(false); }
       if (push) onPushSelection?.();
       else setStatus({ text: t("Auto-sync settings saved.") });
+      return true;
     } catch (error) {
       setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
+      return false;
     } finally {
       setBusy(false);
     }
@@ -544,10 +573,9 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
               ? t("Use the same destination on both devices and a different ID for each device.")
               : t("Enter a repository URL or choose a folder to test the connection.")}</span>
             <div className={styles.actionRow}>
-              {testing ? <ScanStatus immediate label={t("Testing connection…")} /> :
-                <Button variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void testConnection()}>
-                  {t("Test connection")}
-                </Button>}
+              <Button variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void testConnection()}>
+                  {testing ? <ScanStatus immediate label={t("Testing connection…")} /> : t("Test connection")}
+                </Button>
             </div>
           </div>
         </div>
@@ -569,24 +597,28 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
               checked={config.share_workspaces ?? transportKind === "git"}
               onChange={event => {
                 const share = event.currentTarget.checked;
-                updateConfig(prev => ({ ...prev, share_workspaces: share }));
+                void savePreference({ share_workspaces: share });
               }} />
           </div>
         </div>
-        {savedConfig && hasDestination && transportKind === "git" && JSON.stringify(savedConfig) === JSON.stringify(config) && (
+        {savedConfig?.transport.kind === "git" && transportKind === "git" && !!savedConfig.transport.repo_url.trim() && (
           <div className={styles.card}>
             <div className={styles.settingRow}>
-              <span className={styles.label}>{t("Git storage")}</span>
+              <div className={styles.settingCopy}>
+                <span className={styles.label}>{t("Git storage")}</span>
+                {onPushSelection && hookDraftOpen && <span className={styles.desc}>{t("Finish editing the hook before pushing files.")}</span>}
+        {dirty && !busy && <span className={styles.desc}>{t("Save changes before managing storage.")}</span>}
+              </div>
               <div className={styles.actionRow}>
-                <Button variant="default" disabled={controlsDisabled} onClick={event => {
+                <Button variant="default" disabled={controlsDisabled || dirty} onClick={event => {
                   storageOpener.current = event.currentTarget;
                   setStorage("duplicates");
                 }}>{t("Preview cleanup")}</Button>
-                <Button variant="default" disabled={controlsDisabled} onClick={event => {
+                <Button variant="default" disabled={controlsDisabled || dirty} onClick={event => {
                   storageOpener.current = event.currentTarget;
                   setStorage("storage");
                 }}>{t("Preview storage upgrade")}</Button>
-                <Button variant="default" disabled={controlsDisabled} onClick={event => {
+                <Button variant="default" disabled={controlsDisabled || dirty} onClick={event => {
                   storageOpener.current = event.currentTarget;
                   setStorage("history");
                 }}>{t("Compact history")}</Button>
@@ -635,7 +667,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
                 disabled={controlsDisabled}
                 onChange={event => {
                   const enabled = event.currentTarget.checked;
-                  updateConfig(prev => ({ ...prev, enabled }));
+                  void savePreference({ enabled });
                 }}
               />
             </div>
@@ -663,6 +695,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
         {showAdvanced && (
           <AutoSyncAdvanced
             disabled={controlsDisabled}
+            dirty={dirty}
             config={config}
             schedule={schedule}
             scheduler={scheduler}
@@ -670,6 +703,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
             agentHookEvent={agentHookEvent}
             agentHookCommand={agentHookCommand}
             onConfigChange={updateConfig}
+            onBackgroundChange={keep_running_in_background => void savePreference({ keep_running_in_background })}
             onScheduleModeChange={setScheduleMode}
             onScheduleChange={updateSchedule}
             onToggleAutostart={enabled => void toggleAutostart(enabled)}
@@ -682,10 +716,12 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
           />
         )}
       </>}
-      <div className={styles.syncActions}>
+      <div className={styles.syncActions} aria-busy={busy}>
+        {busy && !syncProgress && !testing && <ScanStatus label={t("Applying settings…")} />}
+        {dirty && !busy && <span className={styles.desc}>{t("Unsaved changes")}</span>}
         {busy && syncProgress && <RemoteSyncProgress progress={syncProgress} cancelling={cancelling} />}
         {status && (
-          <p className={status.error ? styles.statusError : styles.statusOk} role="status">
+          <p className={status.error ? styles.statusError : styles.statusOk} role={status.error ? "alert" : "status"}>
             {status.text}
             {status.raw && config?.transport.kind === "git" && <GitSyncHelp repo={config.transport.repo_url} raw={status.raw} />}
           </p>
@@ -697,7 +733,7 @@ export function AutoSyncTab({ disabled, onConfigSaved, onPushSelection }: AutoSy
             </Button>
           ) : onPushSelection ? <>
             <Button variant="default" disabled={controlsDisabled} onClick={() => void save()}>{t("Save settings")}</Button>
-            <Button disabled={controlsDisabled || !hasDestination} onClick={() => void save(true)}>{t("Save and push files")}</Button>
+            <Button disabled={controlsDisabled || !hasDestination || hookDraftOpen} onClick={() => void save(true)}>{t("Save and push files")}</Button>
           </> : <>
             {config.enabled && <Button variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void syncNow()}>
               {t("Save and sync")}

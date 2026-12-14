@@ -909,7 +909,8 @@ describe("桌面迁移", () => {
     await user.click(include);
     expect(screen.getByRole("checkbox", { name: "修复跳转" })).toHaveProperty("checked", true);
     expect(screen.getByRole("checkbox", { name: "发布清单" })).toHaveProperty("checked", true);
-    expect(screen.getAllByText("续接需要工作区")).toHaveLength(2);
+    expect(screen.getAllByText("续接需要工作区")).toHaveLength(1);
+    expect(screen.getByText(/本组已选的 2 个会话/)).toBeTruthy();
     api.previewItem.mockResolvedValueOnce({ kind: "text", text: "Northstar session preview", truncated: false });
     await user.click(screen.getByRole("button", { name: `预览 ${codex}` }));
     await screen.findByText("Northstar session preview");
@@ -1626,6 +1627,7 @@ describe("桌面迁移", () => {
     await user.click(await screen.findByRole("link", { name: "手动下载" }));
     expect(api.openExternalUrl).toHaveBeenCalledWith("https://github.com/lee259/ThreadTote/releases/latest");
     expect(screen.getByRole("alert").textContent).toContain("更新包下载失败");
+    expect(screen.getByText("重试更新")).toBeTruthy();
     expect(screen.getByRole("button", { name: "安装更新" })).toBeTruthy();
     expect(api.restartAfterUpdate).not.toHaveBeenCalled();
   });
@@ -1793,8 +1795,12 @@ describe("桌面迁移", () => {
     await user.click(screen.getByRole("button", { name: "导入" }));
     await user.click(await screen.findByRole("button", { name: "选择文件" }));
     await screen.findByText("请先选择匹配的本机私钥后再预览。");
+    expect(screen.queryByRole("button", { name: "生成接收密钥" })).toBeNull();
+    expect(screen.getByText(/新生成的密钥无法解密/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "从迁移包更新" }));
     await screen.findByText("请先选择匹配的本机私钥后再预览。");
+    expect(screen.queryByRole("button", { name: "生成接收密钥" })).toBeNull();
+    expect(screen.getByText(/新生成的密钥无法解密/)).toBeTruthy();
   });
 });
 
@@ -2280,6 +2286,7 @@ describe("conflict resolution on the sync page", () => {
     await modal.findByText("本机 第 7 行");
     expect(modal.getByText("远端 第 8 行")).toBeTruthy();
     expect(modal.getByText(/new value/)).toBeTruthy();
+    await user.click(modal.getByRole("button", { name: "返回冲突清单" }));
     await user.click(modal.getByRole("button", { name: "全部采用远端（3）" }));
     expect(modal.getByText(/替换 2 个本机文件，恢复 1 个/)).toBeTruthy();
     expect(api.resolveAutoSyncConflict).not.toHaveBeenCalled();
@@ -2288,10 +2295,46 @@ describe("conflict resolution on the sync page", () => {
     await modal.findByText("/fixture/backup");
   });
 
+  it("keeps the conflict list position through compare, navigation and replacement review", async () => {
+    const preview = { local_path: "/tmp/demo", local_bytes: 2, remote_bytes: 3, binary: false, truncated: false, lines: [] };
+    api.previewAutoSyncConflict.mockResolvedValue(preview);
+    const { user, modal } = await open([file, other, missing]);
+    const diff = modal.getAllByRole("button", { name: "查看差异" })[1]!;
+    const list = diff.parentElement!.parentElement!.parentElement!;
+    list.scrollTop = 180;
+    await user.click(diff);
+    await user.click(await modal.findByRole("button", { name: "下一个冲突" }));
+    expect(api.previewAutoSyncConflict).toHaveBeenLastCalledWith(missing);
+    await user.click(modal.getByRole("button", { name: "上一个冲突" }));
+    await user.click(modal.getByRole("button", { name: "采用远端" }));
+    await user.keyboard("{Escape}");
+    expect(modal.getByText("2 / 3")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    const current = modal.getAllByRole("button", { name: "查看差异" })[1]!;
+    expect(current).toBe(document.activeElement);
+    expect(current.parentElement!.parentElement!.parentElement!.scrollTop).toBe(180);
+    expect(api.resolveAutoSyncConflict).not.toHaveBeenCalled();
+  });
+
   it("prevents choosing multiple remote versions of the same file", async () => {
     const { modal } = await open([file, { ...file, device_id: "desktop" }]);
     expect(modal.getByRole("button", { name: "全部采用远端（2）" }).hasAttribute("disabled")).toBe(true);
     expect(modal.getByText(/同一文件有多个来源/)).toBeTruthy();
+  });
+
+  it("ignores a delayed comparison after backing out to a different conflict", async () => {
+    const value = { local_path: "/tmp/current", local_bytes: 1, remote_bytes: 1, binary: false, truncated: false, lines: [] };
+    let finish!: (preview: typeof value) => void;
+    api.previewAutoSyncConflict.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(value);
+    const { user, modal } = await open([file, other]);
+    await user.click(modal.getAllByRole("button", { name: "查看差异" })[0]!);
+    await user.click(modal.getByRole("button", { name: "返回冲突清单" }));
+    await user.click(modal.getAllByRole("button", { name: "查看差异" })[1]!);
+    await modal.findByText("/tmp/current");
+    await act(async () => finish({ ...value, local_path: "/tmp/stale" }));
+    expect(modal.queryByText("/tmp/stale")).toBeNull();
+    expect(modal.getByText("/tmp/current")).toBeTruthy();
   });
 
   it("keeps existing local files in one call and leaves deleted files for individual review", async () => {
@@ -2458,7 +2501,7 @@ it("opens cross-workspace pending files and sync history from the Sync workbench
   const history = within(await screen.findByRole("region", { name: "同步记录" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByRole("button", { name: "同步记录" }).getAttribute("aria-current")).toBe("page");
-  expect(await history.findByText(/上传新增 3、更新 0、移除 0 · 接收新增 0、更新 0/)).toBeTruthy();
+  expect(await history.findByText(/^上传新增 3$/)).toBeTruthy();
   expect(history.getByText("手动同步")).toBeTruthy();
   expect(history.getByText("自动同步")).toBeTruthy();
   expect(history.getByText("命令行 / Hook")).toBeTruthy();
@@ -2923,6 +2966,20 @@ describe("Git workspace sync", () => {
     await dialog.findByText(/已关联 2 个项目/);
     await user.click(dialog.getByRole("button", { name: "关闭" }));
     await screen.findByRole("button", {name:/拉取文件并更新/});
+  });
+
+  it("sends only search matches to the batch restore preview", async () => {
+    const user = userEvent.setup();
+    api.getIncomingSync.mockResolvedValueOnce({ devices: ["source"], items: [], projects: [
+      { ...peer, source: "/remote/demo" }, { ...peer, source: "/remote/tools", token: "more" },
+    ] });
+    api.pick.mockResolvedValueOnce("/fixture");
+    api.planProjects.mockResolvedValueOnce({ folder: "/fixture", rows: [{ token: "more", link: false, path: "/fixture/tools" }] });
+    setup();
+    await user.type(await screen.findByRole("textbox", { name: "搜索项目" }), "tools");
+    await user.click(await screen.findByRole("button", { name: "恢复匹配项目（1）" }));
+    expect(api.planProjects).toHaveBeenCalledWith("/fixture", ["more"]);
+    expect(api.restoreProjects).not.toHaveBeenCalled();
   });
 
   it("shows the HTTP source and warning before a user-initiated clone", async () => {
@@ -3476,4 +3533,155 @@ it("uses one status as checks finish independently and keeps the last list durin
   await act(async () => finishRemote());
   expect(screen.queryByText("正在检查其他设备…")).toBeNull();
   expect(screen.queryByText("上次检查结果")).toBeNull();
+});
+
+describe("workbench interaction safeguards", () => {
+  async function settings(tab = "自动同步") {
+    const user = userEvent.setup();
+    const current = await desktop.getAutoSyncConfig();
+    api.getAutoSyncConfig.mockResolvedValue({ ...current, config: { ...current.config,
+      transport: { kind: "git", repo_url: "https://example.invalid/team/demo.git", branch: "main", local_clone: "/tmp/cache" },
+    } });
+    api.saveAutoSyncConfig.mockImplementation(async config => ({ config_path: "/tmp/sync.toml", config }));
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: "设置" }));
+    const panel = within(await screen.findByRole("dialog", { name: "设置" }));
+    await user.click(panel.getByRole("button", { name: tab }));
+    return { user, panel };
+  }
+
+  it("protects drafts on Escape and backdrop, keeps storage visible and only closes on successful save", async () => {
+    const { user, panel } = await settings();
+    const input = await panel.findByLabelText("分支");
+    await user.type(input, "-new");
+    expect(panel.getByRole("button", { name: "仓库瘦身" })).toHaveProperty("disabled", true);
+    await user.keyboard("{Escape}");
+    const confirm = within(await screen.findByRole("dialog", { name: "有未保存的更改" }));
+    await user.click(confirm.getByRole("button", { name: "继续编辑" }));
+    expect(input).toHaveProperty("value", "main-new");
+    expect(api.saveAutoSyncConfig).not.toHaveBeenCalled();
+    fireEvent.mouseDown(screen.getByRole("dialog", { name: "设置" }).parentElement!);
+    api.saveAutoSyncConfig.mockRejectedValueOnce("fixture write failed");
+    await user.click(await screen.findByRole("button", { name: "保存并关闭" }));
+    expect((await panel.findByRole("alert")).textContent).toContain("fixture write failed");
+    expect(input).toHaveProperty("value", "main-new");
+    await user.click(panel.getByRole("button", { name: "关闭设置" }));
+    await user.click(await screen.findByRole("button", { name: "保存并关闭" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "设置" })).toBeNull());
+    expect(api.saveAutoSyncConfig).toHaveBeenLastCalledWith(expect.objectContaining({ transport: expect.objectContaining({ branch: "main-new" }) }));
+    expect(api.runAutoSync).not.toHaveBeenCalled();
+  });
+
+  it("remembers the settings scroll and does not save an unrelated draft while toggling", async () => {
+    const { user, panel } = await settings();
+    const sharing = await panel.findByRole("switch", { name: "同步项目关联信息" });
+    const pane = panel.getByRole("region", { name: "设置" }).querySelector("[data-sync]")!;
+    await user.click(sharing);
+    expect(api.saveAutoSyncConfig).toHaveBeenCalledWith(expect.objectContaining({ share_workspaces: false }));
+    expect(panel.getByRole("button", { name: "仓库瘦身" })).toHaveProperty("disabled", false);
+    api.saveAutoSyncConfig.mockRejectedValueOnce("cannot save");
+    await user.click(sharing);
+    expect((await panel.findByRole("alert")).textContent).toContain("cannot save");
+    expect(sharing).toHaveProperty("checked", false);
+    await user.type(panel.getByLabelText("分支"), "-draft");
+    await user.click(sharing);
+    expect(api.saveAutoSyncConfig).toHaveBeenCalledTimes(2);
+    pane.scrollTop = 234;
+    await user.click(panel.getByRole("button", { name: "通用" }));
+    expect(pane.scrollTop).toBe(0);
+    await user.click(panel.getByRole("button", { name: "自动同步" }));
+    expect(pane.scrollTop).toBe(234);
+    await user.click(panel.getByRole("button", { name: "关闭设置" }));
+    await user.click(await screen.findByRole("button", { name: "放弃更改" }));
+    expect(api.saveAutoSyncConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains failed hook input, blocks duplicate names and confirms deletion", async () => {
+    const { user, panel } = await settings("生命周期 Hooks");
+    const id = await panel.findByLabelText("Hook 名称");
+    const command = panel.getByLabelText("执行命令");
+    const add = panel.getByRole("button", { name: "添加 Hook" });
+    await user.type(id, "report");
+    await user.type(command, "example");
+    api.saveHooksConfig.mockRejectedValueOnce("fixture hook error");
+    await user.click(add);
+    expect((await panel.findByRole("alert")).textContent).toContain("fixture hook error");
+    expect(id).toHaveProperty("value", "report");
+    expect(command).toHaveProperty("value", "example");
+    await user.click(add);
+    expect(command).toHaveProperty("value", "");
+    await user.type(id, "report ");
+    await user.type(command, "other");
+    expect(add).toHaveProperty("disabled", true);
+    expect(panel.getByText(/该名称已被使用/)).toBeTruthy();
+    await user.click(panel.getByRole("button", { name: "删除" }));
+    await user.click(await screen.findByRole("button", { name: "取消" }));
+    expect(api.saveHooksConfig).toHaveBeenCalledTimes(2);
+    await user.click(panel.getByRole("button", { name: "删除" }));
+    await user.click(await screen.findByRole("button", { name: "确认删除" }));
+    expect(api.saveHooksConfig).toHaveBeenLastCalledWith([]);
+  });
+
+  it("does not claim a failed clipboard write and retries with the full path", async () => {
+    const user = userEvent.setup();
+    const path = "/fixture/" + "very-long-folder/".repeat(20) + "test.age";
+    api.pick.mockResolvedValueOnce(path);
+    api.bundleEncrypted.mockResolvedValueOnce(true);
+    const clipboard = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"));
+    try {
+      render(<DesktopApp />);
+      await waitForExportReady();
+      await user.click(screen.getByRole("button", { name: "导入" }));
+      await user.click(screen.getByRole("button", { name: "选择文件" }));
+      await user.click(await screen.findByRole("button", { name: "复制 test.age 的路径" }));
+      expect(screen.queryByRole("button", { name: "已复制" })).toBeNull();
+      await user.click(await screen.findByRole("button", { name: "复制失败" }));
+      await screen.findByRole("button", { name: "已复制" });
+      expect(clipboard).toHaveBeenLastCalledWith(path);
+    } finally { clipboard.mockRestore(); }
+  });
+
+  it("blocks update installation while another settings section has unsaved edits", async () => {
+    api.checkUpdate.mockResolvedValue({ status: "available", version: "0.5.0" });
+    const { user, panel } = await settings();
+    await user.type(await panel.findByLabelText("分支"), "-draft");
+    await user.click(panel.getByRole("button", { name: "通用" }));
+    const install = await panel.findByRole("button", { name: "安装更新" });
+    expect(install).toHaveProperty("disabled", true);
+    expect(panel.getByText(/安装更新或重启前/)).toBeTruthy();
+    await user.click(panel.getByRole("button", { name: "自动同步" }));
+    await user.click(panel.getByRole("button", { name: "保存设置" }));
+    await user.click(panel.getByRole("button", { name: "通用" }));
+    expect(panel.getByRole("button", { name: "安装更新" })).toHaveProperty("disabled", false);
+    expect(api.installUpdate).not.toHaveBeenCalled();
+  });
+
+  it("retains an incomplete hook draft when switching sections and attempting to close", async () => {
+    const { user, panel } = await settings("生命周期 Hooks");
+    const id = await panel.findByLabelText("Hook 名称");
+    await user.type(id, "unfinished");
+    await user.click(panel.getByRole("button", { name: "通用" }));
+    await user.click(panel.getByRole("button", { name: "关闭设置" }));
+    await user.click(await screen.findByRole("button", { name: "保存并关闭" }));
+    expect(await panel.findByLabelText("Hook 名称")).toHaveProperty("value", "unfinished");
+    expect(api.saveHooksConfig).not.toHaveBeenCalled();
+    expect(panel.getByRole("alert").textContent).toContain("请填写");
+  });
+
+  it("keeps nonmatching export selections and only offers group actions during search", async () => {
+    const user = userEvent.setup();
+    render(<DesktopApp />);
+    await openGlobalCategory(user, /共享 Skill/);
+    const field = screen.getByRole("textbox", { name: "搜索工作区或内容" });
+    await user.type(field, "skip-skill");
+    expect(screen.queryByRole("button", { name: "清空" })).toBeNull();
+    expect(screen.getByText(/显示 1 项 · 已选 1 项/)).toBeTruthy();
+    expect(screen.getByText(/迁移包共选/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "取消本组匹配项" }));
+    await user.click(field);
+    await user.keyboard("{Escape}");
+    expect(field).toHaveProperty("value", "");
+    expect(screen.getByRole("checkbox", { name: "keep-skill" })).toHaveProperty("checked", true);
+    expect(screen.getByRole("checkbox", { name: "skip-skill" })).toHaveProperty("checked", false);
+  });
 });

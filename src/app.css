@@ -96,6 +96,34 @@ body,
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* A single keyboard-accessible clear action is supplied by each search field. */
+input[type="search"]::-webkit-search-cancel-button {
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.mantine-Modal-content,
+.mantine-Popover-dropdown {
+  overscroll-behavior: contain;
+}
+
+.mantine-Modal-body code,
+.mono-file-list code {
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+
+.mantine-Modal-body .mantine-Group-root:has(> .mantine-Button-root) {
+  column-gap: var(--action-gap);
+  row-gap: var(--action-gap);
+}
+
+.mantine-Modal-body .mantine-Button-root,
+.stage-footer .mantine-Button-root {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
 /* Refined thin scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
@@ -736,8 +764,8 @@ body,
 .toast-close {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: var(--control-height);
+  height: var(--control-height);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;

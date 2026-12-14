@@ -47,7 +47,6 @@ export interface RestoreViewProps {
   onClearProject: () => void;
   onPickIdentity: () => void;
   onPickCodex: () => void;
-  onOpenKeyModal: () => void;
   onOpenRestoreFolder: () => void;
   onOpenSync: () => void;
   onOpenProvider: (destination: string) => void;
@@ -85,7 +84,6 @@ export function RestoreView({
   onClearProject,
   onPickIdentity,
   onPickCodex,
-  onOpenKeyModal,
   onOpenRestoreFolder,
   onOpenSync,
   onOpenProvider,
@@ -164,7 +162,7 @@ export function RestoreView({
                 <RestoreSetup
                   paths={paths} bundleEncrypted={bundleEncrypted} disabled={disabled} dragging={dragging}
                   onPickBundle={onPickBundle} onPickDestination={onPickDestination} onPickIdentity={onPickIdentity}
-                  onOpenKeyModal={onOpenKeyModal} onPickProject={onPickProject} onClearProject={onClearProject}
+                  onPickProject={onPickProject} onClearProject={onClearProject}
                 />
               </div>
             )}

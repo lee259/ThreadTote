@@ -5,13 +5,13 @@ import * as styles from "./ExportOverview.css";
 
 export type BundleTotalsProps = Pick<ExportViewProps,
   "bundleCount" | "bundleWorkspaceCount" | "sourceBytes" | "incompleteSourceSize"
->;
+> & { filtered?: boolean };
 
-export function BundleTotals({ bundleCount, bundleWorkspaceCount, sourceBytes, incompleteSourceSize }: BundleTotalsProps) {
+export function BundleTotals({ filtered, bundleCount, bundleWorkspaceCount, sourceBytes, incompleteSourceSize }: BundleTotalsProps) {
   const { t } = useLanguage();
   return (
     <div className={styles.bundleTotals} aria-live="polite" aria-atomic="true">
-      <span>{t("{0} selected", bundleCount)}
+      <span>{t(filtered ? "Bundle total: {0} selected" : "{0} selected", bundleCount)}
         {bundleWorkspaceCount > 0 && ` · ${t("{0} Git workspaces", bundleWorkspaceCount)}`}
       </span>
       {sourceBytes !== undefined

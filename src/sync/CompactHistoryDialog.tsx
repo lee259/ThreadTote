@@ -1,4 +1,5 @@
-import { Button, Checkbox, CopyButton, Group, Progress, Stack, Text } from "@mantine/core";
+import { CopyAction } from "../shared/CopyAction";
+import { Button, Checkbox, Group, Progress, Stack, Text } from "@mantine/core";
 import { useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { DesktopModal } from "../shared/DesktopModal";
@@ -97,9 +98,7 @@ export function CompactHistoryDialog({ config, disabled, onClose }: {
           </>}
           <Group justify="space-between">
             <Text size="sm">{t("Local Git backup · {0}", formatSize(report.backup_bytes))}</Text>
-            <CopyButton value={report.backup}>{({ copy, copied }) =>
-              <Button variant="subtle" onClick={copy}>{t(copied ? "Copied" : "Copy path")}</Button>}
-            </CopyButton>
+            <CopyAction value={report.backup} label={t("Copy path")} />
           </Group>
           <code className={styles.destination}>{report.backup}</code>
           {canConfirm && <>

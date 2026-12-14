@@ -1,5 +1,8 @@
-import { Button, NativeSelect, Switch, TextInput } from "@mantine/core";
-import { useEffect, useEffectEvent, useState } from "react";
+import { ScanStatus } from "../shared/ScanStatus";
+import { DesktopModal } from "../shared/DesktopModal";
+import type { DraftHandle, DraftState } from "./SettingsView";
+import { Button, Group, NativeSelect, Stack, Switch, Text, TextInput } from "@mantine/core";
+import { type Ref, useLayoutEffect, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { desktop } from "../tauri/native";
 import type { HookEvent, HookRule, HookRunRecord } from "../tauri/protocol";
@@ -16,12 +19,13 @@ const HOOK_EVENTS: { value: HookEvent; label: string }[] = [
   { value: "on_error", label: "on_error" },
 ];
 
-export function HooksTab({ disabled }: { disabled: boolean }) {
+export function HooksTab({ ref, disabled, onStateChange }: { ref?: Ref<DraftHandle>; disabled: boolean; onStateChange: (state: DraftState) => void }) {
   const { t, errorText } = useLanguage();
   const [hooks, setHooks] = useState<HookRule[]>([]);
   const [logs, setLogs] = useState<HookRunRecord[]>([]);
   const [configPath, setConfigPath] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState<{ text: string; error?: boolean }>();
 
   const [newId, setNewId] = useState("");
@@ -29,21 +33,32 @@ export function HooksTab({ disabled }: { disabled: boolean }) {
   const [newCommand, setNewCommand] = useState("");
   const [newBlocking, setNewBlocking] = useState(false);
 
+  const [removing, setRemoving] = useState<HookRule>();
+  const [loaded, setLoaded] = useState(false);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const commandInput = useRef<HTMLInputElement>(null);
+  const duplicate = hooks.some(rule => rule.id === newId.trim());
+  const dirty = Boolean(newId.trim() || newCommand.trim() || newEvent !== "post_sync" || newBlocking);
+  useLayoutEffect(() => { onStateChange({ dirty, busy }); }, [busy, dirty, onStateChange]);
+  useImperativeHandle(ref, () => ({ dirty, busy, save: addHook }));
+
   async function refresh() {
-    const [cfg, recent] = await Promise.all([
-      desktop.getHooksConfig(),
-      desktop.getHookLogs(8),
-    ]);
+    const cfg = await desktop.getHooksConfig();
     setHooks(cfg.hooks);
+    setLoaded(true);
     setConfigPath(cfg.config_path);
+    const recent = await desktop.getHookLogs(8);
     setLogs(recent.runs);
   }
 
-  const loadInitial = useEffectEvent(() => {
+  function load() {
+    setStatus(undefined);
+    setLoading(true);
     void refresh().catch(error => {
       setStatus({ text: errorText(String(error)), error: true });
-    });
-  });
+    }).finally(() => setLoading(false));
+  }
+  const loadInitial = useEffectEvent(load);
 
   useEffect(() => {
     loadInitial();
@@ -55,8 +70,10 @@ export function HooksTab({ disabled }: { disabled: boolean }) {
     try {
       const saved = await desktop.saveHooksConfig(next);
       setHooks(saved.hooks);
+      return true;
     } catch (error) {
       setStatus({ text: errorText(error instanceof Error ? error.message : String(error)), error: true });
+      return false;
     } finally {
       setBusy(false);
     }
@@ -65,7 +82,11 @@ export function HooksTab({ disabled }: { disabled: boolean }) {
   async function addHook() {
     const id = newId.trim();
     const command = newCommand.trim();
-    if (!id || !command) return;
+    if (!id || !command || duplicate || !loaded || busy) {
+      if (!id || !command) setStatus({ text: t("Enter both a hook name and a command."), error: true });
+      requestAnimationFrame(() => (!id || duplicate ? nameInput : commandInput).current?.focus());
+      return false;
+    }
     const rule: HookRule = {
       id,
       event: newEvent,
@@ -76,9 +97,13 @@ export function HooksTab({ disabled }: { disabled: boolean }) {
       timeout_secs: 30,
       agents: [],
     };
-    await persist([...hooks.filter(item => item.id !== id), rule]);
+    if (!await persist([...hooks, rule])) return false;
     setNewId("");
     setNewCommand("");
+    setNewEvent("post_sync");
+    setNewBlocking(false);
+    setStatus({ text: t("Hook added.") });
+    return true;
   }
 
   async function runTest(id: string) {
@@ -100,7 +125,11 @@ export function HooksTab({ disabled }: { disabled: boolean }) {
     }
   }
 
-  const controlsDisabled = disabled || busy;
+  const controlsDisabled = disabled || busy || !loaded;
+  if (!loaded) return loading ? <ScanStatus label={t("Reading hooks…")} /> : <Stack gap={8}>
+    <Text role="alert" size="sm" c="red">{status?.text}</Text>
+    <Button variant="default" onClick={load}>{t("Retry")}</Button>
+  </Stack>;
 
   return (
     <>
@@ -141,7 +170,7 @@ export function HooksTab({ disabled }: { disabled: boolean }) {
                   <Button variant="subtle" color="gray" disabled={controlsDisabled} onClick={() => void runTest(rule.id)}>
                     {t("Test")}
                   </Button>
-                  <Button variant="subtle" color="red" disabled={controlsDisabled} onClick={() => void persist(hooks.filter(item => item.id !== rule.id))}>
+                  <Button variant="subtle" color="red" disabled={controlsDisabled} onClick={() => { setStatus(undefined); setRemoving(rule); }}>
                     {t("Delete")}
                   </Button>
                 </div>
@@ -152,12 +181,17 @@ export function HooksTab({ disabled }: { disabled: boolean }) {
       </div>
 
       <div className={styles.groupSection}>
-        <h2 className={styles.groupTitle}>{t("Add lifecycle hook")}</h2>
+        <div className={styles.groupHeadingRow}>
+          <h2 className={styles.groupTitle}>{t("Add lifecycle hook")}</h2>
+          {dirty && <span className={styles.desc}>{t("Unsaved changes")}</span>}
+        </div>
         <div className={styles.card}>
           <div className={styles.settingBlock}>
             <div className={styles.fieldGrid}>
               <TextInput
                 size="xs"
+                ref={nameInput}
+                error={duplicate ? t("This hook name is already in use. Choose another name.") : undefined}
                 label={t("Hook ID")}
                 placeholder="notify-sync"
                 disabled={controlsDisabled}
@@ -179,12 +213,14 @@ export function HooksTab({ disabled }: { disabled: boolean }) {
             </div>
             <TextInput
               size="xs"
+              ref={commandInput}
               label={t("Command")}
               placeholder='echo "Synced $THREADTOTE_EVENT"'
               disabled={controlsDisabled}
               value={newCommand}
               onChange={event => setNewCommand(event.currentTarget.value)}
             />
+            {!newId.trim() || !newCommand.trim() ? <span className={styles.desc}>{t("Enter both a hook name and a command.")}</span> : null}
           </div>
           <div className={styles.settingRow}>
             <Switch
@@ -194,15 +230,30 @@ export function HooksTab({ disabled }: { disabled: boolean }) {
               disabled={controlsDisabled}
               onChange={event => setNewBlocking(event.currentTarget.checked)}
             />
-            <Button disabled={controlsDisabled || !newId.trim() || !newCommand.trim()} onClick={() => void addHook()}>
+            <Button disabled={controlsDisabled || duplicate || !newId.trim() || !newCommand.trim()} onClick={() => void addHook()}>
               {t("Add hook")}
             </Button>
           </div>
         </div>
       </div>
 
-      {status && (
-        <p className={status.error ? styles.statusError : styles.statusOk} role="status">
+      <DesktopModal opened={!!removing} title={t("Delete hook?")} size="sm"
+        closeButtonProps={{ "aria-label": t("Close"), disabled: busy }}
+        closeOnClickOutside={false} closeOnEscape={!busy} onClose={() => { if (!busy) setRemoving(undefined); }}>
+        <Stack gap="sm">
+          <Text size="sm">{t("Remove {0} from this device?", removing?.id ?? "")}</Text>
+          {status?.error && <Text role="alert" size="sm" c="red">{status.text}</Text>}
+          <Group justify="flex-end" gap={8}>
+            <Button data-autofocus variant="default" disabled={busy} onClick={() => setRemoving(undefined)}>{t("Cancel")}</Button>
+            <Button color="red" loading={busy} onClick={async () => {
+              if (removing && await persist(hooks.filter(item => item.id !== removing.id))) setRemoving(undefined);
+            }}>{t("Confirm deletion")}</Button>
+          </Group>
+        </Stack>
+      </DesktopModal>
+      {!removing && busy && <ScanStatus label={t("Updating hooks…")} />}
+      {!removing && status && (
+        <p className={status.error ? styles.statusError : styles.statusOk} role={status.error ? "alert" : "status"}>
           {status.text}
         </p>
       )}
@@ -218,7 +269,7 @@ export function HooksTab({ disabled }: { disabled: boolean }) {
                     <span className="mono">{run.hook_id}</span>
                     <span className={`${styles.badge} mono`}>{run.event}</span>
                     <span className={run.success ? styles.statusOk : styles.statusError}>
-                      {run.success ? "OK" : (run.timed_out ? "TIMEOUT" : `ERR ${run.exit_code ?? ""}`)}
+                      {run.success ? t("Succeeded") : run.timed_out ? t("Timed out") : t("Exit code {0}", run.exit_code ?? "—")}
                     </span>
                     <span className={`${styles.desc} tabular`}>{run.duration_ms}ms</span>
                   </span>

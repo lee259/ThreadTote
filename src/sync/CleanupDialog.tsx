@@ -1,5 +1,5 @@
-import { Button, Checkbox, Group, Loader, Progress, Stack, Text, TextInput } from "@mantine/core";
-import { useEffect, useState } from "react";
+import { Button, Checkbox, CloseButton, Group, Loader, Progress, Stack, Text, TextInput } from "@mantine/core";
+import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { DesktopModal } from "../shared/DesktopModal";
 import { formatSize } from "../shared/format";
@@ -66,6 +66,8 @@ export function CleanupDialog({ storage, destination, disabled, onClose }: {
     }
   }
 
+  const search = useRef<HTMLInputElement>(null);
+  const clearSearch = () => { setQuery(""); setLimit(50); search.current?.focus(); };
   const rows = result?.rows ?? [];
   const skipped = result?.skipped ?? [];
   const filter = query.trim().toLowerCase();
@@ -82,7 +84,7 @@ export function CleanupDialog({ storage, destination, disabled, onClose }: {
     onKeyDown={event => {
       if (event.key !== "Escape" || event.nativeEvent.isComposing || busy) return;
       if (undoing) setUndoing(false);
-      else if (query) setQuery("");
+      else if (query) { event.preventDefault(); event.stopPropagation(); clearSearch(); }
     }}>
     <Stack gap="sm">
       {busy ? <><Group role="status" gap={8}>
@@ -122,7 +124,8 @@ export function CleanupDialog({ storage, destination, disabled, onClose }: {
             {t("Only the listed Git copies will be removed. Local files and Git history stay intact. Update all devices first.")}
           </Text>}
           {rows.length + skipped.length > 0 && <>
-            <TextInput size="xs" leftSection={<IconSearch size={14} />} type="search" value={query}
+            <TextInput ref={search} size="xs" leftSection={<IconSearch size={14} />} type="search" value={query}
+              rightSectionPointerEvents="auto" rightSection={query && <CloseButton size="sm" aria-label={t("Clear search")} onClick={clearSearch} />}
               placeholder={t("Search files or devices")} aria-label={t("Search files or devices")}
               onChange={event => { setQuery(event.currentTarget.value); setLimit(50); }} />
             <div className={styles.list} key={filter} tabIndex={0}>

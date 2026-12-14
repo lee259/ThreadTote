@@ -9,12 +9,12 @@ import type { RestoreViewProps } from "./RestoreView";
 
 type SetupProps = Pick<RestoreViewProps,
   "paths" | "bundleEncrypted" | "disabled" | "dragging" | "onPickBundle" | "onPickDestination" |
-  "onPickIdentity" | "onOpenKeyModal" | "onPickProject" | "onClearProject"
+  "onPickIdentity" | "onPickProject" | "onClearProject"
 >;
 
 export function RestoreSetup({
   paths, bundleEncrypted, disabled, dragging, onPickBundle, onPickDestination,
-  onPickIdentity, onOpenKeyModal, onPickProject, onClearProject,
+  onPickIdentity, onPickProject, onClearProject,
 }: SetupProps) {
   const { t } = useLanguage();
   return (
@@ -32,7 +32,6 @@ export function RestoreSetup({
         onPickBundle={onPickBundle}
         onPickDestination={onPickDestination}
         onPickIdentity={onPickIdentity}
-        onOpenKeyModal={onOpenKeyModal}
       />
 
       {paths.bundle && <details className={stage.detail}>

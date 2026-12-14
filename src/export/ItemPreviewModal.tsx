@@ -1,3 +1,4 @@
+import { CopyAction } from "../shared/CopyAction";
 import { useEffect, useState } from "react";
 import { Button, SegmentedControl, Text } from "@mantine/core";
 import { DesktopModal } from "../shared/DesktopModal";
@@ -6,8 +7,6 @@ import { agentLogos, agentName } from "../shared/agents";
 import { pill } from "../shared/appearance.css";
 import { formatSize } from "../shared/format";
 import {
-  IconCheck,
-  IconCopy,
   IconFolder,
 } from "../shared/icons";
 import type { Agent, ItemPreview } from "../tauri/protocol";
@@ -226,27 +225,6 @@ export function ItemPreviewModal({ preview, onClose, ...content }: Omit<ItemPrev
 
 export function ItemPreviewContent({ preview, included, onLoadMore, onToggleInclude, onClose }: ItemPreviewContentProps) {
   const { language, t, errorText } = useLanguage();
-  const [copiedKey, setCopiedKey] = useState<"path" | "content" | null>(null);
-
-  useEffect(() => {
-    setCopiedKey(null);
-  }, [preview.item.path]);
-
-  useEffect(() => {
-    if (!copiedKey) return;
-    const timer = window.setTimeout(() => setCopiedKey(null), 1600);
-    return () => window.clearTimeout(timer);
-  }, [copiedKey]);
-
-  async function copyText(kind: "path" | "content", text: string) {
-    try {
-      await navigator.clipboard?.writeText(text);
-      setCopiedKey(kind);
-    } catch {
-      // Clipboard may be unavailable in restricted contexts.
-    }
-  }
-
   const { item, result } = preview;
   const displayPath = item.displayPath ?? item.path;
   const titleText = item.category === "skills" ? `${item.name}/SKILL.md` : item.name;
@@ -363,27 +341,9 @@ export function ItemPreviewContent({ preview, included, onLoadMore, onToggleIncl
 
       <div className={styles.footerBar}>
         <div className={styles.footerGroup}>
-          {contentText && (
-            <Button
-              variant="default"
-              leftSection={copiedKey === "content" ? <IconCheck size={13} /> : <IconCopy size={13} />}
-              onClick={() => void copyText("content", contentText)}
-            >
-              {copiedKey === "content"
-                ? t("Copied")
-                : result?.kind === "session"
-                  ? t("Copy Markdown")
-                  : t("Copy content")}
-            </Button>
-          )}
-          <Button
-            variant="subtle"
-            color="gray"
-            leftSection={copiedKey === "path" ? <IconCheck size={13} /> : <IconCopy size={13} />}
-            onClick={() => void copyText("path", displayPath)}
-          >
-            {copiedKey === "path" ? t("Copied") : t("Copy path")}
-          </Button>
+          {contentText && <CopyAction value={contentText} variant="default"
+            label={result?.kind === "session" ? t("Copy Markdown") : t("Copy content")} />}
+          <CopyAction value={displayPath} label={t("Copy path")} />
         </div>
         <div className={styles.footerGroup}>
           {onToggleInclude && included !== undefined && (

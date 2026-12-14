@@ -431,12 +431,12 @@ export const items = style({
 export const itemRow = style({
   display: "flex",
   alignItems: "center",
-  gap: 10,
+  gap: 8,
   padding: "9px 20px",
   borderBottom: `1px solid ${theme.border.subtle}`,
   transition: "background-color 100ms ease",
   selectors: {
-    "&:hover": { background: theme.surface.subtle },
+    "&:hover, &:focus-within": { background: theme.surface.subtle },
   },
   "@media": {
     [windowWidth.compact]: { padding: "9px 16px" },

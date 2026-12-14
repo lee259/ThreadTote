@@ -358,6 +358,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
     })
     : sectionItems;
   const currentSelectable = displayedItems.filter(item => active(item.agent));
+  const missingHere = currentSelectable.filter(item => item.needsWorkspace && item.selected).length;
   const currentSelectedCount = currentSelectable.filter(item => item.selected).length;
   const allCurrentSelected = currentSelectable.length > 0 && currentSelectedCount === currentSelectable.length;
   const currentEnabledAgents = currentGroup ? currentGroup.agents.filter(active) : [];
@@ -405,7 +406,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
             <div className={styles.agentPanelHead}>
               <span>{syncMode ? t("Local files") : t("Bundle scope")}</span>
               <div className={styles.agentPanelActions}>
-                {!syncMode && filteredActiveAgents.length > 0 && (
+                {!syncMode && !term && filteredActiveAgents.length > 0 && (
                   <Button variant="subtle" color="gray" disabled={disabled}
                     onClick={() => filteredSelectedTotal > 0 ? onClearAgents(filteredActiveAgents) : onSelectAllAgents(filteredActiveAgents)}>
                     {filteredSelectedTotal > 0 ? t("Clear all") : t("Select all")}
@@ -601,7 +602,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
               <div className={styles.mainHeaderActions}>
                 {!showSkeleton && (activeDepGroup ? (
                   <>
-                    <span className={`${stage.metadata} tabular`}>{t("{0} selected", visibleSelectedPluginCount)}</span>
+                    <span className={`${stage.metadata} tabular`}>{term ? t("Showing {0} · Selected {1}", activeDepGroup.rows.length, visibleSelectedPluginCount) : t("{0} selected", visibleSelectedPluginCount)}</span>
                     {selectablePluginRows.length > 0 && (
                       <Button variant="subtle" color="gray" disabled={disabled}
                         onClick={() => {
@@ -623,7 +624,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                   </>
                 ) : !syncMode && !showingCustomPanel && currentGroup && (
                   <>
-                    <span className={`${stage.metadata} tabular`}>{t("{0} selected", currentSelectedCount)}</span>
+                    <span className={`${stage.metadata} tabular`}>{term ? t("Showing {0} · Selected {1}", displayedItems.length, currentSelectedCount) : t("{0} selected", currentSelectedCount)}</span>
                     {currentSelectable.length > 0 && (
                       <Button variant="subtle" color="gray" disabled={disabled}
                         onClick={() => onBatchToggleFiles(currentSelectable, !allCurrentSelected)}>
@@ -812,9 +813,9 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                   </div>
                 </div>
               )}
-              {missingBundleWorkspaces > 0 && currentGroup.items.some(item => item.needsWorkspace && item.selected && active(item.agent)) && (
+              {!syncMode && missingBundleWorkspaces > 0 && missingHere > 0 && (
                 <p className={styles.notice} role="status">
-                  {t("{0} selected sessions may need a workspace. Check the export preview for sessions that can only be archived.", missingBundleWorkspaces)}
+                  <span><strong>{t("Workspace needed to resume")}</strong>{" · "}{t("{0} selected sessions here may be archive-only. Check the preview.", missingHere)}</span>
                 </p>
               )}
 
@@ -844,9 +845,6 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                               <span className={`${styles.itemSubpath} mono`}>{item.path}</span>
                             )}
                             {item.sizeBytes !== undefined && <span className="tabular">{formatSize(item.sizeBytes)}</span>}
-                            {!syncMode && item.needsWorkspace && isChecked && (
-                              <span className={styles.warning}>{t("Workspace needed to resume")}</span>
-                            )}
                           </>}
                           status={syncStatus}
                           selection={syncMode ? undefined : {
@@ -893,7 +891,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
 
       <WorkbenchFooter>
           {syncMode ? syncMode.activity : firstScan ? <span /> : (
-            <BundleTotals bundleCount={bundleCount} bundleWorkspaceCount={bundleWorkspaceCount}
+            <BundleTotals filtered={Boolean(term || filter !== "all")} bundleCount={bundleCount} bundleWorkspaceCount={bundleWorkspaceCount}
               sourceBytes={sourceBytes} incompleteSourceSize={incompleteSourceSize} />
           )}
           <div className={styles.footerActions}>

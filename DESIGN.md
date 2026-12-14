@@ -49,6 +49,31 @@ The [theme contract](src/shared/theme.css.ts) gives typed styles access to that 
 - Use the shared route card and file picker for both import flows. Show a remembered update destination before the user chooses a bundle.
 - Use the shared 30 px control height in lists, toolbars, settings and dialogs. All workbench footer buttons use 34 px. Use 13 px text, 6 px corners and an 8 px action gap. Leave Mantine Button and ActionIcon sizes unset. Navigation rows and the Settings icon share the standard control height.
 
+## Interaction details and recovery
+
+Use the same interaction rules across Sync, Export, Import and Settings. Keep the existing top-level navigation. Reuse the shared controls in `src/shared`, including `DesktopModal`, `CopyAction`, `ScanStatus` and `WorkbenchTask`.
+
+### Edits and confirmation
+
+- Save standalone preferences immediately. Reflect pending changes, prevent duplicate requests and restore the last confirmed value on failure. Keep account, destination, mapping and schedule edits together as a draft. When a draft is open, a dependent switch joins that draft so changing the switch cannot save an unfinished address.
+- Keep edited values and the scroll position for each settings section. Show unsaved changes beside the form actions. Route the close button, Escape and clicks outside Settings through the same decision. Offer **Keep editing**, **Discard changes** and **Save and close**. Default focus belongs to the least destructive choice. Return to the affected section on failure and keep the draft.
+- Keep available storage actions in place while editing a saved Git connection. Disable operations that depend on the saved destination and explain how to re-enable them. Only a dedicated transfer action may start a transfer.
+- Reject duplicate hook names before saving. Retain the full form on failure and clear it only after success. Confirm deletion with the name of the hook. Show a new hook's activation consequence before saving from the close dialog.
+
+### Scope, lists and navigation
+
+- Keep a single visible clear control in search fields. Cmd/Ctrl+F targets the foreground search. Preserve the filter and the originating control when returning from a dialog. Escape dismisses only the current step. Ignore Escape during IME composition.
+- Make scope explicit beside each count. Export search shows the visible count and selection within that group. The footer totals the whole bundle. Hide global selection actions while searching. Only matching group rows may change through filtered selection. Summarize workspace requirements once for the applicable visible selection.
+- Batch project restore uses all matching pending projects, including matches beyond the displayed page. Keep unrelated projects out of the plan. Review the affected count, source and destination before confirming. Keep ordinary **Sync now** independent of the project filter. Always show the complete removal scope before a destructive confirmation.
+- Give conflict comparisons one scrollable content region with stable back, previous, next and resolution controls. Show the source and local path, line numbers and text labels on both sides. Preserve the comparison on return from replacement confirmation. Restore the originating row, scroll and keyboard focus when leaving comparison. Ignore late data from dismissed previews.
+- Keep history summaries short. Omit zero counts, surface outstanding issues and retain the full details on demand. Show each distinct warning once in its context.
+
+### Feedback and verification
+
+- Keep controls in place while busy. Give immediate feedback for explicit work, delay brief passive indicators and announce the operation once. Use bounded progress only when the total is known. Keep preparation, download, verification, installation, retry and restart distinguishable.
+- Make full paths and commands selectable in details and copy the entire value even when displayed text is clipped. Confirm copy only after the clipboard write succeeds. Show failure and allow retry. Use the original matching private key for existing encrypted packages. Keep key generation in Settings.
+- Test filtered selections, draft close and save failure, switch rollback, duplicate hook names, deletion cancellation, late previews, narrow conflict navigation and clipboard errors with synthetic data. Check both languages, both appearances and long paths at 720 × 560 and a normal desktop size. Inspect pointer and keyboard behavior as well as control bounds. Report web simulations and native checks separately.
+
 ## Shared migration workbench
 
 Mount the brand, update indicator, mode navigation and settings once in the app header. Keep their position stable across views. Use a centered single column for daily sync, project details, history, removal review and import. Reserve sidebars for local browsing and export selection or preview. Share the same sync actions across overview and detail footers. Keep the header focused on the current view and its controls. Place task progress and results near the top of the main pane. Keep the source and destination visible where the workflow has resolved them. Reuse the existing file selection, grouping, and detail controls where their behavior matches the task.

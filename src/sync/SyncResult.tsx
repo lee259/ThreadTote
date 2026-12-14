@@ -1,9 +1,10 @@
+import { CopyAction } from "../shared/CopyAction";
 import { pill, surfaceIcon } from "../shared/appearance.css";
 import * as styles from "./SyncView.css";
-import { Alert, Button, CopyButton } from "@mantine/core";
+import { Alert } from "@mantine/core";
 import type { RefObject } from "react";
 import { useLanguage } from "../i18n/i18n";
-import { IconAlertTriangle, IconCheck, IconChevronDown, IconChevronRight, IconCopy } from "../shared/icons";
+import { IconAlertTriangle, IconCheck, IconChevronDown, IconChevronRight } from "../shared/icons";
 import type { SyncReport } from "../tauri/protocol";
 import { SyncChanges } from "./SyncChanges";
 
@@ -70,19 +71,7 @@ export function SyncResult({ syncResult, syncHeading, backupOpen, onToggleBackup
           {backupOpen && (
             <div className={styles.backupPathRow}>
               <code className="mono">{syncResult.backup_directory}</code>
-              <CopyButton value={syncResult.backup_directory}>
-                {({ copied, copy }) => (
-                  <Button
-                    variant="subtle"
-                    leftSection={
-                      copied ? <IconCheck size={12} /> : <IconCopy size={12} />
-                    }
-                    onClick={copy}
-                  >
-                    {copied ? t("Copied") : t("Copy")}
-                  </Button>
-                )}
-              </CopyButton>
+              <CopyAction value={syncResult.backup_directory} label={t("Copy")} />
             </div>
           )}
         </div>

@@ -36,7 +36,7 @@ export const error = style([message, { color: theme.danger.text }]);
 export const actions = style({
   display: "flex",
   alignItems: "center",
-  gap: 6,
+  gap: 8,
   flexShrink: 0,
 });
 

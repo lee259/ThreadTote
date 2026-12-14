@@ -31,6 +31,7 @@ const MINUTES = Array.from({ length: 60 }, (_, index) => ({
 }));
 
 interface AutoSyncAdvancedProps {
+  dirty: boolean;
   disabled: boolean;
   config: AutoSyncConfig;
   schedule: SyncSchedule;
@@ -38,6 +39,7 @@ interface AutoSyncAdvancedProps {
   autostart?: AutostartStatus;
   agentHookEvent: string;
   agentHookCommand: string;
+  onBackgroundChange: (value: boolean) => void;
   onConfigChange: (updater: (prev: AutoSyncConfig) => AutoSyncConfig) => void;
   onScheduleModeChange: (mode: string) => void;
   onScheduleChange: (next: SyncSchedule) => void;
@@ -58,7 +60,7 @@ export function AutoSyncAdvanced({
   autostart,
   agentHookEvent,
   agentHookCommand,
-  onConfigChange,
+  onConfigChange, onBackgroundChange, dirty,
   onScheduleModeChange,
   onScheduleChange,
   onToggleAutostart,
@@ -203,7 +205,7 @@ export function AutoSyncAdvanced({
               disabled={disabled}
               onChange={event => {
                 const keep_running_in_background = event.currentTarget.checked;
-                onConfigChange(prev => ({ ...prev, keep_running_in_background }));
+                onBackgroundChange(keep_running_in_background);
               }}
             />
           </div>
@@ -241,7 +243,8 @@ export function AutoSyncAdvanced({
                 </span>
               </div>
               <div className={styles.actionRow}>
-                <Button variant="default" disabled={disabled} onClick={onInstallScheduler}>
+                {dirty && <span className={styles.desc}>{t("Save changes before updating the schedule.")}</span>}
+                <Button variant="default" disabled={disabled || dirty} onClick={onInstallScheduler}>
                   {scheduler.installed ? t("Update task") : t("Install task")}
                 </Button>
                 {scheduler.installed && (

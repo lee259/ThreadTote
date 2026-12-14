@@ -1,3 +1,4 @@
+import { transferSummary } from "./transferSummary";
 import { Button } from "@mantine/core";
 import { useState } from "react";
 import { SyncPullIssues } from "./SyncPullIssues";
@@ -19,21 +20,13 @@ export function SyncHistoryList({ entries }: { entries: AutoSyncHistoryEntry[] }
     <div className={styles.card}>
       {entries.map((entry, index) => {
         const when = new Date(entry.timestamp * 1000);
-        const unchanged = !entry.pushed_added && !entry.pushed_updated && !entry.pushed_removed
-          && !entry.pulled_new && !entry.pulled_updated && !entry.pulled_recovered
-          && !entry.error && !entry.conflicts.length && !entry.pull_issues?.length && !entry.pending_removals;
-        const summary = unchanged ? t("No changes to send or receive") : t(
-          "Sent {0} new, {1} updated, {2} removed · Received {3} new, {4} updated",
-          entry.pushed_added,
-          entry.pushed_updated,
-          entry.pushed_removed,
-          entry.pulled_new,
-          entry.pulled_updated,
-        );
+        const attention = entry.error || entry.conflicts.length || entry.pull_issues?.length || entry.pending_removals;
+        const summary = transferSummary(t, entry) || (attention ? t("Sync needs attention")
+          : entry.pulled_recovered ? t("Sync complete") : t("No changes to send or receive"));
         return (
           <div key={`${entry.timestamp}-${index}`} className={styles.settingRow}>
             <div className={styles.settingCopy}>
-              <span className={styles.label}>{summary}</span>
+              <span className={attention ? styles.historyWarning : styles.label}>{summary}</span>
               <span className={styles.desc}>
                 <time dateTime={when.toISOString()}>{when.toLocaleString(language, {
                   dateStyle: "short",

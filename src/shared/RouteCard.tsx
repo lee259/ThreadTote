@@ -1,3 +1,4 @@
+import { CopyAction } from "./CopyAction";
 import * as styles from "./RouteCard.css";
 import * as stage from "./MigrationStage.css";
 import { pill, surfaceIcon } from "./appearance.css";
@@ -25,7 +26,14 @@ export interface RouteCardProps {
   onPickBundle: () => void;
   onPickDestination: () => void;
   onPickIdentity: () => void;
-  onOpenKeyModal: () => void;
+}
+
+function RoutePath({ path }: { path: string }) {
+  const { t } = useLanguage();
+  return <span className={styles.pathLine}>
+    <span className={`${styles.routePath} mono`} title={path}>{path}</span>
+    <CopyAction compact label={t("Copy path")} value={path} ariaLabel={t("Copy path for {0}", pathName(path))} />
+  </span>;
 }
 
 export function RouteCard({
@@ -41,7 +49,6 @@ export function RouteCard({
   onPickBundle,
   onPickDestination,
   onPickIdentity,
-  onOpenKeyModal,
 }: RouteCardProps) {
   const { t } = useLanguage();
   const DestIcon = destinationKind === "restore" ? IconFolderPlus : IconFolder;
@@ -62,9 +69,7 @@ export function RouteCard({
         {destinationPath ? (
           <>
             <strong>{pathName(destinationPath)}</strong>
-            <span className={`${styles.routePath} mono`} title={destinationPath}>
-              {destinationPath}
-            </span>
+            <RoutePath path={destinationPath} />
           </>
         ) : (
           <strong>{destinationPlaceholder}</strong>
@@ -118,9 +123,7 @@ export function RouteCard({
               {bundleEncrypted ? t("Encrypted .age") : t("Plain .zip")}
             </span>
           </div>
-          <span className={`${styles.routePath} mono`} title={bundlePath}>
-            {bundlePath}
-          </span>
+          <RoutePath path={bundlePath} />
         </div>
         <Button
           variant="subtle"
@@ -144,19 +147,14 @@ export function RouteCard({
               </span>
             </div>
             {identityPath ? (
-              <span className={`${styles.routePath} mono`} title={identityPath}>
-                {identityPath}
-              </span>
+              <RoutePath path={identityPath} />
             ) : (
               <span className={stage.metadata}>
-                {t("This bundle is encrypted. Select its matching private key.")}
+                {t("Use the original private key for this bundle. A new key cannot unlock it.")}
               </span>
             )}
           </div>
           <div className={styles.routeActions}>
-            <Button variant="subtle" disabled={disabled} onClick={onOpenKeyModal}>
-              {t("Generate receiving keys")}
-            </Button>
             <Button variant="default" disabled={disabled} onClick={onPickIdentity}>
               {t("Choose private key")}
             </Button>

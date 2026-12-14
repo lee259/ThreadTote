@@ -9,7 +9,7 @@ export const device = style({
   display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: theme.text.secondary,
 });
 export const commit = style({ fontSize: 11.5, color: theme.text.muted });
-export const source = style({ color: theme.text.secondary, fontSize: 12 });
+export const source = style({ color: theme.text.secondary, fontSize: 12, minWidth: 0, overflowWrap: "anywhere", userSelect: "text" });
 export const branch = style({ minWidth: 0, maxWidth: "100%" });
 export const branchName = style({ overflow: "hidden", textOverflow: "ellipsis" });
 export const match = style({

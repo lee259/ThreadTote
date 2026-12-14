@@ -57,7 +57,9 @@ export const routeTitleRow = style({
   gap: 6,
 });
 
+export const pathLine = style({ display: "flex", alignItems: "center", minWidth: 0, gap: 4 });
 export const routePath = style({
+  userSelect: "text", minWidth: 0, display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 2, overflow: "hidden",
   color: theme.text.secondary,
   fontSize: 12,
   overflowWrap: "anywhere",

@@ -1,8 +1,9 @@
+import { CopyAction } from "../shared/CopyAction";
 import { inlineNote, pill } from "../shared/appearance.css";
 import * as styles from "./RestoreView.css";
 import { useEffect, useRef } from "react";
 import { IconAlertTriangle, IconTerminal } from "../shared/icons";
-import { Button, CopyButton } from "@mantine/core";
+import { Button } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
 import { formatSize } from "../shared/format";
 import type { MemoryStore, MemoryVerification, SessionVerification } from "../tauri/protocol";
@@ -73,15 +74,8 @@ export function CopyCommand({ command, label, ariaLabel, primary = false }: {
   ariaLabel?: string;
   primary?: boolean;
 }) {
-  const { t } = useLanguage();
   return (
-    <CopyButton value={command}>
-      {({ copied, copy }) => (
-        <Button variant={primary ? "light" : "default"} onClick={copy} aria-label={copied ? undefined : ariaLabel}>
-          {copied ? t("Copied") : label}
-        </Button>
-      )}
-    </CopyButton>
+    <CopyAction value={command} label={label} ariaLabel={ariaLabel} variant={primary ? "light" : "default"} />
   );
 }
 

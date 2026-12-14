@@ -9,7 +9,7 @@ import { useExportFlow } from "./export/useExportFlow";
 import { RestoreView } from "./restore/RestoreView";
 import { KeyModal } from "./security/KeyModal";
 import { useRestoreFlow } from "./restore/useRestoreFlow";
-import { SettingsView, type SettingsSection } from "./settings/SettingsView";
+import { SettingsView, type SettingsHandle, type SettingsSection } from "./settings/SettingsView";
 import { AutoSyncWorkbench } from "./sync/AutoSyncWorkbench";
 import { SyncView } from "./sync/SyncView";
 import { useSyncFlow } from "./sync/useSyncFlow";
@@ -52,7 +52,7 @@ function isEditing(target: EventTarget | null) {
 }
 
 function focusListSearch() {
-  const container = document.querySelector(".mantine-Modal-content[role=dialog]")
+  const container = Array.from(document.querySelectorAll(".mantine-Modal-content[role=dialog]")).at(-1)
     ?? document.querySelector(".view-shell");
   const input = Array.from(container?.querySelectorAll<HTMLInputElement>('[data-list-search], input[type="search"]') ?? [])
     .find(field => !field.closest("[hidden]"));
@@ -67,6 +67,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [pushAfterSetup, setPushAfterSetup] = useState(false);
+  const settingsRef = useRef<SettingsHandle>(null);
   const settingsOpener = useRef<HTMLElement | null>(null);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const [dialog, setDialog] = useState<"settings-keys" | "receiving-keys">();
@@ -192,7 +193,7 @@ export function App() {
       }
       if (event.key === "Escape" && settingsOpen && !dialog && !disabled) {
         event.preventDefault();
-        closeSettings();
+        settingsRef.current?.requestClose();
         return;
       }
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
@@ -276,7 +277,8 @@ export function App() {
       return;
     }
     if (action === "check-update") {
-      openSettings();
+      if (settingsOpen) settingsRef.current?.showGeneral();
+      else openSettings();
       void update.check();
       return;
     }
@@ -422,7 +424,6 @@ export function App() {
     onPickBundle: () => void pickBundle(),
     onPickIdentity: () => void pickIdentity(),
     onPickCodex: () => void pickCodexCli(),
-    onOpenKeyModal: () => setDialog("receiving-keys"),
   };
   const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
   const settingsButton = (
@@ -437,7 +438,7 @@ export function App() {
         data-active={settingsOpen || undefined}
         aria-describedby={updateNotice ? "update-notice" : undefined}
         disabled={disabled}
-        onClick={() => settingsOpen ? closeSettings() : openSettings()}
+        onClick={() => settingsOpen ? settingsRef.current?.requestClose() : openSettings()}
       >
         <IconSettings size={15} />
         {updateNotice && <span className="migration-update-dot" aria-hidden="true" />}
@@ -593,7 +594,7 @@ export function App() {
           onNotify={(text, error) => setNotice({ text, error })}
         />
 
-        {settingsOpen && <SettingsView
+        {settingsOpen && <SettingsView ref={settingsRef}
           key={settingsSection}
           initialSection={settingsSection}
           onClose={closeSettings}
@@ -609,7 +610,7 @@ export function App() {
           } : undefined}
           disabled={disabled}
           version={update.state.phase === "ready" && update.state.status && "current_version" in update.state.status ? update.state.status.current_version : undefined}
-          updates={<UpdateControls disabled={disabled} work={work} update={update} />}
+          updates={(dirty, saving) => <UpdateControls unsaved={dirty} disabled={disabled || saving} work={work} update={update} />}
         />}
 
         <KeyModal

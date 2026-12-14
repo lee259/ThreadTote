@@ -6,6 +6,7 @@ import { IconGitBranch, IconMonitor, IconSearch, IconFolder, IconMessage, IconSe
 import { pill } from "../shared/appearance.css";
 import * as styles from "./SyncProjects.css";
 import { ScanStatus } from "../shared/ScanStatus";
+import { CopyAction } from "../shared/CopyAction";
 import { DesktopModal } from "../shared/DesktopModal";
 import { formatSize, pathName } from "../shared/format";
 import { desktop } from "../tauri/native";
@@ -54,6 +55,10 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
   const { t, errorText } = useLanguage();
   const search = useRef<HTMLInputElement>(null);
   const previousStep = useRef("list");
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const rememberAction = () => {
+    if (document.activeElement instanceof HTMLButtonElement) opener.current = document.activeElement;
+  };
   const activeRow = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState(browser.query);
   const [expanded, setExpanded] = useState(browser.expanded);
@@ -81,7 +86,11 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
   useLayoutEffect(() => {
     if (step === previousStep.current) return;
     previousStep.current = step;
-    if (step === "list") search.current?.focus({ preventScroll: true });
+    if (step === "list") {
+      const button = opener.current;
+      (button?.isConnected && !button.disabled ? button : search.current)?.focus({ preventScroll: true });
+      opener.current = null;
+    }
   }, [step]);
   const message = (err: unknown) => errorText(err instanceof Error ? err.message : String(err));
 
@@ -98,6 +107,7 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
   }
 
   function preview(root: string, include: string[]) {
+    if (!review) rememberAction();
     void run("Checking workspace changes…", async () => {
       setReview({ root, include, preview: await desktop.previewWorkspaceChanges(root, include) });
     });
@@ -106,6 +116,7 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
   function choose(item: PeerProject, action: Target["action"]) {
     setError("");
     setNotice("");
+    rememberAction();
     setTarget({ item, action, path: action === "link" ? item.matched ?? "" : "", changes: false, useLocal: !item.origin });
   }
 
@@ -155,6 +166,7 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
   const visible = (missingOnly && pending.length ? pending : groups.projects).filter(group =>
     !term || [group.root, ...group.peers.flatMap(item => [item.device, item.source, item.origin, item.branch])]
       .some(value => value?.toLowerCase().includes(term)));
+  const restorePeers = visible.flatMap(group => group.peers.filter(peer => !peer.matched));
   const title = review ? t("Review workspace changes") : target
     ? t(target.action === "link" ? "Confirm workspace link" : "Clone and link") : t("Project details");
   const feedback = <>
@@ -192,7 +204,7 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
         <Chevron size={14} /><Icon size={17} />
         <span className={styles.name}>
           <strong>{projectName}</strong>
-          <span>{root ? (group.local ? root : group.peers.length ? group.peers[0]?.device + " · " + root : root)
+          <span title={group.root}>{root ? (group.local ? root : group.peers.length ? group.peers[0]?.device + " · " + root : root)
             : group.id === "global" ? t("Skills, instructions and shared settings") : t("No project association required")}</span>
         </span>
         {association && <span title={reason} className={pill({ tone: association[0], fixed: true })}>{association[1]}</span>}
@@ -202,14 +214,18 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
       {open && <Stack gap={10} className={styles.detail}>
         <Group gap={8} justify="space-between">
           <Text size="sm">{summary || (peerSessions ? t("{0} linked sessions", peerSessions) : t("No pending changes"))}</Text>
-          <Group gap={6}>
+          <Group gap={8}>
             {group.keys.size > 0 && <Button variant="default" onClick={() => onOpen({
               agent: "all", direction: "all", group: { title: projectName, keys: group.keys },
             })}>{t("View pending files")}</Button>}
             {(!group.root || group.local) && <Button variant="subtle" onClick={() => onBrowse(group)}>{t("Browse local files")}</Button>}
           </Group>
         </Group>
-        {group.root && <Text size="xs" fw={600}>{reason}</Text>}
+        {group.root && <Group gap={8}>
+          <Text size="xs" fw={600}>{reason}</Text>
+          <code className={styles.source}>{group.root}</code>
+          <CopyAction compact value={group.root} label={t("Copy path")} />
+        </Group>}
         {group.local && <>
           <Text size="xs" c="dimmed">{!enabled ? t("Repository sharing is off. Sessions still sync.")
             : here && !here.origin ? t("No usable origin. Set an HTTP, HTTPS or SSH origin and sync again, or link a checkout at the same commit.")
@@ -262,21 +278,21 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
       {linked && <Group gap={8}><Button disabled={blocked} onClick={onPull}>{t("Pull files and refresh session links")}</Button></Group>}
       {groups.projects.length > 0 && <Group justify="space-between" gap={8}>
         <Group gap={8}>
-          <strong>{t("Projects ({0})", groups.projects.length)}</strong>
-          {pending.some(group => group.peers.some(peer => peer.origin)) && <Button variant="light" disabled={blocked || stale || loading} onClick={() => void run("Choosing a folder…", async () => {
+          <strong>{t("Projects ({0})", visible.length)}</strong>
+          {restorePeers.some(peer => peer.origin) && <Button variant="light" disabled={blocked || stale || loading} onClick={() => void run("Choosing a folder…", async () => {
             const folder = await desktop.pick("projectsFolder");
             if (!folder) return;
-            const peers = pending.flatMap(group => group.peers.filter(peer => !peer.matched));
+            const peers = restorePeers;
             setOperation("Finding repositories…");
             const plan = await desktop.planProjects(folder, peers.map(peer => peer.token));
             setBatch({ plan, peers });
-          })}>{t("Restore projects")}</Button>}
+          })}>{term ? t("Restore matches ({0})", restorePeers.length) : t("Restore projects")}</Button>}
           {pending.length > 0 && <Button variant={missingOnly ? "light" : "subtle"} color="orange"
-            aria-pressed={missingOnly} onClick={() => { setQuery(""); setMissingOnly(!missingOnly); setLimit(8); }}>
+            aria-pressed={missingOnly} onClick={() => { setMissingOnly(!missingOnly); setLimit(8); }}>
             {t(missingOnly ? "All projects" : "Unlinked projects ({0})", pending.length)}
           </Button>}
         </Group>
-        <TextInput data-list-search ref={search} size="xs" leftSection={<IconSearch size={14} />}
+        <TextInput data-list-search ref={search} size="xs" leftSection={<IconSearch size={14} />} rightSectionPointerEvents="auto"
           rightSection={query && <CloseButton size="sm" aria-label={t("Clear search")} onClick={clearSearch} />}
           placeholder={t("Search projects")} aria-label={t("Search projects")}
           value={query} onChange={event => { setQuery(event.currentTarget.value); setLimit(8); }} />

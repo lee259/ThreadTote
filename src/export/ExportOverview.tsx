@@ -1,10 +1,10 @@
+import { CopyAction } from "../shared/CopyAction";
 import { WorkbenchFooter, WorkbenchRoute } from "../shared/Workbench";
 import { WorkbenchTask } from "../shared/WorkbenchTask";
-import { Button, CopyButton } from "@mantine/core";
+import { Button } from "@mantine/core";
 import type { RefObject } from "react";
 import { formatSize } from "../shared/format";
 import { useLanguage } from "../i18n/i18n";
-import { IconCheck, IconCopy } from "../shared/icons";
 import * as stageStyles from "../shared/MigrationStage.css";
 import * as workbench from "../shared/Workbench.css";
 import * as styles from "./ExportOverview.css";
@@ -44,17 +44,7 @@ export function SavedBundlePanel({
               <div className={stageStyles.content}>
                 <p className={stageStyles.metadata}>{t("Take this file to the other computer and open it in ThreadTote.")}</p>
                 <div className={styles.savedPathRow}>
-                  <CopyButton value={savedPath}>
-                    {({ copied, copy }) => (
-                      <Button
-                        variant="subtle"
-                        leftSection={copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
-                        onClick={copy}
-                      >
-                        {copied ? t("Copied") : t("Copy path")}
-                      </Button>
-                    )}
-                  </CopyButton>
+                  <CopyAction value={savedPath} label={t("Copy path")} />
                 </div>
               </div>
             </div>

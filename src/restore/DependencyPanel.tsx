@@ -1,8 +1,8 @@
+import { CopyAction } from "../shared/CopyAction";
 import * as styles from "./RestoreView.css";
-import { Button, CopyButton } from "@mantine/core";
+import { Button } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
 import { agentName } from "../shared/agents";
-import { IconCheck, IconCopy } from "../shared/icons";
 import type { Agent, Dependency, DependencyChecklist, ReconnectionCheck } from "../tauri/protocol";
 
 const STATUS = {
@@ -71,18 +71,7 @@ export function DependencyPanel({ agent, checklist, check, onCheck, disabled }: 
                 <strong>{entry.kind === "plugin" ? t("Plugin") : entry.kind === "hook" ? t("Hook") : "MCP"} · {entry.name}
                   {entry.marketplace && `@${entry.marketplace}`}{entry.version && ` · ${entry.version}`}</strong>
                 {showCommand && command && (
-                  <CopyButton value={command}>
-                    {({ copied, copy }) => (
-                      <Button
-                        variant="subtle"
-                        color="gray"
-                        leftSection={copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
-                        onClick={copy}
-                      >
-                        {copied ? t("Copied") : t("Copy command")}
-                      </Button>
-                    )}
-                  </CopyButton>
+                  <CopyAction value={command} label={t("Copy command")} />
                 )}
               </div>
               <div className="view-subtitle">

@@ -153,6 +153,7 @@ globalStyle(`${card} > * + *`, {
 
 export const settingRow = style({
   display: "flex",
+  "@media": { [windowWidth.compact]: { gap: 8 } },
   alignItems: "center",
   justifyContent: "space-between",
   gap: 16,
@@ -180,6 +181,8 @@ export const label = style({
   fontWeight: 500,
   lineHeight: 1.4,
 });
+
+export const historyWarning = style([label, { color: theme.warning.text }]);
 
 export const desc = style({
   color: theme.text.muted,
@@ -257,7 +260,7 @@ export const controlRight = style({
 
 export const fieldGrid = style({
   display: "grid",
-  gridTemplateColumns: "1fr 1fr",
+  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
   gap: 10,
   "@media": {
     [windowWidth.compact]: { gridTemplateColumns: "1fr" },
@@ -292,6 +295,7 @@ export const timeSep = style({
 });
 
 export const actionRow = style({
+  minWidth: 0,
   display: "flex",
   flexWrap: "wrap",
   alignItems: "center",

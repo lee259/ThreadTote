@@ -1,5 +1,5 @@
 import * as styles from "./SettingsModal.css";
-import { ActionIcon, Button, SegmentedControl, useMantineColorScheme } from "@mantine/core";
+import { ActionIcon, Button, Group, Stack, Text, SegmentedControl, useMantineColorScheme } from "@mantine/core";
 import { useFocusTrap, useReducedMotion } from "@mantine/hooks";
 import {
   IconChevronRight,
@@ -11,10 +11,11 @@ import {
   IconSync,
   IconWebhook,
 } from "../shared/icons";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, type Ref, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { useLanguage, type Language } from "../i18n/i18n";
 import { desktop } from "../tauri/native";
 import type { AutoSyncConfig } from "../tauri/protocol";
+import { DesktopModal } from "../shared/DesktopModal";
 import { AutoSyncTab } from "./AutoSyncTab";
 import { HooksTab } from "./HooksTab";
 import pkg from "../../package.json";
@@ -23,7 +24,12 @@ const brandMark = new URL("../../docs/brand/threadtote-mark.png", import.meta.ur
 
 export type SettingsSection = "general" | "auto-sync" | "hooks";
 
+export interface SettingsHandle { requestClose(): void; showGeneral(): void }
+export interface DraftState { dirty: boolean; busy: boolean }
+export interface DraftHandle extends DraftState { save(): Promise<boolean> }
+
 interface SettingsViewProps {
+  ref?: Ref<SettingsHandle>;
   onClose: () => void;
   onLanguageChange: () => void;
   onOpenKeys: () => void;
@@ -32,11 +38,11 @@ interface SettingsViewProps {
   initialSection?: SettingsSection;
   disabled: boolean;
   version?: string;
-  updates: ReactNode;
+  updates: (dirty: boolean, busy: boolean) => ReactNode;
 }
 
 export function SettingsView({
-  onClose,
+  ref, onClose,
   onLanguageChange,
   onOpenKeys,
   onAutoSyncConfigChange,
@@ -58,8 +64,49 @@ export function SettingsView({
   const focusTrapRef = useFocusTrap(true);
   const scrollPane = useRef<HTMLDivElement>(null);
 
+  const offsets = useRef<Record<SettingsSection, number>>({ general: 0, "auto-sync": 0, hooks: 0 });
+  const syncDraft = useRef<DraftHandle>(null);
+  const hookDraft = useRef<DraftHandle>(null);
+  const [syncState, setSyncState] = useState<DraftState>({ dirty: false, busy: false });
+  const [hookState, setHookState] = useState<DraftState>({ dirty: false, busy: false });
+  const busy = syncState.busy || hookState.busy;
+  const [confirm, setConfirm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useState<SettingsSection[]>([]);
+  useLayoutEffect(() => {
+    if (scrollPane.current) scrollPane.current.scrollTop = offsets.current[section];
+  }, [section]);
+  function requestClose() {
+    if (disabled || saving || confirm || syncDraft.current?.busy || hookDraft.current?.busy) return;
+    const sections: SettingsSection[] = [];
+    if (syncDraft.current?.dirty) sections.push("auto-sync");
+    if (hookDraft.current?.dirty) sections.push("hooks");
+    if (!sections.length) { onClose(); return; }
+    setPending(sections);
+    setConfirm(true);
+  }
+
+  useImperativeHandle(ref, () => ({ requestClose, showGeneral: () => openSection("general") }));
+
+  async function saveAndClose() {
+    if (saving) return;
+    setSaving(true);
+    try {
+      for (const key of pending) {
+        const draft = key === "hooks" ? hookDraft.current : syncDraft.current;
+        if (draft?.dirty && !(await draft.save())) {
+          setConfirm(false);
+          openSection(key);
+          return;
+        }
+      }
+      onClose();
+    } finally { setSaving(false); }
+  }
+
   function openSection(next: SettingsSection) {
-    if (next !== section && scrollPane.current) scrollPane.current.scrollTop = 0;
+    if (next === section) return;
+    offsets.current[section] = scrollPane.current?.scrollTop ?? 0;
     setSection(next);
     setVisited(prev => prev[next] ? prev : { ...prev, [next]: true });
   }
@@ -81,7 +128,7 @@ export function SettingsView({
     <div
       className={styles.overlay}
       onMouseDown={event => {
-        if (event.target === event.currentTarget && !disabled) onClose();
+        if (event.target === event.currentTarget && !disabled) requestClose();
       }}
     >
       <div
@@ -141,8 +188,8 @@ export function SettingsView({
               color="gray"
               aria-label={t("Close settings")}
               title={t("Close settings")}
-              disabled={disabled}
-              onClick={onClose}
+              disabled={disabled || busy || saving}
+              onClick={requestClose}
             >
               <IconClose size={15} />
             </ActionIcon>
@@ -241,7 +288,7 @@ export function SettingsView({
                         </div>
                       </div>
                       <div className={styles.settingBlock}>
-                        {updates}
+                        {updates(syncState.dirty || hookState.dirty, busy)}
                       </div>
                     </div>
                   </div>
@@ -249,18 +296,36 @@ export function SettingsView({
               )}
               {visited["auto-sync"] && (
                 <div hidden={section !== "auto-sync"} style={{ display: section === "auto-sync" ? "contents" : "none" }}>
-                  <AutoSyncTab disabled={disabled} onPushSelection={onPushSelection} onConfigSaved={onAutoSyncConfigChange} />
+                  <AutoSyncTab ref={syncDraft} onStateChange={setSyncState} hookDraftOpen={hookState.dirty} disabled={disabled || hookState.busy} onPushSelection={onPushSelection} onConfigSaved={onAutoSyncConfigChange} />
                 </div>
               )}
               {visited.hooks && (
                 <div hidden={section !== "hooks"} style={{ display: section === "hooks" ? "contents" : "none" }}>
-                  <HooksTab disabled={disabled} />
+                  <HooksTab ref={hookDraft} onStateChange={setHookState} disabled={disabled || syncState.busy} />
                 </div>
               )}
             </div>
           </div>
         </section>
       </div>
+      <DesktopModal opened={confirm} size="sm" title={t("Unsaved changes")}
+        closeButtonProps={{ "aria-label": t("Close"), disabled: saving }}
+        onClose={() => { if (!saving) setConfirm(false); }} closeOnClickOutside={false} closeOnEscape={!saving}>
+        <Stack gap="md">
+          <Text size="sm">{t("Save changes to {0} before closing?", pending.map(key => sectionLabel[key]).join(" · "))}</Text>
+          {pending.includes("hooks") && <Text size="xs" c="dimmed">{t("Saving will add and enable the new hook.")}</Text>}
+          <Group justify="space-between" gap={8}>
+            <Button variant="subtle" color="red" disabled={saving} onClick={onClose}>{t("Discard changes")}</Button>
+            <Group gap={8}>
+              <Button data-autofocus variant="default" disabled={saving} onClick={() => {
+                setConfirm(false);
+                if (!pending.includes(section) && pending[0]) openSection(pending[0]);
+              }}>{t("Keep editing")}</Button>
+              <Button loading={saving} onClick={() => void saveAndClose()}>{t("Save and close")}</Button>
+            </Group>
+          </Group>
+        </Stack>
+      </DesktopModal>
     </div>
   );
 }

@@ -1,8 +1,9 @@
+import { CopyAction } from "../shared/CopyAction";
 import * as styles from "./KeyModal.css";
 import { useLanguage } from "../i18n/i18n";
-import { Button, CopyButton, Group, Stack, Text, TextInput } from "@mantine/core";
+import { Button, Group, Stack, Text, TextInput } from "@mantine/core";
 import { DesktopModal } from "../shared/DesktopModal";
-import { IconCheck, IconCopy, IconKey, IconLock } from "../shared/icons";
+import { IconKey, IconLock } from "../shared/icons";
 
 export interface KeyModalProps {
   opened: boolean;
@@ -68,18 +69,7 @@ export function KeyModal({
               classNames={{ input: "mono" }}
               rightSectionWidth={88}
               rightSection={
-                <CopyButton value={generatedRecipient}>
-                  {({ copied, copy }) => (
-                    <Button
-                      variant={copied ? "light" : "subtle"}
-                      color={copied ? "teal" : "blue"}
-                      leftSection={copied ? <IconCheck size={13} /> : <IconCopy size={13} />}
-                      onClick={copy}
-                    >
-                      {copied ? t("Copied") : t("Copy")}
-                    </Button>
-                  )}
-                </CopyButton>
+                <CopyAction value={generatedRecipient} label={t("Copy")} />
               }
             />
           </Stack>

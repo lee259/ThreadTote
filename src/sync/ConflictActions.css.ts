@@ -1,7 +1,7 @@
 import { style } from "@vanilla-extract/css";
 import { theme } from "../shared/theme.css";
 
-export const list = style({ maxHeight: "45vh", overflowY: "auto" });
+export const list = style({ maxHeight: "45vh", overflowY: "auto", overscrollBehavior: "contain" });
 export const row = style({
   display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap",
   paddingBlock: 12, borderTop: `1px solid ${theme.border.subtle}`,
@@ -12,8 +12,15 @@ export const copy = style({
 export const path = style({ fontSize: 13, color: theme.text.primary, overflowWrap: "anywhere", userSelect: "text" });
 export const backups = style({ display: "grid", gap: 4, maxHeight: "16vh", overflowY: "auto" });
 
-export const full = style({ flexBasis: "100%", minWidth: 0, display: "grid", gap: 6 });
-export const diff = style({ maxHeight: "26vh", overflow: "auto", borderRadius: theme.radius.medium, userSelect: "text" });
+export const reviewInfo = style({
+  display: "grid", flexShrink: 0, gap: 4, fontSize: 12, color: theme.text.secondary,
+  borderBottom: `1px solid ${theme.border.subtle}`, paddingBottom: 8,
+});
+export const review = style({
+  minHeight: 156, maxHeight: "46vh", overflowY: "auto", minWidth: 0, display: "flex",
+  flexDirection: "column", gap: 8, paddingBlock: 4, overflowWrap: "anywhere",
+});
+export const diff = style({ flexShrink: 0, borderRadius: theme.radius.medium, userSelect: "text" });
 const line = style({
   display: "grid", gridTemplateColumns: "116px minmax(0, 1fr)", gap: 8, padding: "5px 10px",
   fontSize: 12, lineHeight: 1.6, fontVariantNumeric: "tabular-nums", whiteSpace: "pre-wrap", overflowWrap: "anywhere",

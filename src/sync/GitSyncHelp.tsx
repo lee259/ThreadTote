@@ -1,4 +1,5 @@
-import { Button, Code, CopyButton, Group, Stack, Text, TextInput } from "@mantine/core";
+import { CopyAction } from "../shared/CopyAction";
+import { Button, Code, Group, Stack, Text, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { DesktopModal } from "../shared/DesktopModal";
@@ -14,11 +15,7 @@ function CommandLine({ value }: { value: string }) {
   const { t } = useLanguage();
   return <Group gap="xs" wrap="nowrap">
     <Code style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", userSelect: "text" }}>{value}</Code>
-    <CopyButton value={value}>
-      {({ copied, copy }) => <Button variant="light" onClick={copy}>
-        {copied ? t("Copied") : t("Copy command")}
-      </Button>}
-    </CopyButton>
+    <CopyAction value={value} label={t("Copy command")} variant="light" />
   </Group>;
 }
 
