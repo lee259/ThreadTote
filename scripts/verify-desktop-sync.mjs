@@ -114,17 +114,24 @@ export async function verifyInstalledSync({ call, evaluate, waitFor }, root) {
   await waitForText("25 changes");
   await click("View full list");
   const preview = `Preview ${relativeSession(20)}`;
+  function pendingScroller(list) {
+    for (let parent = list?.parentElement; parent && !parent.matches('[role="dialog"]'); parent = parent.parentElement) {
+      if (["auto", "scroll"].includes(getComputedStyle(parent).overflowY) && parent.scrollHeight > parent.clientHeight) {
+        return parent;
+      }
+    }
+  }
   const before = await waitFor("the pending list to scroll to the session", () =>
-    evaluate((label, dialog) => {
+    evaluate((label, dialog, pendingScroller) => {
       const list = document.querySelector(`${dialog} ul[aria-label="All pending sync items"]`);
       const trigger = [...(list?.querySelectorAll("button") ?? [])].find(
         item => item.getAttribute("aria-label") === label && !item.disabled,
       );
       if (!trigger) return;
       trigger.scrollIntoView({ block: "center", behavior: "instant" });
-      const position = list.parentElement.scrollTop;
+      const position = pendingScroller(list)?.scrollTop;
       if (position > 0) return position;
-    }, preview, dialog));
+    }, preview, dialog, pendingScroller));
 
   await click(preview, dialog);
   await waitForText("Content preview", dialog);
@@ -135,11 +142,11 @@ export async function verifyInstalledSync({ call, evaluate, waitFor }, root) {
   assert.equal(await evaluate(dialog => document.querySelectorAll(dialog).length, dialog), 1);
   await click("Back to pending sync items", dialog);
   await waitFor("the preview row to regain focus and its original scroll position", () =>
-    evaluate((label, position, dialog) => {
+    evaluate((label, position, dialog, pendingScroller) => {
       const list = document.querySelector(`${dialog} ul[aria-label="All pending sync items"]`);
-      return list?.parentElement.scrollTop === position
+      return pendingScroller(list)?.scrollTop === position
         && document.activeElement?.getAttribute("aria-label") === label;
-    }, preview, before, dialog));
+    }, preview, before, dialog, pendingScroller));
 
   for (const type of ["keyDown", "keyUp"]) {
     await call("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
