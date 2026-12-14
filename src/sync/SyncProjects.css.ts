@@ -27,10 +27,11 @@ export const toggle = style({
 });
 export const name = style({ flex: 1, minWidth: 0, display: "grid", gap: 3 });
 export const count = style({ color: theme.text.secondary, fontSize: 12, fontVariantNumeric: "tabular-nums" });
-export const found = style({ color: theme.success.text, fontSize: 12 });
-export const missing = style({ color: theme.warning.text, fontSize: 12 });
 export const prompt = style({ padding: "8px 12px", background: theme.surface.subtle, borderRadius: theme.radius.medium });
 export const detail = style({ padding: "12px 16px 16px 40px" });
 globalStyle(`${name} strong, ${name} span`, { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" });
 globalStyle(`${name} strong`, { fontWeight: 600, color: theme.text.primary });
 globalStyle(`${name} span`, { fontSize: 12, color: theme.text.muted });
+
+export const reviewList = style({ maxHeight: "42vh", overflowY: "auto" });
+export const reviewRow = style({ display: "grid", gap: 4, padding: "10px 4px", borderTop: `1px solid ${theme.border.subtle}` });

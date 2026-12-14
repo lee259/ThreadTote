@@ -107,6 +107,37 @@ impl Publication<'_> {
         report: &mut AutoSyncReport,
         on_progress: &mut dyn FnMut(AutoSyncProgress),
     ) -> Result<BTreeSet<PathBuf>, String> {
+        // Do not block the first upload on workspace discovery. Only the final
+        // catalog needs these results. Scope the worker to this transfer.
+        std::thread::scope(|scope| {
+            let cancel = self.cancel;
+            let discovery = self
+                .config
+                .shares_workspaces()
+                .then(|| scope.spawn(|| super::workspaces::discover(&local_files, cancel)));
+            self.publish_files(
+                &local_files,
+                previous_index,
+                source_cache,
+                report,
+                on_progress,
+                || match discovery {
+                    Some(worker) => worker.join().map_err(|_| "Workspace discovery failed.")?,
+                    None => Ok(Vec::new()),
+                },
+            )
+        })
+    }
+
+    fn publish_files(
+        self,
+        local_files: &[LocalSyncFile],
+        previous_index: DeviceIndex,
+        source_cache: &mut SourceCache,
+        report: &mut AutoSyncReport,
+        on_progress: &mut dyn FnMut(AutoSyncProgress),
+        finish_discovery: impl FnOnce() -> Result<Vec<super::workspaces::Project>, String>,
+    ) -> Result<BTreeSet<PathBuf>, String> {
         let mut published = BTreeSet::new();
         let Self {
             home,
@@ -128,7 +159,7 @@ impl Publication<'_> {
         let total_local = local_files.len();
         let mut agent_progress: BTreeMap<String, ProgressCount> = BTreeMap::new();
         let mut category_progress: BTreeMap<String, ProgressCount> = BTreeMap::new();
-        for (agent, category, _, _) in &local_files {
+        for (agent, category, _, _) in local_files {
             let a_key = agent_id_str(*agent).to_owned();
             agent_progress.entry(a_key.clone()).or_default().total += 1;
             let c_key = format!("{a_key}/{category}");
@@ -168,13 +199,8 @@ impl Publication<'_> {
             workspaces: previous_index.workspaces.clone(),
             changes: previous_index.changes.clone(),
         };
-        let projects = if config.shares_workspaces() {
-            super::workspaces::discover(&local_files, cancel)?
-        } else {
-            Vec::new()
-        };
         for (index, (agent, category, relative_path, disk_path)) in
-            local_files.into_iter().enumerate()
+            local_files.iter().cloned().enumerate()
         {
             if cancel.load(Ordering::Relaxed) {
                 return Err("Sync cancelled.".into());
@@ -360,7 +386,7 @@ impl Publication<'_> {
             report.pushed_removed = apply_removals(roots, removals, &self_dir, &mut next, cancel)?;
         }
         if config.shares_workspaces() {
-            super::workspaces::update_catalog(&mut next, projects, config, selected)?;
+            super::workspaces::update_catalog(&mut next, finish_discovery()?, config, selected)?;
         } else {
             next.workspaces = None;
             next.changes.clear();

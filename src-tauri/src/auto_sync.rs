@@ -388,6 +388,8 @@ pub struct AutoSyncStatusSnapshot {
     pub items: Vec<AutoSyncStatusItem>,
     #[serde(default)]
     pub pending_conflicts: Vec<SyncConflict>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_origins: Option<BTreeMap<String, bool>>,
 }
 
 pub fn inspect_auto_sync_status(
@@ -566,6 +568,7 @@ pub fn preview_sync_removals(
         preview_config: Some(config.clone()),
         last_sync_at: None,
         pending_conflicts: Vec::new(),
+        shared_origins: None,
         items,
     })
 }
@@ -749,6 +752,7 @@ fn inspect_auto_sync_snapshot(
         preview_config: preview.then(|| config.clone()),
         last_sync_at: state.last_sync_at,
         pending_conflicts: state.pending_conflicts,
+        shared_origins: workspaces::shared_origins(&previous_index, config),
         items,
     })
 }

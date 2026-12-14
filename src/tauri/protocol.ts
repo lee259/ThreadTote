@@ -230,7 +230,7 @@ export interface SyncReport {
   verification_error?: string;
 }
 
-export type Pick = "bundle" | "identity" | "project" | "destination" | "syncDestination" | "codex" | "knowledge" | "reference";
+export type Pick = "projectsFolder" | "bundle" | "identity" | "project" | "destination" | "syncDestination" | "codex" | "knowledge" | "reference";
 export type UpdateStatus =
   | { status: "unsupported" | "unconfigured" }
   | { status: "current"; current_version: string }
@@ -429,6 +429,9 @@ export interface PeerProject extends SyncProject {
   changes: number | null;
 }
 
+export type RestoreChoice = { token: string; link: boolean; path: string; manual?: false };
+export type RestorePlan = { folder: string; rows: (RestoreChoice | { token: string; manual: true })[] };
+
 export interface WorkspaceList {
   remote_error?: string | null;
   enabled: boolean;
@@ -500,6 +503,7 @@ export interface IncomingStatus {
 }
 
 export interface AutoSyncStatusSnapshot {
+  shared_origins?: Record<string, boolean>;
   pending_conflicts?: AutoSyncConflict[];
   can_repair_cache?: boolean;
   configured: boolean;
@@ -639,6 +643,8 @@ export interface Desktop {
   getAutoSyncConfig(): Promise<AutoSyncConfigResponse>;
   saveAutoSyncConfig(config: AutoSyncConfig): Promise<AutoSyncConfigResponse>;
   configureWorkspaces(enabled: boolean): Promise<{ enabled: boolean }>;
+  planProjects(folder: string, tokens: string[]): Promise<RestorePlan>;
+  restoreProjects(folder: string, items: RestoreChoice[], progress: (index: number) => void): Promise<{ token: string; error: string | null }[]>;
   listSyncWorkspaces(search?: string): Promise<WorkspaceList>;
   previewWorkspaceChanges(root: string, include: string[]): Promise<WorkspacePreview>;
   shareWorkspaceChanges(root: string, include: string[], plan: string): Promise<{ bytes: number }>;

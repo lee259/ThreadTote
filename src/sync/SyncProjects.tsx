@@ -1,3 +1,4 @@
+import { BatchRestore, type BatchReview } from "./BatchRestore";
 import { Button, Checkbox, CloseButton, Group, Stack, Text, TextInput } from "@mantine/core";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
@@ -32,7 +33,8 @@ type Review = { root: string; include: string[]; preview: WorkspacePreview };
 type Target = { item: PeerProject; action: "link" | "clone"; path: string; changes: boolean; useLocal: boolean };
 
 export function SyncProjects({ browser, revision, onChanged, onPull, disabled, scopes, agents, items, incoming,
-  onOpen, onBrowse, onConfigure, enabled, ready, stale }: {
+  onOpen, onBrowse, onConfigure, enabled, ready, stale, sharedOrigins }: {
+  sharedOrigins?: Record<string, boolean>;
   scopes: AgentScopeSummary[];
   agents: Agent[];
   items: AutoSyncStatusItem[];
@@ -62,6 +64,7 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
   const busy = operation !== null;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [batch, setBatch] = useState<BatchReview>();
   const [review, setReview] = useState<Review>();
   const [target, setTarget] = useState<Target>();
   const [linked, setLinked] = useState(browser.linked);
@@ -73,7 +76,7 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
     browser.missingOnly = missingOnly;
     browser.limit = limit;
   }, [browser, query, expanded, missingOnly, limit]);
-  const blocked = disabled || busy;
+  const blocked = disabled || busy || !!batch;
   const step = target ? "destination" : review ? "review" : "list";
   useLayoutEffect(() => {
     if (step === previousStep.current) return;
@@ -119,6 +122,9 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
 
   const project = target?.item;
   const groups = useMemo(() => groupProjects(scopes, agents, items, incoming), [scopes, agents, items, incoming]);
+  const published = useMemo(() => sharedOrigins && new Map(Object.entries(sharedOrigins)
+    .map(([source, available]) => [checkoutKey(source), available])), [sharedOrigins]);
+  const matches = useMemo(() => new Map(listing?.remote.filter(p => p.matched).map(p => [p.token, p])), [listing]);
   const pending = groups.projects.filter(group => group.peers.some(item => !item.matched));
   const selected = groups.projects.find(group => group.id === expanded);
   useLayoutEffect(() => {
@@ -162,10 +168,18 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
     const open = expanded === group.id;
     const Icon = group.root ? IconFolder : group.id === "global" ? IconSettings : IconMessage;
     const Chevron = open ? IconChevronDown : IconChevronRight;
-    const missing = group.peers.some(item => !item.matched);
-    const found = group.peers.some(peer => peer.matched || listing?.remote.some(row => row.token === peer.token && row.matched));
+    const missing = group.peers.find(peer => !peer.matched);
     const root = group.root && checkoutKey(group.root);
-    const here = group.local && listing?.local.find(item => checkoutKey(item.source) === root);
+    const here = group.local ? listing?.local.find(item => checkoutKey(item.source) === root) : undefined;
+    const shared = root ? published?.get(root) : undefined;
+    const association: ["warning" | "success" | "neutral", string] | null = !root ? null
+      : missing ? ["warning", t(missing.origin ? "No local checkout found" : "Needs review")]
+      : group.peers.length || (enabled && shared) ? ["success", t("Linked")]
+      : enabled && shared === false ? ["warning", t("Needs review")]
+      : ["neutral", t("Local project")];
+    const reason = missing ? matches.has(missing.token) ? t("Confirm match") : missing.origin ? t("No local checkout found") : t("Manual link needed")
+      : group.peers.length ? t("Repository matched") : !enabled ? t("Sharing off") : shared ? t("Origin shared")
+      : shared === false ? t("No shared origin") : t("Local project");
     const changes = group.incoming + group.outgoing;
     const summary = [...group.categories].map(([key, count]) => {
       const label = CATEGORIES.find(([category]) => key === category)?.[1];
@@ -181,8 +195,7 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
           <span>{root ? (group.local ? root : group.peers.length ? group.peers[0]?.device + " · " + root : root)
             : group.id === "global" ? t("Skills, instructions and shared settings") : t("No project association required")}</span>
         </span>
-        {found ? <span className={styles.found}>{t("Repository matched")}</span>
-          : missing && <span className={styles.missing}>{t("No local checkout found")}</span>}
+        {association && <span title={reason} className={pill({ tone: association[0], fixed: true })}>{association[1]}</span>}
         <span className={styles.count}>{changes ? t(changes === 1 ? "1 change" : "{0} changes", changes) : group.removals ? t("Removals {0}", group.removals)
           : ready ? t("No pending changes") : "—"}</span>
       </button>
@@ -196,10 +209,12 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
             {(!group.root || group.local) && <Button variant="subtle" onClick={() => onBrowse(group)}>{t("Browse local files")}</Button>}
           </Group>
         </Group>
+        {group.root && <Text size="xs" fw={600}>{reason}</Text>}
         {group.local && <>
-          <Text size="xs" c="dimmed">{t(enabled
-            ? "Sync includes the repository address and revision. Code changes need separate approval."
-            : "Repository sharing is off. Sessions still sync.")}</Text>
+          <Text size="xs" c="dimmed">{!enabled ? t("Repository sharing is off. Sessions still sync.")
+            : here && !here.origin ? t("No usable origin. Set an HTTP, HTTPS or SSH origin and sync again, or link a checkout at the same commit.")
+            : here?.origin && shared !== true ? t("Sync now to share this repository address and revision. Code changes need separate approval.")
+            : t("Sync shares project details. Code changes need separate approval.")}</Text>
           {loading && !here && <ScanStatus label={t("Finding Git workspaces…")} />}
           {discoveryError && <Text size="xs" c="red" role="alert">{discoveryError}</Text>}
           {listing && !here && !loading && !discoveryError && <Text size="xs" c="dimmed">{t("No local repository details are available. Refresh after opening a session in this project.")}</Text>}
@@ -211,7 +226,7 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
           {!enabled && <Button variant="subtle" onClick={onConfigure}>{t("Sync settings")}</Button>}
         </>}
         {group.peers.map(peer => {
-          const item = listing?.remote.find(row => row.token === peer.token && row.matched) ?? peer;
+          const item = matches.get(peer.token) ?? peer;
           return <Stack key={item.token} gap={7} className={styles.project}>
             <Group gap={8}>
               <span className={styles.device}><IconMonitor size={13} />{item.device}</span>
@@ -221,7 +236,8 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
             {item.matched && <span className={styles.match}>{t("Matched checkout: {0}", item.matched)}</span>}
             {item.local_head && item.local_head !== item.head &&
               <Text size="xs" c="orange">{t("The local commit differs. Linking preserves your checkout.")}</Text>}
-            {!item.matched && <Text size="xs">{t("Sessions sync without code. Link a folder or clone from the original repository to continue coding.")}</Text>}
+            {!item.matched && <Text size="xs">{t(item.origin ? "Sessions sync without code. Link a folder or clone from the original repository to continue coding."
+              : "No shared origin. Link a checkout at the same commit or sync again from the source device after setting its origin.")}</Text>}
             {Boolean(item.changes) && <Text size="xs">{t("Shared changes: {0}", formatSize(item.changes!))}</Text>}
             <Group gap={8}>
               <Button disabled={blocked || stale} variant="default" onClick={() => choose(item, "link")}>
@@ -247,6 +263,14 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
       {groups.projects.length > 0 && <Group justify="space-between" gap={8}>
         <Group gap={8}>
           <strong>{t("Projects ({0})", groups.projects.length)}</strong>
+          {pending.some(group => group.peers.some(peer => peer.origin)) && <Button variant="light" disabled={blocked || stale || loading} onClick={() => void run("Choosing a folder…", async () => {
+            const folder = await desktop.pick("projectsFolder");
+            if (!folder) return;
+            const peers = pending.flatMap(group => group.peers.filter(peer => !peer.matched));
+            setOperation("Finding repositories…");
+            const plan = await desktop.planProjects(folder, peers.map(peer => peer.token));
+            setBatch({ plan, peers });
+          })}>{t("Restore projects")}</Button>}
           {pending.length > 0 && <Button variant={missingOnly ? "light" : "subtle"} color="orange"
             aria-pressed={missingOnly} onClick={() => { setQuery(""); setMissingOnly(!missingOnly); setLimit(8); }}>
             {t(missingOnly ? "All projects" : "Unlinked projects ({0})", pending.length)}
@@ -278,6 +302,15 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
         </>}
       </div>
     </Stack>
+    {batch && <BatchRestore review={batch} disabled={disabled || stale} onClose={(count, pull) => {
+      setBatch(undefined);
+      if (!count) return;
+      if (pull) { onPull(); return; }
+      browser.linked = true;
+      setLinked(true);
+      setNotice(t("{0} projects linked. Pull to update session paths.", count));
+      onChanged("link");
+    }} />}
     <DesktopModal opened={step !== "list"} size="lg" title={title} onClose={back}
       closeButtonProps={{ "aria-label": t("Close"), disabled: busy }} closeOnClickOutside={false} closeOnEscape={!busy}>
       <Stack gap="sm" className={styles.body}>
@@ -291,6 +324,8 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
             <Checkbox checked={target.useLocal} disabled={blocked}
               label={t("Copy the matched repository instead of downloading it again")}
               onChange={event => setTarget({ ...target, useLocal: event.currentTarget.checked })} />}
+          {target.action === "clone" && !target.useLocal && project.origin?.startsWith("http://") &&
+            <Text size="sm" c="orange">{t("HTTP is unencrypted. Verify the repository address and use a trusted network.")}</Text>}
           {target.useLocal && target.action === "clone" && <code>{project.matched}</code>}
           <Group align="end" gap={8}>
             <TextInput style={{ flex: "1 1 200px" }} data-autofocus size="xs" label={target.action === "link" ? t("Existing repository") : t("New checkout folder")}

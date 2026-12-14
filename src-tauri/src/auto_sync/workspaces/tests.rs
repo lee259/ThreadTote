@@ -381,3 +381,246 @@ fn local_project_details_do_not_require_the_sync_destination() {
     assert!(result["remote_error"].is_null());
     assert!(!offline.exists());
 }
+
+#[test]
+fn http_workspace_upgrade_strips_credentials_preserves_ports_and_matches_without_reupload() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let a = root.join("a");
+    let b = root.join("b");
+    let sync = root.join("sync");
+    let repo = init(&a);
+    let ca = config(&a, &sync, "a");
+    let cb = config(&b, &sync, "b");
+    let push = || run_auto_sync(&a, roots(&a), &ca, SyncDirection::Push).unwrap();
+    let status = || {
+        crate::auto_sync::inspect_auto_sync_status(&a, roots(&a), &ca)
+            .unwrap()
+            .shared_origins
+            .unwrap()
+    };
+    cmd(&repo, &["remote", "remove", "origin"]);
+    push();
+    let source = git_path_name(&repo).unwrap();
+    assert!(!status()[&source]);
+    cmd(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "http://fixture:fake-password@Example.invalid:8080/org/app.git",
+        ],
+    );
+    let result = push();
+    assert_eq!(result.pushed_added + result.pushed_updated, 0);
+    assert!(status()[&source]);
+    let index = transport::device_index(&sync.join("devices"), "a");
+    let raw = STANDARD
+        .decode(&index.workspaces.as_ref().unwrap().data)
+        .unwrap();
+    let old: Vec<Project> = serde_json::from_slice(&raw).unwrap();
+    assert!(old[0].origin.is_none());
+    assert!(!String::from_utf8(raw)
+        .unwrap()
+        .contains("fixture:fake-password"));
+    let url = "http://example.invalid:8080/org/app.git";
+    let remote = projects(&index, &cb).unwrap().remove(0);
+    assert_eq!(remote.origin.as_deref(), Some(url));
+    assert_eq!(remote.sessions.len(), 2);
+    assert_ne!(
+        identity(url),
+        identity("http://example.invalid/org/app.git")
+    );
+    assert_eq!(
+        identity("http://example.invalid:80/org/app.git"),
+        identity("git@example.invalid:org/app")
+    );
+    assert!(origin("http://example.invalid/app?token=secret").is_none());
+    assert!(origin("http://example.invalid/app#fragment").is_none());
+    let found = b.join("Projects/another-name");
+    fs::create_dir_all(found.parent().unwrap()).unwrap();
+    cmd(
+        &repo,
+        &["clone", "-q", ".", &git_path_name(&found).unwrap()],
+    );
+    cmd(&found, &["remote", "set-url", "origin", url]);
+    let overview = crate::auto_sync::inspect_overview(&b, &roots(&b), &cb).unwrap();
+    assert_eq!(
+        overview.projects[0]["matched"],
+        git_path_name(&found).unwrap()
+    );
+    assert_eq!(overview.projects[0]["origin"], url);
+}
+
+#[test]
+fn http_upgrade_keeps_explicit_link_and_restorable_patch_only_for_same_base() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let a = root.join("a");
+    let b = root.join("b");
+    let shared = root.join("sync");
+    let repo = init(&a);
+    let ca = config(&a, &shared, "a");
+    let cb = config(&b, &shared, "b");
+    let url = "http://example.invalid:8080/team/app.git";
+    let push = || run_auto_sync(&a, roots(&a), &ca, SyncDirection::Push).unwrap();
+    let peer = || list(&b, &roots(&b), &cb, None).unwrap()["remote"][0].clone();
+    cmd(&repo, &["remote", "remove", "origin"]);
+    push();
+    fs::create_dir_all(&b).unwrap();
+    let dest = b.join("custom-name");
+    cmd(&repo, &["clone", "-q", ".", &git_path_name(&dest).unwrap()]);
+    cmd(&dest, &["remote", "set-url", "origin", url]);
+    let link = Request::Link {
+        device: "a".into(),
+        token: peer()["token"].as_str().unwrap().into(),
+        path: dest.clone(),
+    };
+    execute(&b, &roots(&b), &cb, link).unwrap();
+    fs::write(repo.join("tracked"), "work in progress").unwrap();
+    let plan = changes::publish(&a, &ca, &repo, &[], None).unwrap();
+    changes::publish(&a, &ca, &repo, &[], plan["plan"].as_str()).unwrap();
+    let before = peer();
+    assert!(before["changes"].as_u64().unwrap() > 0);
+    cmd(&repo, &["remote", "add", "origin", url]);
+    push();
+    push();
+    let after = peer();
+    assert_eq!(after["matched"], git_path_name(&dest).unwrap());
+    assert_eq!(after["changes"], before["changes"]);
+    assert_ne!(after["token"], before["token"]);
+    let path = b.join("recovered");
+    execute(
+        &b,
+        &roots(&b),
+        &cb,
+        Request::Clone {
+            device: "a".into(),
+            token: after["token"].as_str().unwrap().into(),
+            path: path.clone(),
+            from: Some(dest.clone()),
+            changes: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(path.join("tracked")).unwrap(),
+        "work in progress"
+    );
+    assert_eq!(
+        fs::read_to_string(dest.join("tracked")).unwrap(),
+        "initial\n"
+    );
+    cmd(&repo, &["commit", "-am", "new base"]);
+    push();
+    assert!(peer()["changes"].is_null());
+}
+
+#[test]
+fn batch_restore_matches_once_avoids_collisions_and_retries_stale_rows_independently() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let shared = root.join("shared");
+    let home = root.join("receiver");
+    let folder = home.join("custom");
+    fs::create_dir_all(folder.join("source")).unwrap();
+    let cfg = config(&home, &shared, "receiver");
+    for id in ["first", "second", "third"] {
+        let sender = root.join(id);
+        let repo = init(&sender);
+        let origin = format!("https://example.invalid/org/{id}.git");
+        cmd(&repo, &["remote", "set-url", "origin", &origin]);
+        run_auto_sync(
+            &sender,
+            roots(&sender),
+            &config(&sender, &shared, id),
+            SyncDirection::Push,
+        )
+        .unwrap();
+        if id == "first" {
+            let local = folder.join("renamed");
+            cmd(
+                &repo,
+                &["clone", "-q", ".", &git_path_name(&local).unwrap()],
+            );
+            cmd(&local, &["remote", "set-url", "origin", &origin]);
+            fs::write(local.join("tracked"), "preserve").unwrap();
+        }
+    }
+    let tokens: Vec<_> = ["first", "second", "third"]
+        .iter()
+        .map(|id| {
+            let index = transport::device_index(&shared.join("devices"), id);
+            token(&cfg, id, &projects(&index, &cfg).unwrap()[0], &index)
+        })
+        .collect();
+    let plan = batch::execute(
+        &home,
+        &cfg,
+        batch::Batch::Plan {
+            folder: folder.clone(),
+            tokens: tokens.clone(),
+        },
+        |_| {},
+    )
+    .unwrap();
+    let rows = plan["rows"].as_array().unwrap();
+    assert_eq!(rows[0]["link"], true);
+    assert_eq!(rows[1]["link"], false);
+    assert_ne!(rows[1]["path"], rows[2]["path"]);
+    assert_ne!(
+        rows[1]["path"],
+        git_path_name(&folder.join("source")).unwrap()
+    );
+    assert!(!Path::new(rows[1]["path"].as_str().unwrap()).exists());
+    let run = |items: Value| {
+        let request =
+            serde_json::from_value(json!({"action":"apply","folder":folder,"items":items}))
+                .unwrap();
+        batch::execute(&home, &cfg, request, |_| {}).unwrap()
+    };
+    let mut stale = rows[1].clone();
+    stale["token"] = json!("stale");
+    let mut outside = rows[2].clone();
+    outside["path"] = json!(home.join("outside"));
+    let results = run(json!([rows[0], stale, outside]));
+    assert!(results[0]["error"].is_null());
+    assert!(results[1]["error"].is_string());
+    assert!(results[2]["error"].is_string());
+    assert!(!home.join("outside").exists());
+    assert_eq!(
+        fs::read_to_string(folder.join("renamed/tracked")).unwrap(),
+        "preserve"
+    );
+    let local = folder.join("another");
+    cmd(&folder, &["clone", "-q", "renamed", "another"]);
+    cmd(
+        &local,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://example.invalid/org/second.git",
+        ],
+    );
+    let retry = batch::execute(
+        &home,
+        &cfg,
+        batch::Batch::Plan {
+            folder: folder.clone(),
+            tokens: vec![tokens[1].clone()],
+        },
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(retry["rows"][0]["link"], true);
+    assert!(run(retry["rows"].clone())[0]["error"].is_null());
+    assert_eq!(
+        read_state(&state_path(&config_path(&home)))
+            .unwrap()
+            .workspace_links
+            .len(),
+        2
+    );
+}

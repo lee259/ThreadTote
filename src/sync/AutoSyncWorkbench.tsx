@@ -1,6 +1,7 @@
 import { ConflictActions } from "./ConflictActions";
 import { agentName } from "../shared/agents";
 import { SyncOverview } from "./SyncOverview";
+import { checkoutKey } from "./projectGroups";
 import { WorkspaceBrowser } from "./workspaceBrowser";
 import { SyncProjects } from "./SyncProjects";
 import { SyncPullIssues } from "./SyncPullIssues";
@@ -497,6 +498,8 @@ export function AutoSyncWorkbench({
       if (wroteFiles) onScan();
       void refreshSyncStatus("completed");
     }} />;
+  const receivedProjects = new Set(incoming?.projects?.filter(p => p.matched).map(p => checkoutKey(p.matched!)));
+  const unlinkedProjects = incoming?.projects?.filter(p => !p.matched).length ?? 0;
   const result = report ? <WorkbenchTask
     label={needsAttention ? t("Sync needs attention") : conflicts.length ? t("Sync completed with conflicts") : t("Sync complete")}
     tone={needsAttention || conflicts.length ? "warning" : "success"}
@@ -505,6 +508,7 @@ export function AutoSyncWorkbench({
       page !== "overview" && report.pending_removals ? t("{0} remote removals pending confirmation.", report.pending_removals) : undefined,
       report.pushed_removed > 0 && t(isFolder ? "Removed from sync folder: {0}" : "Removed: {0}", report.pushed_removed),
       report.pulled_new + report.pulled_updated > 0 && t("Pulled: {0}", report.pulled_new + report.pulled_updated),
+      !cached && (receivedProjects.size + unlinkedProjects > 0) && t("Projects from other devices matched: {0} · Awaiting links: {1}", receivedProjects.size, unlinkedProjects),
       report.pulled_recovered ? t("{0} receives recovered after interruption", report.pulled_recovered) : undefined,
       pullIssues.length ? t("{0} incoming items need attention", pullIssues.length) : undefined,
       report.recording_error ? t("Sync records could not be saved") : undefined,
@@ -583,7 +587,7 @@ export function AutoSyncWorkbench({
       lastSync={snapshot?.last_sync_at} onHistory={() => navigateSync("history")} agents={config?.agents ?? []}
       incoming={incoming} cached={cached} failed={Boolean(remoteError)} localFailed={Boolean(localError)}
       local={snapshot ? pendingItems : undefined} onOpen={setPendingView} />
-      <SyncProjects key={workspaceKey} browser={workspaceBrowser} revision={workspaceRevision}
+      <SyncProjects sharedOrigins={snapshot?.shared_origins} key={workspaceKey} browser={workspaceBrowser} revision={workspaceRevision}
         scopes={agentScopes} agents={config?.agents ?? []} items={snapshot?.items ?? []} incoming={incoming}
         ready={!!snapshot && !!incoming && !cached && !remoteError && !localError && !syncing}
         stale={cached || !!remoteError}

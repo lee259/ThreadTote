@@ -1,5 +1,7 @@
 //! Publish workspace identity, never a repository or working diff implicitly.
+pub mod batch;
 mod changes;
+mod discovery;
 mod restore;
 
 use super::{
@@ -10,7 +12,7 @@ use super::{
 };
 use crate::{
     agents::Roots,
-    migration::{git_path_name, sync_git_root, sync_session_cwd, workspace_git},
+    migration::{git_path_name, sync_session_cwd, workspace_git},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
@@ -54,6 +56,27 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
+// Earlier readers reject the entire catalog if origin contains HTTP.
+// Keep that field empty for them while authenticating the extension inside
+// the same digest and optional encryption envelope.
+#[derive(Serialize, Deserialize)]
+struct CatalogProject {
+    #[serde(flatten)]
+    project: Project,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    http_origin: Option<String>,
+}
+
+impl From<Project> for CatalogProject {
+    fn from(mut project: Project) -> Self {
+        let http_origin = project.origin.take_if(|s| s.starts_with("http://"));
+        Self {
+            project,
+            http_origin,
+        }
+    }
+}
+
 fn origin(raw: &str) -> Option<String> {
     let raw = raw.trim();
     if raw.chars().any(|c| c.is_control() || c.is_whitespace()) || raw.contains(['?', '#', '\\']) {
@@ -64,7 +87,7 @@ fn origin(raw: &str) -> Option<String> {
         Some((host, path)) => url::Url::parse(&format!("ssh://git@{host}/{path}")).ok()?,
         None => url::Url::parse(raw).ok()?,
     };
-    if !matches!(url.scheme(), "https" | "ssh")
+    if !matches!(url.scheme(), "https" | "http" | "ssh")
         || !url.has_host()
         || url.path().trim_matches('/').is_empty()
         || url.host_str().is_some_and(|host| host.starts_with('-'))
@@ -72,7 +95,7 @@ fn origin(raw: &str) -> Option<String> {
         return None;
     }
     url.set_password(None).ok()?;
-    if url.scheme() == "https" {
+    if matches!(url.scheme(), "http" | "https") {
         url.set_username("").ok()?;
     } else if !matches!(url.username(), "" | "git") {
         return None;
@@ -119,16 +142,23 @@ fn identity(remote: &str) -> Option<String> {
 
 impl Project {
     fn read(repo: &Path) -> Result<Self, String> {
-        let head = git(repo, &["rev-parse", "--verify", "HEAD^{commit}"])?;
-        Ok(Self {
-            source: git_path_name(repo).map_err(|e| e.to_string())?,
-            origin: git(repo, &["config", "--get", "remote.origin.url"])
-                .ok()
-                .and_then(|url| origin(&url)),
-            branch: git(repo, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default(),
-            head,
-            sessions: BTreeSet::new(),
-        })
+        discovery::read(repo, false)
+    }
+
+    // Before HTTP support these projects were serialized without an origin.
+    // Keep the real identity for new approvals, and only probe the old key
+    // for a verified upgrade, never for a switch between two known remotes.
+    fn before_http(&self) -> Option<Self> {
+        self.origin
+            .as_deref()?
+            .starts_with("http://")
+            .then(|| Self {
+                origin: None,
+                sessions: BTreeSet::new(),
+                source: self.source.clone(),
+                branch: self.branch.clone(),
+                head: self.head.clone(),
+            })
     }
 
     fn id(&self) -> String {
@@ -163,13 +193,13 @@ pub(super) fn discover(
         }
         let Some(repo) = roots
             .entry(cwd.clone())
-            .or_insert_with(|| sync_git_root(&cwd))
+            .or_insert_with(|| discovery::root(&cwd))
         else {
             continue;
         };
         if let Some(project) = projects
             .entry(repo.clone())
-            .or_insert_with(|| Project::read(repo).ok())
+            .or_insert_with(|| discovery::read(repo, true).ok())
         {
             project.sessions.insert(logical_key(*agent, cat, name));
         }
@@ -219,7 +249,21 @@ fn projects(index: &DeviceIndex, config: &AutoSyncConfig) -> Result<Vec<Project>
     if sha256_hex(&raw) != c.digest {
         return Err("Workspace metadata failed verification.".into());
     }
-    let mut list: Vec<Project> = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+    let entries: Vec<CatalogProject> = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+    let mut list = Vec::with_capacity(entries.len());
+    for CatalogProject {
+        mut project,
+        http_origin,
+    } in entries
+    {
+        if let Some(http) = http_origin {
+            if project.origin.is_some() || !http.starts_with("http://") {
+                return Err("Invalid workspace metadata.".into());
+            }
+            project.origin = Some(http);
+        }
+        list.push(project);
+    }
     let mut sources = BTreeSet::new();
     for p in &mut list {
         if !sources.insert(p.source.clone()) {
@@ -246,6 +290,18 @@ fn projects(index: &DeviceIndex, config: &AutoSyncConfig) -> Result<Vec<Project>
     }
     list.retain(|p| !p.sessions.is_empty());
     Ok(list)
+}
+
+// The overview only needs the published association, never a second Git scan.
+pub(super) fn shared_origins(
+    index: &DeviceIndex,
+    config: &AutoSyncConfig,
+) -> Option<BTreeMap<String, bool>> {
+    projects(index, config).ok().map(|list| {
+        list.into_iter()
+            .map(|p| (p.source, p.origin.is_some()))
+            .collect()
+    })
 }
 
 pub(super) fn linked_sessions(
@@ -277,7 +333,9 @@ pub(super) fn update_catalog(
         for mut p in old {
             p.sessions.retain(|k| !reassigned.contains(k));
             if let Some(current) = list.iter_mut().find(|w| w.source == p.source) {
-                if current.origin == p.origin {
+                if current.origin == p.origin
+                    || (p.origin.is_none() && current.before_http().is_some())
+                {
                     current.sessions.extend(p.sessions);
                 }
             } else {
@@ -295,11 +353,26 @@ pub(super) fn update_catalog(
         index.changes.clear();
         return Ok(());
     }
-    let raw = serde_json::to_vec(&list).map_err(|e| e.to_string())?;
+    // Version hashes bind source, branch and exact commit. Never carry a
+    // patch to a different base, remote or encryption recipient.
+    if let Some(old) = &index.workspaces {
+        for project in &list {
+            if let Some(legacy) = project.before_http() {
+                let before = legacy.version();
+                if old.versions.contains(&before) {
+                    if let Some(snapshot) = index.changes.remove(&before) {
+                        index.changes.entry(project.version()).or_insert(snapshot);
+                    }
+                }
+            }
+        }
+    }
+    let versions: BTreeSet<_> = list.iter().map(Project::version).collect();
+    let entries: Vec<_> = list.into_iter().map(CatalogProject::from).collect();
+    let raw = serde_json::to_vec(&entries).map_err(|e| e.to_string())?;
     let dest = recipient(config);
     let digest = sha256_hex(&raw);
     let recipient_id = dest.map(|key| sha256_hex(key.as_bytes()));
-    let versions: BTreeSet<_> = list.iter().map(Project::version).collect();
     index.changes.retain(|version, change| {
         versions.contains(version) && change.recipient_id == recipient_id
     });
@@ -352,6 +425,15 @@ fn matching(
 ) -> Option<Project> {
     if let Some(root) = state.workspace_links.get(&link_key(config, device, p)) {
         return candidate(root).filter(|l| matches(p, l));
+    }
+    if let Some(old) = p.before_http() {
+        if let Some(path) = state.workspace_links.get(&link_key(config, device, &old)) {
+            if let Some(local) = candidate(path) {
+                if matches(p, &local) || (local.origin.is_none() && local.head == p.head) {
+                    return Some(local);
+                }
+            }
+        }
     }
     let key = p.key()?;
     let mappings = paths::build_path_mappings(config, index.home_dir.as_deref(), home);
@@ -426,7 +508,13 @@ fn scan(root: &Path, projects: &mut Vec<Project>, depth: usize) {
         }
         if entry.path().join(".git").exists() {
             walk.skip_current_dir();
-            if let Some(repo) = candidate(entry.path()) {
+            let Ok(path) = entry.path().canonicalize() else {
+                continue;
+            };
+            if git_path_name(&path).is_ok_and(|name| known.contains(&name)) {
+                continue;
+            }
+            if let Ok(repo) = discovery::read(&path, true) {
                 if known.insert(repo.source.clone()) {
                     projects.push(repo);
                 }

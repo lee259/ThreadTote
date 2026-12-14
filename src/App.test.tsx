@@ -45,6 +45,8 @@ vi.mock("./tauri/native", () => ({
     saveAutoSyncConfig: vi.fn(),
     configureWorkspaces: vi.fn(),
     listSyncWorkspaces: vi.fn(),
+    planProjects: vi.fn(),
+    restoreProjects: vi.fn(),
     previewWorkspaceChanges: vi.fn(),
     shareWorkspaceChanges: vi.fn(),
     restoreSyncWorkspace: vi.fn(),
@@ -1235,6 +1237,7 @@ describe("桌面迁移", () => {
     const selected: Record<Parameters<Desktop["pick"]>[0], string | null> = {
       bundle: "/tmp/selected.age",
       identity: "/tmp/wrong.key",
+      projectsFolder: null,
       project: null,
       destination: "/tmp/restored",
       syncDestination: null,
@@ -2874,6 +2877,76 @@ describe("Git workspace sync", () => {
     if (!local) await panel.findByText(project.origin);
     return { user, panel };
   }
+
+  it.each([[true, "已关联"], [false, "需要处理"]] as const)(
+    "shows published origin status (%s) without expanding or scanning", async (available, label) => {
+      api.getAutoSyncStatus.mockResolvedValueOnce({ ...await desktop.getAutoSyncStatus(), shared_origins: { [project.source]: available } });
+      setup();
+      const panel = within(await screen.findByRole("region", { name: "同步概览" }));
+      await panel.findByRole("button", { name: new RegExp("Projects/demo.*" + label) });
+      expect(await panel.findByRole("button", { name: /remote\/demo.*待关联/ })).toBeTruthy();
+      expect(api.listSyncWorkspaces).not.toHaveBeenCalled();
+    });
+
+  it("keeps a folder search result in unlinked projects until the user confirms", async () => {
+    api.pick.mockResolvedValueOnce("/local");
+    api.listSyncWorkspaces.mockResolvedValueOnce({ ...listing, remote: [{ ...peer, matched: "/local/demo" }] });
+    const { user, panel } = await open();
+    await user.click(panel.getByRole("button", { name: /待关联项目/ }));
+    await user.click(panel.getByRole("button", { name: "在目录中查找仓库" }));
+    expect(await panel.findByText("待确认关联")).toBeTruthy();
+    expect(panel.getByRole("button", { name: "使用匹配仓库" })).toBeTruthy();
+    expect(api.restoreSyncWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("reviews a single folder, selects only links by default and retries only the failed clone", async () => {
+    const user = userEvent.setup();
+    const second = { ...peer, token: "two", source: "/remote/tools", origin: "http://git.example.invalid/tools.git" };
+    api.getIncomingSync.mockResolvedValueOnce({ devices: ["source"], projects: [{ ...peer, source: "/remote/demo" }, second], items: [] });
+    api.pick.mockResolvedValueOnce("/local");
+    const rows = [{ token: peer.token, link: true, path: "/local/existing" }, { token: "two", link: false, path: "/local/tools" }];
+    api.planProjects.mockResolvedValueOnce({ folder: "/local", rows });
+    api.restoreProjects.mockResolvedValueOnce([{ token: peer.token, error: null }, { token: "two", error: "Offline" }])
+      .mockResolvedValueOnce([{ token: "two", error: null }]);
+    setup();
+    await user.click(await screen.findByRole("button", { name: "批量恢复" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "批量恢复" }));
+    expect(dialog.getByRole("checkbox", { name: "demo" })).toHaveProperty("checked", true);
+    expect(dialog.getByRole("checkbox", { name: "tools" })).toHaveProperty("checked", false);
+    expect(api.restoreProjects).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole("checkbox", { name: "tools" }));
+    expect(dialog.getByText(/HTTP 传输未加密/)).toBeTruthy();
+    await user.click(dialog.getByRole("button", { name: "确认恢复" }));
+    expect(api.restoreProjects).toHaveBeenLastCalledWith("/local", rows, expect.any(Function));
+    await user.click(await dialog.findByRole("button", { name: "仅重试失败项" }));
+    expect(api.restoreProjects).toHaveBeenLastCalledWith("/local", [rows[1]], expect.any(Function));
+    await dialog.findByText(/已关联 2 个项目/);
+    await user.click(dialog.getByRole("button", { name: "关闭" }));
+    await screen.findByRole("button", {name:/拉取文件并更新/});
+  });
+
+  it("shows the HTTP source and warning before a user-initiated clone", async () => {
+    const user = userEvent.setup();
+    const origin = "http://git.example.invalid:8080/team/demo.git";
+    api.getIncomingSync.mockResolvedValueOnce({ devices: ["source"], projects: [{ ...peer, source: "/remote/demo", origin }], items: [] });
+    setup();
+    const row = await screen.findByRole("button", { name: /remote\/demo.*待关联/ });
+    await user.click(row);
+    await user.click(await screen.findByRole("button", { name: "克隆到新目录" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(origin)).toBeTruthy();
+    expect(dialog.getByText(/HTTP 传输未加密/)).toBeTruthy();
+    expect(api.restoreSyncWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("explains manual linking when a source has no portable address", async () => {
+    const user = userEvent.setup();
+    api.getIncomingSync.mockResolvedValueOnce({ devices: ["source"], projects: [{ ...peer, source: "/remote/demo", origin: null }], items: [] });
+    setup();
+    await user.click(await screen.findByRole("button", { name: /remote\/demo.*需要处理/ }));
+    expect(screen.getByText(/来源设备未共享仓库地址/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "克隆到新目录" })).toBeNull();
+  });
 
   it("shows code preview for a Windows verbatim inventory path and a Git checkout path", async () => {
     const user = userEvent.setup();

@@ -319,7 +319,6 @@ pub(crate) fn sync_session_cwd(agent: Agent, file: &Path, relative: &str) -> Opt
     .map(|(_, cwd)| cwd)
 }
 
-pub(crate) use continuation::git_root as sync_git_root;
 pub(crate) use workspace::{git as workspace_git, git_path_name, strip_windows_verbatim};
 
 fn session_meta(file: &Path) -> Result<(String, String)> {

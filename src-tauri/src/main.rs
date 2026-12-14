@@ -772,6 +772,30 @@ async fn sync_cleanup(
 }
 
 #[tauri::command]
+async fn restore_projects(
+    app: AppHandle,
+    request: auto_sync::workspaces::batch::Batch,
+    progress: tauri::ipc::Channel<usize>,
+) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    let guard = desktop_tray::try_acquire_sync_guard(&app, "manual", None)
+        .ok_or("Another ThreadTote sync is already running for this destination.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        auto_sync::workspaces::batch::execute(
+            &home,
+            &auto_sync::load_config(&home)?,
+            request,
+            |n| {
+                let _ = progress.send(n);
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn sync_workspaces(
     app: AppHandle,
     request: auto_sync::workspaces::Request,
@@ -955,6 +979,7 @@ fn main() {
             get_incoming_sync,
             sync_cleanup,
             compact_sync_history,
+            restore_projects,
             sync_workspaces,
             repair_git_cache,
             run_auto_sync,

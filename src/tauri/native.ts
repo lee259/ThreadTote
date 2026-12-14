@@ -7,6 +7,7 @@ import type { AutoSyncConfig, AutoSyncConfigResponse, AutoSyncProgress, AutoSync
 
 const t: Translate = (message, ...args) => translate(currentLanguage(), message, ...args);
 const pickers: Record<Pick, () => Promise<string | null>> = {
+  projectsFolder: () => open({ title: t("Choose a parent folder for projects"), directory: true, multiple: false }),
   project: () => open({ title: t("Choose Git workspace"), directory: true, multiple: false }),
   bundle: () => open({ title: t("Choose migration bundle"), filters: [{ name: t("Migration bundle"), extensions: ["zip", "age"] }], multiple: false }),
   identity: () => open({ title: t("Choose receiving private key"), multiple: false }),
@@ -96,6 +97,8 @@ export const desktop: Desktop = {
   syncCleanup: (request, onProgress) => invoke("sync_cleanup", {
     request, progress: onProgress && new Channel(onProgress),
   }),
+  planProjects: (folder, tokens) => invoke("restore_projects", { request: { action: "plan", folder, tokens }, progress: new Channel() }),
+  restoreProjects: (folder, items, progress) => invoke("restore_projects", { request: { action: "apply", folder, items }, progress: new Channel(progress) }),
   listSyncWorkspaces: search => invoke("sync_workspaces", { request: search ? { action: "list", search } : { action: "local" } }),
   previewWorkspaceChanges: (root, include) => invoke("sync_workspaces", { request: { action: "preview", root, include } }),
   shareWorkspaceChanges: (root, include, plan) => invoke("sync_workspaces", { request: { action: "share", root, include, plan } }),
