@@ -34,8 +34,8 @@ export const headerCard = style({
   display: "flex",
   flexDirection: "column",
   gap: 8,
-  padding: "10px 12px",
-  borderRadius: theme.radius.medium,
+  padding: "11px 14px",
+  borderRadius: 10,
   border: `1px solid ${theme.border.subtle}`,
   background: theme.surface.subtle,
 });
@@ -134,7 +134,7 @@ export const loadMoreBar = style({
 export const loadMoreActions = style({
   display: "flex",
   alignItems: "center",
-  gap: 6,
+  gap: 8,
 });
 
 export const transcriptScroll = style({
@@ -152,8 +152,8 @@ export const turnCard = style({
   display: "flex",
   flexDirection: "column",
   gap: 6,
-  padding: "10px 12px",
-  borderRadius: theme.radius.medium,
+  padding: "11px 14px",
+  borderRadius: 10,
   border: `1px solid ${theme.border.subtle}`,
   background: theme.surface.panel,
   selectors: {

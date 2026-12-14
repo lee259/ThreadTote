@@ -1,5 +1,5 @@
 import { Button, Checkbox, Textarea } from "@mantine/core";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { agentLogos, agentName } from "../shared/agents";
 import { pathName } from "../shared/format";
@@ -36,6 +36,7 @@ export function ScopeOptionsPanel({
   onExtrasChange,
 }: ScopeOptionsPanelProps) {
   const { t } = useLanguage();
+  const [projectsOpen, setProjectsOpen] = useState<Partial<Record<Agent, boolean>>>({});
   return (
     <div className={styles.optionsStack}>
       <section className={styles.optionsSection} aria-label={t("Bundle options")}>
@@ -84,7 +85,14 @@ export function ScopeOptionsPanel({
 
               {scope.projects.length > 0 && (
                 <div className={styles.optionsDivider}>
-                  <details className={styles.optionsProjectsDisclosure} open={scope.projects.length <= 3}>
+                  <details
+                    className={styles.optionsProjectsDisclosure}
+                    open={projectsOpen[scope.agent] ?? scope.projects.length <= 3}
+                    onToggle={event => {
+                      const next = event.currentTarget.open;
+                      setProjectsOpen(prev => prev[scope.agent] === next ? prev : { ...prev, [scope.agent]: next });
+                    }}
+                  >
                     <summary className={styles.optionsProjectsSummary}>
                       <span className={styles.optionsProjectsSummaryLabel}>
                         <IconChevronRight size={13} className={styles.optionsProjectsChevron} />

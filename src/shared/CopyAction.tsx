@@ -21,7 +21,7 @@ export function CopyAction({ value, label, ariaLabel, variant = "subtle", compac
     return () => { operation.current++; };
   }, [value]);
   useEffect(() => {
-    if (status !== "done" && status !== "error") return;
+    if (status !== "done") return;
     const timer = window.setTimeout(() => setStatus("idle"), 2000);
     return () => window.clearTimeout(timer);
   }, [status]);

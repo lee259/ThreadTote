@@ -15,17 +15,19 @@ export const setupCard = style({
   width: "100%",
   maxWidth: 480,
   border: `1px solid ${theme.border.subtle}`,
-  borderRadius: theme.radius.medium,
+  borderRadius: "var(--radius-lg)",
   background: theme.surface.panel,
-  padding: "22px 24px",
+  boxShadow: "var(--shadow-card)",
+  padding: "26px 28px",
   display: "grid",
   gap: 14,
 });
 
 export const setupTitle = style({
   margin: 0,
-  fontSize: 20,
-  fontWeight: 600,
+  fontSize: 21,
+  fontWeight: 650,
+  letterSpacing: "-0.025em",
   color: theme.text.primary,
 });
 

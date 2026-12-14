@@ -130,12 +130,17 @@ export function useSyncFlow({ source, work, codexBin }: {
       setHistoryError(undefined);
       setHistory(await desktop.restoreHistory(destination));
     }, { onError: message => setHistoryError(message) }),
-    onRollback: (operation, plan) => void work(t("Checking sync rollback…"), async () => {
+    onRollback: (operation, plan) => void work(plan ? t("Rolling back sync…") : t("Checking sync rollback…"), async () => {
       setRollback(undefined);
       setRollback(await desktop.rollbackSync(destination, operation, plan));
       if (plan) {
         setPhase(editing);
-        setHistory(await desktop.restoreHistory(destination));
+        try {
+          setHistoryError(undefined);
+          setHistory(await desktop.restoreHistory(destination));
+        } catch (error) {
+          setHistoryError(errorText(error instanceof Error ? error.message : String(error)));
+        }
       }
     }),
     onCancelRollback: () => setRollback(undefined),
@@ -156,7 +161,6 @@ export function useSyncFlow({ source, work, codexBin }: {
       const writes = phase.report.sessions.some(item => item.action === "new" || item.action === "fast_forward")
         || phase.report.configuration?.some(item => item.status === "create");
       void work(writes ? t("Syncing and verifying sessions…") : t("Verifying existing sessions…"), async () => {
-        setPhase(editing);
         const report = await requestSync(phase.request, { plan: phase.report.plan_id, codexBin });
         setPhase({ status: "complete", report });
         setRollback(undefined);

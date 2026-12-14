@@ -61,7 +61,8 @@ export function SettingsView({
     hooks: initialSection === "hooks",
   });
   const transitionDuration = useReducedMotion() ? 0 : undefined;
-  const focusTrapRef = useFocusTrap(true);
+  const [confirm, setConfirm] = useState(false);
+  const focusTrapRef = useFocusTrap(!confirm);
   const scrollPane = useRef<HTMLDivElement>(null);
 
   const offsets = useRef<Record<SettingsSection, number>>({ general: 0, "auto-sync": 0, hooks: 0 });
@@ -70,7 +71,6 @@ export function SettingsView({
   const [syncState, setSyncState] = useState<DraftState>({ dirty: false, busy: false });
   const [hookState, setHookState] = useState<DraftState>({ dirty: false, busy: false });
   const busy = syncState.busy || hookState.busy;
-  const [confirm, setConfirm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [pending, setPending] = useState<SettingsSection[]>([]);
   useLayoutEffect(() => {

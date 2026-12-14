@@ -23,9 +23,12 @@ import {
   IconClose,
   IconExport,
   IconRestore,
+  IconSearch,
   IconSettings,
   IconSync,
 } from "./shared/icons";
+import { agentLogos, agentName } from "./shared/agents";
+import { CommandPalette, type PaletteCommand } from "./shared/CommandPalette";
 import { desktop } from "./tauri/native";
 import { useAutoSyncEvents } from "./sync/useAutoSyncEvents";
 import type { BundleDrag, MenuAction } from "./tauri/protocol";
@@ -71,6 +74,7 @@ export function App() {
   const settingsOpener = useRef<HTMLElement | null>(null);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const [dialog, setDialog] = useState<"settings-keys" | "receiving-keys">();
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const update = useDesktopUpdate();
   const updateNotice = update.state.phase === "ready" && update.state.status?.status === "available"
     ? t("New version {0}", update.state.status.version)
@@ -175,6 +179,12 @@ export function App() {
       // Use the original path so Escape never dismisses its parent as well.
       if (event.key === "Escape" && event.composedPath().some(node =>
         node instanceof Element && node.matches(".mantine-Modal-content, .mantine-Popover-dropdown"))) return;
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
+        if (dialog || settingsOpen || document.querySelector(".mantine-Modal-content[role=dialog]")) return;
+        event.preventDefault();
+        setPaletteOpen(open => !open);
+        return;
+      }
       if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
         handleMenuAction("find");
@@ -426,6 +436,16 @@ export function App() {
     onPickCodex: () => void pickCodexCli(),
   };
   const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+  const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  const modKey = isMac ? "⌘" : "Ctrl+";
+  const paletteCommands: PaletteCommand[] = [
+    { id: "sync", label: t("Sync"), hint: t("Daily multi-device sync"), shortcut: `${modKey}1`, icon: "sync", disabled: navigationDisabled, run: () => navigate("auto-sync") },
+    { id: "export", label: t("Export"), hint: t("Create a migration bundle"), shortcut: `${modKey}2`, icon: "export", disabled: navigationDisabled, run: () => navigate("export") },
+    { id: "import", label: t("Import"), hint: t("Restore from a bundle"), shortcut: `${modKey}3`, icon: "import", disabled: navigationDisabled, run: () => navigate("restore") },
+    { id: "update-bundle", label: t("Update from bundle"), hint: t("Bring over newer sessions"), icon: "import", disabled: navigationDisabled, run: () => navigate("sync") },
+    { id: "rescan", label: t("Rescan"), hint: t("Refresh local agents"), shortcut: `${modKey}R`, icon: "refresh", disabled, run: () => exportViewProps.onScan() },
+    { id: "settings", label: t("Settings"), hint: t("Sync destination, appearance and language"), shortcut: `${modKey},`, icon: "settings", disabled, run: () => openSettings("general") },
+  ];
   const settingsButton = (
     <>
       <button
@@ -441,55 +461,86 @@ export function App() {
         onClick={() => settingsOpen ? settingsRef.current?.requestClose() : openSettings()}
       >
         <IconSettings size={15} />
+        <span className="settings-label">{t("Settings")}</span>
         {updateNotice && <span className="migration-update-dot" aria-hidden="true" />}
       </button>
       {updateNotice && <VisuallyHidden id="update-notice" role="status">{updateNotice}</VisuallyHidden>}
     </>
   );
-  const header = (
-    <header className="app-header" data-platform={isMac ? "macos" : "desktop"} data-tauri-drag-region>
-      <div className="migration-brand" data-tauri-drag-region>
-        <img src={mark} width={21} height={21} alt="" /><span data-tauri-drag-region>ThreadTote</span>
+  const sidebar = (
+    <aside className="app-sidebar" data-platform={isMac && isTauri ? "macos" : "desktop"}>
+      <div className="sidebar-drag" data-tauri-drag-region>
+        <div className="migration-brand" data-tauri-drag-region>
+          <img src={mark} width={22} height={22} alt="" /><span data-tauri-drag-region>ThreadTote</span>
+        </div>
       </div>
-      {!settingsOpen && (
-        <UpdateBanner
-          disabled={disabled}
-          update={update}
-          onOpenSettings={() => openSettings()}
-          onRestart={() => void work(t("Restarting ThreadTote…"), update.restart)}
-        />
-      )}
-      <div className="app-navigation">
-        <nav
-          className="migration-tabs"
-          data-mode={view === "auto-sync" ? "auto-sync" : view === "export" ? "export" : "import"}
-          aria-label={t("Migration modes")}
-        >
-          <button type="button" className="nav-item" aria-pressed={view === "auto-sync"}
-            data-active={view === "auto-sync" || undefined} disabled={navigationDisabled} onClick={() => navigate("auto-sync")}>
-            <IconSync size={13} />
-            {t("Sync")}
-          </button>
-          <button type="button" className="nav-item" aria-pressed={view === "export"}
-            data-active={view === "export" || undefined} disabled={navigationDisabled} onClick={() => navigate("export")}>
-            <IconExport size={13} />
-            {t("Export")}
-          </button>
-          <button type="button" className="nav-item" aria-pressed={view === "restore" || view === "sync"}
-            data-active={view === "restore" || view === "sync" || undefined} disabled={navigationDisabled} onClick={() => navigate("restore")}>
-            <IconRestore size={13} />
-            {t("Import")}
-          </button>
-        </nav>
+
+      <button
+        type="button"
+        className="sidebar-cmd-btn"
+        title={`${t("Quick actions…")} (${modKey}K)`}
+        disabled={disabled}
+        onClick={() => setPaletteOpen(true)}
+      >
+        <IconSearch size={13} />
+        <span>{t("Quick actions…")}</span>
+        <kbd className="command-kbd">{modKey}K</kbd>
+      </button>
+
+      <nav
+        className="migration-tabs"
+        data-mode={view === "auto-sync" ? "auto-sync" : view === "export" ? "export" : "import"}
+        aria-label={t("Migration modes")}
+      >
+        <button type="button" className="nav-item" title={t("Sync")} aria-pressed={view === "auto-sync"}
+          data-active={view === "auto-sync" || undefined} disabled={navigationDisabled} onClick={() => navigate("auto-sync")}>
+          <IconSync size={15} />
+          <span>{t("Sync")}</span>
+        </button>
+        <button type="button" className="nav-item" title={t("Export")} aria-pressed={view === "export"}
+          data-active={view === "export" || undefined} disabled={navigationDisabled} onClick={() => navigate("export")}>
+          <IconExport size={15} />
+          <span>{t("Export")}</span>
+        </button>
+        <button type="button" className="nav-item" title={t("Import")} aria-pressed={view === "restore" || view === "sync"}
+          data-active={view === "restore" || view === "sync" || undefined} disabled={navigationDisabled} onClick={() => navigate("restore")}>
+          <IconRestore size={15} />
+          <span>{t("Import")}</span>
+        </button>
+      </nav>
+
+      <div className="sidebar-agents" aria-label={t("Connected agents")}>
+        <span className="sidebar-section-label">{t("Connected agents")}</span>
+        {exportViewProps.agentScopes.map(scope => {
+          const sessions = scope.inventory?.sessions.length ?? 0;
+          return (
+            <div key={scope.agent} className="sidebar-agent-row">
+              <img src={agentLogos[scope.agent]} width={15} height={15} alt="" />
+              <span className="sidebar-agent-name">{agentName(scope.agent)}</span>
+              <span className="sidebar-agent-count tabular">{scope.scanning ? "…" : sessions}</span>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="sidebar-footer">
+        {!settingsOpen && (
+          <UpdateBanner
+            disabled={disabled}
+            update={update}
+            onOpenSettings={() => openSettings()}
+            onRestart={() => void work(t("Restarting ThreadTote…"), update.restart)}
+          />
+        )}
         {settingsButton}
       </div>
-    </header>
+    </aside>
   );
 
   return (
     <div className="app-shell">
+      {sidebar}
       <main className="app-main" aria-busy={Boolean(busy && !suppressFloatingStatus)}>
-        {header}
         {delayedBusy && !suppressFloatingStatus && (
           <div className="floating-status" role="status" aria-live="polite">
             <div className="floating-status-row">
@@ -613,6 +664,12 @@ export function App() {
           updates={(dirty, saving) => <UpdateControls unsaved={dirty} disabled={disabled || saving} work={work} update={update} />}
         />}
 
+        <CommandPalette
+          opened={paletteOpen}
+          onClose={() => setPaletteOpen(false)}
+          commands={paletteCommands}
+        />
+
         <KeyModal
           opened={dialog === "receiving-keys" || dialog === "settings-keys"}
           onClose={() => { setKeyError(undefined); setDialog(undefined); }}
@@ -620,6 +677,7 @@ export function App() {
           generatedRecipient={generatedRecipient}
           identityPath={generatedIdentity}
           disabled={disabled}
+          generating={busy === t("Generating receiving keys…")}
           onGenerate={() =>
             void work(t("Generating receiving keys…"), async () => {
               setKeyError(undefined);

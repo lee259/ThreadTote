@@ -53,10 +53,11 @@ export const summaryTile = style({
   display: "flex",
   flexDirection: "column",
   gap: 4,
-  padding: "10px 12px",
+  padding: "12px 14px",
   borderRadius: 10,
   border: `1px solid ${theme.border.subtle}`,
   background: theme.surface.panel,
+  boxShadow: "var(--shadow-card)",
   selectors: {
     "&[data-tone='warning']": {
       background: theme.warning.surface,
@@ -111,6 +112,7 @@ export const card = style({
   border: `1px solid ${theme.border.subtle}`,
   borderRadius: 10,
   background: theme.surface.panel,
+  boxShadow: "var(--shadow-card)",
   overflow: "hidden",
 });
 

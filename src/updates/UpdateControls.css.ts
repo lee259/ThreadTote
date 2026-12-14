@@ -5,6 +5,7 @@ export const row = style({
   display: "flex",
   alignItems: "center",
   justifyContent: "space-between",
+  flexWrap: "wrap",
   gap: "10px 16px",
 });
 
@@ -82,12 +83,19 @@ export const banner = style({
   alignItems: "center",
   justifyContent: "space-between",
   gap: 6,
+  minHeight: "var(--control-height)",
   minWidth: 0,
-  maxWidth: 250,
-  padding: "0 0 0 10px",
+  width: "100%",
+  maxWidth: "100%",
+  padding: "0 10px",
   borderRadius: theme.radius.small,
   border: `1px solid ${theme.border.subtle}`,
   background: theme.surface.panel,
+  selectors: {
+    "&:has(button + button)": {
+      paddingRight: 0,
+    },
+  },
 });
 
 export const bannerAction = style({
@@ -106,6 +114,11 @@ export const bannerAction = style({
   cursor: "pointer",
   ":hover": {
     color: theme.accent.text,
+  },
+  ":disabled": {
+    opacity: 0.5,
+    cursor: "not-allowed",
+    color: theme.text.primary,
   },
   ":focus-visible": {
     outline: `2px solid ${theme.accent.base}`,

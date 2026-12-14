@@ -52,6 +52,8 @@ export const agentPanel = style({
   padding: "12px 12px 12px",
   borderBottom: `1px solid ${theme.border.subtle}`,
   display: "grid",
+  gridTemplateColumns: "minmax(0, 1fr)",
+  minWidth: 0,
   gap: 5,
   flexShrink: 0,
 });
@@ -66,6 +68,7 @@ export const agentPanelHead = style({
   fontWeight: 600,
   letterSpacing: "0.02em",
   color: theme.text.muted,
+  whiteSpace: "nowrap",
 });
 
 export const agentPanelActions = style({
@@ -77,6 +80,7 @@ export const agentPanelActions = style({
 export const agentRow = style({
   display: "flex",
   alignItems: "center",
+  minWidth: 0,
   gap: 8,
   padding: "1px 8px",
   borderRadius: theme.radius.small,
@@ -92,7 +96,7 @@ export const agentRow = style({
 export const agentFilterBtn = style({
   display: "flex",
   alignItems: "center",
-  gap: 7,
+  gap: 6,
   flex: 1,
   minWidth: 0,
   height: "var(--control-height)",
@@ -104,6 +108,7 @@ export const agentFilterBtn = style({
   fontSize: 12.5,
   fontWeight: 500,
   textAlign: "left",
+  whiteSpace: "nowrap",
   cursor: "pointer",
   selectors: {
     "&:focus-visible": {
@@ -114,6 +119,13 @@ export const agentFilterBtn = style({
   },
 });
 
+globalStyle(`${agentFilterBtn} > span:first-of-type`, {
+  minWidth: 0,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+});
+
 export const agentLogo = style({
   flexShrink: 0,
   borderRadius: 4,
@@ -121,9 +133,24 @@ export const agentLogo = style({
 
 export const agentCount = style({
   marginInlineStart: "auto",
+  flexShrink: 0,
+  whiteSpace: "nowrap",
   fontSize: 11,
   fontVariantNumeric: "tabular-nums",
   color: theme.text.muted,
+});
+
+export const agentCountFull = style({
+  "@media": {
+    "(max-width: 1040px)": { display: "none" },
+  },
+});
+
+export const agentCountCompact = style({
+  display: "none",
+  "@media": {
+    "(max-width: 1040px)": { display: "inline" },
+  },
 });
 
 export const sidebarTabs = style({
@@ -233,6 +260,8 @@ export const mainPath = style({
 
 export const mainSearch = style({
   width: 196,
+  flex: "1 1 150px",
+  minWidth: 0,
   maxWidth: "100%",
   "@media": {
     [windowWidth.compact]: { width: 156 },
@@ -254,10 +283,14 @@ export const mainScroll = style({
   flex: 1,
   minHeight: 0,
   overflowY: "auto",
-  padding: "0 0 16px",
+  padding: "14px 20px 20px",
   display: "flex",
   flexDirection: "column",
+  gap: 12,
   scrollbarWidth: "thin",
+  "@media": {
+    [windowWidth.compact]: { padding: "12px 16px 16px" },
+  },
 });
 
 export const optionsScroll = style({
@@ -280,20 +313,21 @@ export const notice = style({
   justifyContent: "space-between",
   flexWrap: "wrap",
   gap: 8,
-  padding: "8px 12px",
-  margin: "12px 20px 0",
+  padding: "9px 12px",
+  margin: 0,
   fontSize: 12,
   color: theme.warning.text,
   background: theme.warning.surface,
-  borderRadius: theme.radius.small,
-  "@media": {
-    [windowWidth.compact]: { margin: "10px 16px 0" },
-  },
+  borderRadius: 8,
 });
 
 export const listCard = style({
   flexShrink: 0,
   background: theme.surface.panel,
+  border: `1px solid ${theme.border.subtle}`,
+  borderRadius: 10,
+  boxShadow: "var(--shadow-card)",
+  overflow: "hidden",
 });
 
 export const sectionPills = style({
@@ -434,14 +468,15 @@ export const itemRow = style({
   display: "flex",
   alignItems: "center",
   gap: 8,
-  padding: "9px 20px",
+  padding: "10px 14px",
   borderBottom: `1px solid ${theme.border.subtle}`,
   transition: "background-color 100ms ease",
   selectors: {
+    "&:last-child": { borderBottom: 0 },
     "&:hover, &:focus-within": { background: theme.surface.subtle },
   },
   "@media": {
-    [windowWidth.compact]: { padding: "9px 16px" },
+    [windowWidth.compact]: { padding: "9px 12px" },
   },
 });
 
@@ -656,12 +691,31 @@ export const readOnlyItem = style({
 
 export const scopeShell = style({ background: theme.surface.panel });
 export const syncNav = style({
-  padding: "8px 16px",
-  display: "flex", justifyContent: "center", gap: 8, flexWrap: "wrap",
+  padding: "14px 20px 10px",
+  display: "flex",
+  justifyContent: "center",
+  gap: 4,
+  flexWrap: "wrap",
   borderBottom: `1px solid ${theme.border.subtle}`,
+  background: theme.surface.canvas,
+  flexShrink: 0,
 });
 
-globalStyle(`${syncNav} button`, { width: "auto", paddingInline: 12, fontSize: 13 });
+globalStyle(`${syncNav} button`, {
+  width: "auto",
+  minHeight: 30,
+  paddingInline: 12,
+  fontSize: 12.5,
+  borderRadius: 7,
+  border: "1px solid transparent",
+});
+globalStyle(`${syncNav} button[data-active="true"]`, {
+  background: theme.surface.subtle,
+  borderColor: theme.border.subtle,
+  color: theme.text.primary,
+  fontWeight: 600,
+  boxShadow: "var(--shadow-card)",
+});
 
 export const reviewNote = style({
   margin: 0,

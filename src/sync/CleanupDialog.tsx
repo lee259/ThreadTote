@@ -1,7 +1,8 @@
-import { Button, Checkbox, CloseButton, Group, Loader, Progress, Stack, Text, TextInput } from "@mantine/core";
+import { Button, Checkbox, CloseButton, Group, Progress, Stack, Text, TextInput } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import { DesktopModal } from "../shared/DesktopModal";
+import { ScanStatus } from "../shared/ScanStatus";
 import { formatSize } from "../shared/format";
 import { IconSearch } from "../shared/icons";
 import { desktop } from "../tauri/native";
@@ -83,17 +84,14 @@ export function CleanupDialog({ storage, destination, disabled, onClose }: {
     closeOnClickOutside={false} closeOnEscape={!writing && !undoing && !query}
     onKeyDown={event => {
       if (event.key !== "Escape" || event.nativeEvent.isComposing || busy) return;
-      if (undoing) setUndoing(false);
+      if (undoing) { event.preventDefault(); event.stopPropagation(); setUndoing(false); }
       else if (query) { event.preventDefault(); event.stopPropagation(); clearSearch(); }
     }}>
     <Stack gap="sm">
-      {busy ? <><Group role="status" gap={8}>
-        <Loader size={15} />
-        <Text size="sm">{t(busy === "preview" ? "Verifying Git copies…" : busy === "apply" ? "Rechecking and removing duplicates…" : busy === "migrate" ? "Writing shared objects…" : "Restoring copies…")}</Text>
-      </Group>
-        {progress && <Stack gap={4}>
+      {busy ? <><ScanStatus immediate label={t(busy === "preview" ? "Verifying Git copies…" : busy === "apply" ? "Rechecking and removing duplicates…" : busy === "migrate" ? "Writing shared objects…" : "Restoring copies…")} />
+        {progress && progress[1] > 0 && <Stack gap={4}>
           <Text size="xs">{t(storage ? "Checked {0} of {1} files" : "Verified {0} of {1} groups", progress[0], progress[1])}</Text>
-          <Progress size="xs" aria-label={title} value={100 * progress[0] / progress[1]} />
+          <Progress size="xs" aria-label={title} value={Math.min(100, (100 * progress[0]) / progress[1])} />
         </Stack>}
       </> : error ? <Text size="sm" role="alert" className={styles.error}>{errorText(error)}</Text>
         : undoing && undo ? <Text size="sm">{t(storage ? "Restore the previous storage layout for {0} files in a new commit?" : "Restore {0} copies in a new Git commit? Local files will stay unchanged.", undo.count)}</Text>

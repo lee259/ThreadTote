@@ -5,10 +5,10 @@ export const workbench = style({
   flex: 1,
   minHeight: 0,
   display: "grid",
-  gridTemplateColumns: "260px minmax(0, 1fr)",
+  gridTemplateColumns: "236px minmax(0, 1fr)",
   overflow: "hidden",
   "@media": {
-    [windowWidth.narrow]: { gridTemplateColumns: "228px minmax(0, 1fr)" },
+    [windowWidth.narrow]: { gridTemplateColumns: "196px minmax(0, 1fr)" },
   },
 });
 
@@ -23,8 +23,9 @@ export const singlePane = style({
 export const sidebar = style({
   display: "flex",
   flexDirection: "column",
+  minWidth: 0,
   minHeight: 0,
-  background: "var(--bg-sidebar)",
+  background: theme.surface.subtle,
   borderRight: `1px solid ${theme.border.subtle}`,
   overflow: "hidden",
 });
@@ -119,13 +120,13 @@ export const main = style({
 
 export const mainHeader = style({
   flexShrink: 0,
-  padding: "14px 20px 12px",
+  padding: "18px 26px 14px",
   borderBottom: `1px solid ${theme.border.subtle}`,
-  background: theme.surface.panel,
+  background: theme.surface.canvas,
   display: "grid",
   gap: 10,
   "@media": {
-    [windowWidth.compact]: { padding: "12px 16px" },
+    [windowWidth.compact]: { padding: "14px 16px" },
   },
 });
 
@@ -144,10 +145,10 @@ export const mainTitleGroup = style({
 
 export const mainTitle = style({
   margin: 0,
-  fontSize: 20,
+  fontSize: 21,
   overflowWrap: "anywhere",
   fontWeight: 650,
-  letterSpacing: "-0.02em",
+  letterSpacing: "-0.025em",
   color: theme.text.primary,
 });
 
@@ -156,21 +157,26 @@ export const mainHeaderActions = style({
   alignItems: "center",
   gap: 8,
   flexWrap: "wrap",
-  flexShrink: 0,
+  minWidth: 0,
+  maxWidth: "100%",
 });
 
 export const route = style({
-  display: "grid",
-  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+  display: "flex",
+  alignItems: "center",
+  flexWrap: "wrap",
   margin: 0,
-  padding: "6px 9px",
-  gap: 12,
+  padding: "6px 12px",
+  gap: "6px 20px",
   border: `1px solid ${theme.border.subtle}`,
-  borderRadius: theme.radius.small,
-  background: theme.surface.canvas,
+  borderRadius: 8,
+  background: theme.surface.subtle,
 });
 
 export const routeItem = style({
+  display: "inline-flex",
+  alignItems: "baseline",
+  gap: 8,
   minWidth: 0,
   color: theme.text.muted,
   fontSize: 12,
@@ -179,9 +185,11 @@ export const routeItem = style({
 export const routeValue = style({
   margin: 0,
   color: theme.text.primary,
+  fontWeight: 500,
   whiteSpace: "nowrap",
   textOverflow: "ellipsis",
   overflow: "hidden",
+  maxWidth: "100%",
 });
 
 export const scanStatus = style({
@@ -204,11 +212,32 @@ globalStyle(`${importPane} > ${main}, ${singlePane} > ${main}`, {
 globalStyle(`${importPane}[data-review="true"] > ${main}`, { maxWidth: 960 });
 globalStyle(`${importPane} ${mainHeader}`, { borderBottom: 0, paddingBottom: 0 });
 export const importTools = style({
-  display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
-  width: "100%", maxWidth: 708, marginInline: "auto", padding: "0 20px 8px",
+  display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px 12px",
+  width: "100%", maxWidth: 708, marginInline: "auto", padding: "0 20px 10px",
   "@media": { [windowWidth.compact]: { paddingInline: 16 } },
 });
 globalStyle(`${importPane}[data-review="true"] ${importTools}`, { maxWidth: 960 });
-export const importModes = style({ display: "flex", alignItems: "center", gap: 4 });
-globalStyle(`${importModes} ${navButton}`, { width: "auto", fontSize: 13, paddingInline: 12 });
-globalStyle(`${importModes} ${navButton}[data-active="true"]`, { cursor: "default" });
+export const importModes = style({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 2,
+  padding: 2,
+  borderRadius: 8,
+  background: theme.surface.subtle,
+  border: `1px solid ${theme.border.subtle}`,
+});
+globalStyle(`${importModes} ${navButton}`, {
+  width: "auto",
+  minHeight: 28,
+  fontSize: 12.5,
+  paddingInline: 12,
+  borderRadius: 6,
+  border: "1px solid transparent",
+});
+globalStyle(`${importModes} ${navButton}[data-active="true"]`, {
+  cursor: "default",
+  background: theme.surface.panel,
+  borderColor: theme.border.subtle,
+  color: theme.text.primary,
+  boxShadow: "var(--shadow-card)",
+});

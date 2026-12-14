@@ -22,7 +22,7 @@ function ProjectInfo({ project }: { project: SyncProject }) {
   const { t } = useLanguage();
   return <Stack gap={2}>
     <Group gap={8}>
-      <Text size="sm" fw={600}>{pathName(project.source)} · {t("{0} sessions", project.sessions)}</Text>
+      <Text size="sm" fw={600}>{pathName(project.source)} · {project.sessions === 1 ? t("1 session") : t("{0} sessions", project.sessions)}</Text>
       <span className={`${pill({ tone: "neutral" })} ${styles.branch}`}><IconGitBranch size={12} /><span className={styles.branchName} title={project.branch || undefined}>{project.branch || t("Detached HEAD")}</span></span>
       <code className={styles.commit} title={project.head}>{project.head.slice(0, 12)}</code>
     </Group>
@@ -233,7 +233,7 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
     const peerSessions = group.peers.reduce((count, peer) => count + peer.sessions, 0);
     const pinned = !!root && group.local && pins.has(root);
     return <div key={group.id} data-workspace-id={group.id} data-child={nested || undefined} ref={open ? activeRow : undefined} className={styles.group}>
-      <div className={styles.row}>
+      <div className={styles.row} data-open={open || undefined}>
       <button type="button" data-project={group.root ? projectName : undefined} className={styles.toggle} aria-expanded={open}
         onClick={() => { browser.forgetAnchor(); setExpanded(open ? undefined : group.id); setDiscoveryError(""); }}>
         <Chevron size={14} />{nested ? <IconGitBranch size={17} /> : <Icon size={17} />}
@@ -261,22 +261,24 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
           } catch { setError(t("Could not save pinned projects.")); }
         }}><IconPin size={14} /></ActionIcon>}
       </div>
-      {open && <Stack gap={10} className={styles.detail}>
-        <Group gap={8} justify="space-between">
-          <Text size="sm">{summary || (peerSessions ? t("{0} linked sessions", peerSessions) : changes ? t("{0} files", changes) : t("No pending changes"))}</Text>
+      {open && <Stack gap={12} className={styles.detail}>
+        <div className={styles.detailToolbar}>
+          <span className={styles.summaryBadge}>{summary || (peerSessions ? t("{0} linked sessions", peerSessions) : changes ? t("{0} files", changes) : t("No pending changes"))}</span>
           <Group gap={8}>
             {group.keys.size > 0 && <Button variant="default" onClick={() => onOpen({
               agent: "all", direction: "all", group: { title: projectName, keys: group.keys },
             })}>{t("View pending files")}</Button>}
             {(!group.root || group.local) && <Button variant="subtle" onClick={() => onBrowse(group)}>{t("Browse local files")}</Button>}
           </Group>
-        </Group>
-        {group.root && <Group gap={8}>
-          <Text size="xs" fw={600}>{reason}</Text>
-          <code className={styles.source}>{group.root}</code>
+        </div>
+        {group.root && <div className={styles.pathBox}>
+          <div className={styles.pathBoxMain}>
+            <span className={styles.pathLabel}>{reason}</span>
+            <code className={styles.source}>{group.root}</code>
+          </div>
           <CopyAction compact value={group.root} label={t("Copy path")} />
-        </Group>}
-        {group.local && <>
+        </div>}
+        {group.local && <div className={styles.notesBox}>
           <Text size="xs" c="dimmed">{!enabled ? t("Repository sharing is off. Sessions still sync.")
             : here && !here.origin ? t("No usable origin. Set an HTTP, HTTPS or SSH origin and sync again, or link a checkout at the same commit.")
             : here?.origin && shared !== true ? t("Sync now to share this repository address and revision. Code changes need separate approval.")
@@ -284,7 +286,7 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
           {loading && !here && <ScanStatus label={t("Finding Git workspaces…")} />}
           {discoveryError && <Text size="xs" c="red" role="alert">{discoveryError}</Text>}
           {listing && !here && !loading && !discoveryError && <Text size="xs" c="dimmed">{t("No local repository details are available. Refresh after opening a session in this project.")}</Text>}
-          {here && <Group gap={8}>
+          {here && <Group gap={8} mt={4}>
             <span className={styles.device}>{t("This device")}</span>
             <IconGitBranch size={14} /><code>{here.branch || t("Detached HEAD")} · {here.head.slice(0, 12)}</code>
             {here.origin && !group.peers.some(peer => peer.origin === here.origin) && <code className={styles.source}>{here.origin}</code>}
@@ -293,10 +295,10 @@ export function SyncProjects({ browser, revision, onChanged, onPull, disabled, s
             <Button variant="default" disabled={blocked || !enabled} onClick={() => preview(here.source, [])}>{t("Preview code changes")}</Button>
           </Group>}
           {!enabled && <Button variant="subtle" onClick={onConfigure}>{t("Sync settings")}</Button>}
-        </>}
+        </div>}
         {group.local && !incoming && <Text size="xs" c="dimmed">{t("Other devices have not been checked yet.")}</Text>}
         {group.local && incoming?.devices.filter(device => !group.peers.some(peer => peer.device === device)).map(device =>
-          <Text size="xs" key={device} c="dimmed">{t("{0} · No confirmed checkout information", device)}</Text>)}
+          <span className={styles.peerRow} key={device}><IconMonitor size={13} />{t("{0} · No confirmed checkout information", device)}</span>)}
         {group.peers.map(peer => {
           const item = matches.get(peer.token) ?? peer;
           return <Stack key={item.token} gap={7} className={styles.project}>

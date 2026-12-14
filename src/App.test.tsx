@@ -1492,11 +1492,11 @@ describe("桌面迁移", () => {
     const user = userEvent.setup();
     render(<DesktopApp />);
     const nav = () => within(screen.getByRole("navigation", { name: "迁移方式" }));
-    const header = document.querySelector(".app-header");
-    expect(header).toBeTruthy();
+    const sidebar = document.querySelector(".app-sidebar");
+    expect(sidebar).toBeTruthy();
     const tabNames = () => {
-      expect(document.querySelectorAll(".app-header")).toHaveLength(1);
-      expect(header?.contains(screen.getByRole("navigation", { name: "迁移方式" }))).toBe(true);
+      expect(document.querySelectorAll(".app-sidebar")).toHaveLength(1);
+      expect(sidebar?.contains(screen.getByRole("navigation", { name: "迁移方式" }))).toBe(true);
       return nav().getAllByRole("button").map(button => button.textContent);
     };
     const moveIn = () => nav().getByRole("button", { name: "导入" });
@@ -3730,5 +3730,17 @@ describe("workbench interaction safeguards", () => {
     expect(field).toHaveProperty("value", "");
     expect(screen.getByRole("checkbox", { name: "keep-skill" })).toHaveProperty("checked", true);
     expect(screen.getByRole("checkbox", { name: "skip-skill" })).toHaveProperty("checked", false);
+  });
+
+  it("executes the Tab-focused option in the command palette on Enter", async () => {
+    const user = userEvent.setup();
+    render(<DesktopApp />);
+    await screen.findByRole("button", { name: "预览迁移包" });
+    await user.keyboard("{Control>}k{/Control}");
+    const list = await screen.findByRole("listbox", { name: "命令列表" });
+    const syncOption = within(list).getAllByRole("option")[0]!;
+    syncOption.focus();
+    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    expect(await screen.findByRole("region", { name: "导入" })).toBeTruthy();
   });
 });

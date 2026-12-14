@@ -185,10 +185,10 @@ export function SyncActivity({ overview, hasConflicts, view, onViewChange, items
           body: previewStyles.modalShellBody,
         }}>
         {opened && <>
-          {view && !showingPreview && <Stack gap={6} mb="xs">
+          {view && !showingPreview && <div className={styles.filterHeader}>
             {cached && <Text size="xs" c="dimmed">{t("Showing the previous device list.")}</Text>}
             <Group gap={8}>
-              <TextInput ref={search} rightSectionPointerEvents="auto" data-autofocus size="xs" type="search" style={{ flex: "1 1 160px" }}
+              <TextInput ref={search} rightSectionPointerEvents="auto" data-autofocus size="xs" type="search" style={{ flex: "1 1 180px" }}
                 leftSection={<IconSearch size={14} />} aria-label={t("Search files or devices")}
                 rightSection={query && <CloseButton size="sm" aria-label={t("Clear search")} onClick={clearQuery} />}
                 placeholder={t("Search files or devices")} value={query}
@@ -201,61 +201,67 @@ export function SyncActivity({ overview, hasConflicts, view, onViewChange, items
                   onViewChange({ group: view.group, direction, agent: event.currentTarget.value as PendingView["agent"] });
                   resetList();
                 }} />
-              <Button variant="subtle" disabled={!filtered} onClick={() => {
+              <Button variant="subtle" color="gray" disabled={!filtered} onClick={() => {
                 onViewChange({ group: view.group, agent: "all", direction: "all" });
                 clearQuery();
               }}>{t("Reset filters")}</Button>
             </Group>
-            <Group gap={4}>
-              {(["all", "incoming", "local"] as const).map(id =>
-                <Button key={id} aria-pressed={direction === id} variant={direction === id ? "light" : "subtle"}
-                  onClick={() => { onViewChange({ group: view.group, agent, direction: id }); resetList(); }}>
-                  {id === "incoming" ? t("{0} incoming", remoteUnknown ? "—" : remote.length) : id === "local" ? t("Local pending {0}", outbound.length - removals.length)
-                    : t("All {0}", remote.length + outbound.length)}
-                </Button>)}
-              {(removals.length > 0 || direction === "removals") && <Button aria-pressed={direction === "removals"}
-                variant={direction === "removals" ? "light" : "subtle"} onClick={() => {
-                  onViewChange({ group: view.group, agent, direction: "removals" }); resetList();
-                }}>{t("Removals {0}", removals.length)}</Button>}
-            </Group>
-            <Group gap={4} aria-label={t("All categories")} role="group">
-              {["all", ...new Set([...CATEGORIES.map(([id]) => id).filter(id => counts.has(id)), ...counts.keys(), ...(category === "all" ? [] : [category])])].map(key =>
-                <Button key={key} variant={category === key ? "light" : "subtle"} aria-pressed={category === key}
-                  onClick={() => { onViewChange({ ...view, category: key }); resetList(); }}>
-                  {key === "all" ? t("All categories") : categoryName(key)} {key === "all" ? sources.length : counts.get(key) ?? 0}
-                </Button>)}
-            </Group>
-          </Stack>}
+            <div className={styles.filterBar}>
+              <div className={styles.segmentGroup} role="group" aria-label={t("Sync status filter")}>
+                {(["all", "incoming", "local"] as const).map(id =>
+                  <button key={id} type="button" className={styles.segmentBtn} aria-pressed={direction === id}
+                    onClick={() => { onViewChange({ group: view.group, agent, direction: id }); resetList(); }}>
+                    {id === "incoming" ? t("{0} incoming", remoteUnknown ? "—" : remote.length) : id === "local" ? t("Local pending {0}", outbound.length - removals.length)
+                      : t("All {0}", remote.length + outbound.length)}
+                  </button>)}
+                {(removals.length > 0 || direction === "removals") && <button type="button" className={styles.segmentBtn}
+                  aria-pressed={direction === "removals"} onClick={() => {
+                    onViewChange({ group: view.group, agent, direction: "removals" }); resetList();
+                  }}>{t("Removals {0}", removals.length)}</button>}
+              </div>
+              <div className={styles.categoryGroup} aria-label={t("All categories")} role="group">
+                {["all", ...new Set([...CATEGORIES.map(([id]) => id).filter(id => counts.has(id)), ...counts.keys(), ...(category === "all" ? [] : [category])])].map(key =>
+                  <button key={key} type="button" className={styles.categoryBtn} aria-pressed={category === key}
+                    onClick={() => { onViewChange({ ...view, category: key }); resetList(); }}>
+                    {key === "all" ? t("All categories") : categoryName(key)} {key === "all" ? sources.length : counts.get(key) ?? 0}
+                  </button>)}
+              </div>
+            </div>
+          </div>}
           <div ref={list} className={styles.pendingList} hidden={showingPreview} tabIndex={-1}>
             {!total && <Text size="sm" ta="center" py="xl" c="dimmed" role="status">{t("No matching content")}</Text>}
-            {visibleIncoming.length > 0 && <Stack gap={0} mb="sm">
-              <Text size="sm" fw={600}>{t("{0} incoming from other devices", visibleIncoming.length)}</Text>
-              {visibleIncoming.slice(0, limit).map(item => (
-                <div key={JSON.stringify([item.device_id, item.agent, item.category, item.relative_path])} className={styles.incomingRow}>
-                  <div className={styles.fileHeading}>
-                    <strong className={styles.filename} title={item.relative_path}>{pathName(item.relative_path)}</strong>
-                    <span>{formatSize(item.bytes)}</span>
+            {visibleIncoming.length > 0 && <>
+              <div className={styles.sectionHeader}>{t("{0} incoming from other devices", visibleIncoming.length)}</div>
+              <div className={styles.listCard}>
+                {visibleIncoming.slice(0, limit).map(item => (
+                  <div key={JSON.stringify([item.device_id, item.agent, item.category, item.relative_path])} className={styles.incomingRow}>
+                    <div className={styles.fileHeading}>
+                      <strong className={styles.filename} title={item.relative_path}>{pathName(item.relative_path)}</strong>
+                      <span>{formatSize(item.bytes)}</span>
+                    </div>
+                    <span className={item.review ? styles.review : undefined}>{item.device_id} · {agentName(item.agent)} · {item.review ? t("Review on sync") : t("Pending download")} · {categoryName(item.category)}</span>
+                    {pathName(item.relative_path) !== item.relative_path && <code className={styles.filePath} title={item.relative_path}>{item.relative_path}</code>}
                   </div>
-                  <span className={item.review ? styles.review : undefined}>{item.device_id} · {agentName(item.agent)} · {item.review ? t("Review on sync") : t("Pending download")} · {categoryName(item.category)}</span>
-                  {pathName(item.relative_path) !== item.relative_path && <code className={styles.filePath} title={item.relative_path}>{item.relative_path}</code>}
-                </div>
-              ))}
-            </Stack>}
-            {visibleLocal.length > 0 && <Text size="sm" fw={600}>{t("{0} local files pending", visibleLocal.length)}
+                ))}
+              </div>
+            </>}
+            {visibleLocal.length > 0 && <div className={styles.sectionHeader}>{t("{0} local files pending", visibleLocal.length)}
               {direction !== "removals" && visibleLocal.some(item => item.status !== "pending_removal") &&
-                ` · ${formatSize(visibleLocal.reduce((total, item) => total + (item.status === "pending_removal" ? 0 : item.bytes), 0))}`}</Text>}
-            {visibleLocal.length > 0 && <SyncPreviewFiles
-              mode="pending"
-              items={visibleLocal.slice(0, limit)}
-              disabled={disabled}
-              describeItem={item => item.category === "sessions"
-                ? sessionDetails.get(`${item.agent}:${item.relative_path}`) ?? {}
-                : {}}
-              onPreview={(item, agent, trigger) => {
-                returnTo.current = { trigger, scrollTop: list.current?.scrollTop ?? 0 };
-                void openItemPreview(item, agent);
-              }}
-            />}
+                ` · ${formatSize(visibleLocal.reduce((total, item) => total + (item.status === "pending_removal" ? 0 : item.bytes), 0))}`}</div>}
+            {visibleLocal.length > 0 && <div className={styles.listCard}>
+              <SyncPreviewFiles
+                mode="pending"
+                items={visibleLocal.slice(0, limit)}
+                disabled={disabled}
+                describeItem={item => item.category === "sessions"
+                  ? sessionDetails.get(`${item.agent}:${item.relative_path}`) ?? {}
+                  : {}}
+                onPreview={(item, agent, trigger) => {
+                  returnTo.current = { trigger, scrollTop: list.current?.scrollTop ?? 0 };
+                  void openItemPreview(item, agent);
+                }}
+              />
+            </div>}
           </div>
           {!showingPreview && total > 0 && <Group className={styles.page} justify="space-between">
             <span role="status">{t("Showing {0} of {1} files", shown, total)}</span>

@@ -4,8 +4,9 @@ import { theme } from "./theme.css";
 
 export const routeRows = style({
   border: `1px solid ${theme.border.subtle}`,
-  borderRadius: theme.radius.medium,
+  borderRadius: "var(--radius-lg)",
   backgroundColor: theme.surface.panel,
+  boxShadow: "var(--shadow-card)",
   overflow: "hidden",
   transition: "border-color 120ms ease, background-color 120ms ease",
   selectors: {
@@ -75,13 +76,13 @@ export const routeActions = style({
 });
 
 export const dropArea = style({
-  display: "grid", alignContent: "center", justifyItems: "center", gap: 12, width: "100%", textAlign: "center",
-  font: "inherit", color: "inherit", background: theme.surface.canvas, cursor: "pointer",
-  minHeight: "clamp(160px, 32vh, 300px)", padding: 24,
-  border: `1px dashed ${theme.border.strong}`, borderRadius: theme.radius.medium,
+  display: "grid", alignContent: "center", justifyItems: "center", gap: 14, width: "100%", textAlign: "center",
+  font: "inherit", color: "inherit", background: theme.surface.subtle, cursor: "pointer",
+  minHeight: "clamp(176px, 34vh, 300px)", padding: 28,
+  border: `1.5px dashed ${theme.border.strong}`, borderRadius: "var(--radius-lg)",
   transition: "border-color 120ms ease, background-color 120ms ease",
   selectors: {
-    "&:hover:not(:disabled)": { borderColor: theme.accent.base, background: theme.surface.subtle },
+    "&:hover:not(:disabled)": { borderColor: theme.accent.base, background: theme.accent.surface },
     "&:focus-visible": { outline: `2px solid ${theme.accent.base}`, outlineOffset: 2 },
     "&:disabled": { opacity: 0.6, cursor: "not-allowed" },
     '&[data-dragging="true"]': { borderColor: theme.accent.base, background: theme.accent.surface },

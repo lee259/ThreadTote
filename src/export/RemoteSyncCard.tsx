@@ -60,6 +60,12 @@ export function RemoteSyncCard({
   }
 
   const address = config.transport.kind === "git" ? config.transport.repo_url : config.transport.path;
+  const subtitleText = lastReport && !syncing
+    ? (lastReport.pushed_added + lastReport.pushed_updated > 0
+      ? t("Synced +{0} ~{1} to remote.", lastReport.pushed_added, lastReport.pushed_updated)
+      : t("Already up to date on remote."))
+      + (lastReport.recording_error ? ` · ${lastReport.recording_error.split("\n").map(errorText).join(" ")}` : "")
+    : address;
   return (
     <section className={previewStyles.remoteCard} aria-label={t("Remote sync")}>
       <div className={previewStyles.remoteCardRow}>
@@ -71,13 +77,8 @@ export function RemoteSyncCard({
               <span className={pill({ tone: "success" })}>{t("Auto-sync active")}</span>
             )}
           </div>
-          <span className={`${previewStyles.remoteCardSubtitle} ${lastReport && !syncing ? "" : "mono"}`} title={address}>
-            {lastReport && !syncing
-              ? (lastReport.pushed_added + lastReport.pushed_updated > 0
-                ? t("Synced +{0} ~{1} to remote.", lastReport.pushed_added, lastReport.pushed_updated)
-                : t("Already up to date on remote."))
-                + (lastReport.recording_error ? ` · ${lastReport.recording_error.split("\n").map(errorText).join(" ")}` : "")
-              : address}
+          <span className={`${previewStyles.remoteCardSubtitle} ${lastReport && !syncing ? "" : "mono"}`} title={subtitleText}>
+            {subtitleText}
           </span>
         </div>
 

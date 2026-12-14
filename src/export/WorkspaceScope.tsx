@@ -88,6 +88,7 @@ export interface WorkspaceSyncMode {
   destinationLabel: string;
   destinationWebUrl?: string | null;
   backgroundEnabled: boolean;
+  backgroundSaving?: boolean;
   activity: ReactNode;
   statusFilter: "all" | "pending" | "synced";
   onStatusFilterChange: (next: "all" | "pending" | "synced") => void;
@@ -507,8 +508,14 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                       const detail = syncMode && files != null ? t("{0} local files in sync scope", files)
                         : t("{0} sessions · {1} workspaces · {2} other items", sessions ?? 0, scope.projects.length,
                           Math.max(0, scope.count - (sessions ?? 0) - scope.projects.length));
-                      return <span className={styles.agentCount} title={detail}>
-                        {scope.inventory && sessions != null ? t("{0} sessions", sessions) : "—"}
+                      const fullCount = scope.inventory && sessions != null
+                        ? (sessions === 1 ? t("1 session") : t("{0} sessions", sessions))
+                        : "—";
+                      return <span className={styles.agentCount} title={detail} aria-label={fullCount}>
+                        <span className={styles.agentCountFull}>{fullCount}</span>
+                        <span className={styles.agentCountCompact} aria-hidden="true">
+                          {scope.inventory && sessions != null ? sessions : "—"}
+                        </span>
                       </span>;
                     })()}
                   </button>
@@ -833,7 +840,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
               {!syncMode && excludedVisibleAgents.length > 0 && (
                 <div className={styles.notice} role="status">
                   <span>{t("{0} is excluded from the bundle. Include it to select its items.", excludedVisibleAgents.map(agentName).join(" · "))}</span>
-                  <div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     {excludedVisibleAgents.map(agent => (
                       <Button key={agent} variant="subtle" disabled={disabled} onClick={() => onToggleAgent(agent)}>
                         {t("Include {0}", agentName(agent))}
@@ -930,7 +937,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                   size="xs"
                   label={t("Background sync")}
                   checked={syncMode.backgroundEnabled}
-                  disabled={disabled}
+                  disabled={disabled || syncMode.backgroundSaving}
                   onChange={e => syncMode.onToggleBackground(e.currentTarget.checked)}
                 />}
                 <SyncActions mode={syncMode} disabled={disabled} />
@@ -943,8 +950,12 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
               <Button variant="subtle" onClick={onCancelTask}>{t("Cancel")}</Button>
             ) : (
               <>
-                {!canExport && !needsKey && bundleCount === 0 && !scanning && (
-                  <span className={stage.metadata} role="status">{t("Select at least one item to create a bundle.")}</span>
+                {!canExport && !needsKey && !scanning && (
+                  <span className={stage.metadata} role="status">
+                    {bundleCount === 0
+                      ? t("Select at least one item to create a bundle.")
+                      : t("Rescan or exclude agents with scan errors before previewing.")}
+                  </span>
                 )}
                 <Button variant="subtle" color={needsKey ? "orange" : "gray"} disabled={disabled}
                   leftSection={encrypted ? <IconLock size={13} /> : undefined} onClick={openOptions}>

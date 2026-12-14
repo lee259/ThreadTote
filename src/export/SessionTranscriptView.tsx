@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, CloseButton, Text, TextInput } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
 import {
@@ -117,6 +117,7 @@ export function SessionTranscriptView({
   const { language, t } = useLanguage();
   const [expandAllSteps, setExpandAllSteps] = useState(false);
   const [query, setQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setExpandAllSteps(false);
@@ -159,9 +160,21 @@ export function SessionTranscriptView({
   );
 
   return (
-    <>
+    <div
+      style={{ display: "contents" }}
+      data-mantine-stop-propagation={query ? "true" : undefined}
+      onKeyDown={event => {
+        if (!event.nativeEvent.isComposing && event.key === "Escape" && query) {
+          event.preventDefault();
+          event.stopPropagation();
+          setQuery("");
+          searchInputRef.current?.focus();
+        }
+      }}
+    >
       <div className={styles.contentToolbar}>
         <TextInput
+          ref={searchInputRef}
           data-list-search
           data-mantine-stop-propagation={query ? "true" : undefined}
           size="xs"
@@ -170,21 +183,18 @@ export function SessionTranscriptView({
           placeholder={t("Filter messages…")}
           aria-label={t("Filter messages…")}
           leftSection={<IconSearch size={13} />}
+          rightSectionPointerEvents="auto"
           rightSection={query ? (
             <CloseButton
               size="xs"
               aria-label={t("Clear filter")}
-              onClick={() => setQuery("")}
+              onClick={() => {
+                setQuery("");
+                searchInputRef.current?.focus();
+              }}
             />
           ) : undefined}
           onChange={event => setQuery(event.currentTarget.value)}
-          onKeyDown={event => {
-            if (!event.nativeEvent.isComposing && event.key === "Escape" && query) {
-              event.preventDefault();
-              event.stopPropagation();
-              setQuery("");
-            }
-          }}
         />
         <div className={styles.footerGroup}>
           {trimmedQuery && (
@@ -276,6 +286,6 @@ export function SessionTranscriptView({
       {!result.messages?.length && result.truncated && (
         <span className={styles.noticeText}>{t("Showing the start of the message.")}</span>
       )}
-    </>
+    </div>
   );
 }

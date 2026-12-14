@@ -239,12 +239,12 @@ export function HooksTab({ ref, disabled, onStateChange }: { ref?: Ref<DraftHand
 
       <DesktopModal opened={!!removing} title={t("Delete hook?")} size="sm"
         closeButtonProps={{ "aria-label": t("Close"), disabled: busy }}
-        closeOnClickOutside={false} closeOnEscape={!busy} onClose={() => { if (!busy) setRemoving(undefined); }}>
+        closeOnClickOutside={false} closeOnEscape={!busy} onClose={() => { if (!busy) { setRemoving(undefined); setStatus(undefined); } }}>
         <Stack gap="sm">
           <Text size="sm">{t("Remove {0} from this device?", removing?.id ?? "")}</Text>
           {status?.error && <Text role="alert" size="sm" c="red">{status.text}</Text>}
           <Group justify="flex-end" gap={8}>
-            <Button data-autofocus variant="default" disabled={busy} onClick={() => setRemoving(undefined)}>{t("Cancel")}</Button>
+            <Button data-autofocus variant="default" disabled={busy} onClick={() => { setRemoving(undefined); setStatus(undefined); }}>{t("Cancel")}</Button>
             <Button color="red" loading={busy} onClick={async () => {
               if (removing && await persist(hooks.filter(item => item.id !== removing.id))) setRemoving(undefined);
             }}>{t("Confirm deletion")}</Button>

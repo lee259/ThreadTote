@@ -32,8 +32,9 @@ The [theme contract](src/shared/theme.css.ts) gives typed styles access to that 
 
 ## Window layout and actions
 
-- Keep Sync, Import, and Export as fixed workbench navigation entries. Settings is a separate control in the same bar. Show source agent logos in the migration checklist. Keep incremental sync from a migration bundle and existing restore folders accessible from Import. Show a compact Settings indicator when an update is available or a restart is required. Keep receiving keys reachable from the encrypted restore flow.
-- Give the Settings icon its own fixed-size button when it shares a row with the navigation. At narrow sidebar widths, keep all three mode labels visible and drop their decorative icons as space runs out.
+- Use a calm macOS-native two-pane shell: a compact left sidebar (`216px`, collapsing cleanly down to `720 × 560`) paired with a clean single main canvas. Keep Sync, Export, and Import as fixed primary sidebar navigation entries, with connected source agent summaries (Codex / Claude Code logos and counts) below and a compact device/settings footer pinned at the bottom.
+- Provide a global `Cmd/Ctrl+K` command palette for rapid view switching, rescanning, opening bundles, and jumping to settings without adding extra chrome to the header.
+- Keep incremental sync from a migration bundle and existing restore folders accessible from Import. Show a compact Settings indicator when an update is available or a restart is required. Keep receiving keys reachable from the encrypted restore flow.
 - Open Move out when the local scan finds migratable content. When all supported agents have been checked and the inventory is empty, open Move in. Keep a visible scan error and rescan action when detection fails.
 - Give each stage one primary action. Use secondary controls for choosing files, reviewing details, and revisiting the other direction.
 - The current minimum window is `720 × 560`. Check long paths, English and Chinese labels, scrollable content, and footer actions at that size. Keep the primary action reachable and any blocking reason discoverable. Keep keyboard focus visible as it moves through scrollable regions.

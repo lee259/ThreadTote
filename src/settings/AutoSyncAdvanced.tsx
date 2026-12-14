@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef } from "react";
 import { Button, NativeSelect, NumberInput, SegmentedControl, Switch, TextInput } from "@mantine/core";
+import { useReducedMotion } from "@mantine/hooks";
 import { useLanguage } from "../i18n/i18n";
 import { desktop } from "../tauri/native";
 import type {
@@ -77,6 +78,7 @@ export function AutoSyncAdvanced({
   onInstallClaudeHook,
 }: AutoSyncAdvancedProps) {
   const { t } = useLanguage();
+  const reducedMotion = useReducedMotion();
   const more = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (advanced) more.current?.scrollIntoView?.({ block: "start" });
@@ -92,6 +94,8 @@ export function AutoSyncAdvanced({
             </div>
             <SegmentedControl
               size="xs"
+              aria-label={t("Sync schedule")}
+              transitionDuration={reducedMotion ? 0 : undefined}
               disabled={disabled}
               value={schedule.mode}
               onChange={onScheduleModeChange}

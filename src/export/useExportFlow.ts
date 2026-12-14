@@ -122,6 +122,7 @@ export function useExportFlow({
   const [remoteSyncProgress, setRemoteSyncProgress] = useState<AutoSyncProgress>();
   const previewSeq = useRef(0);
   const remoteRunId = useRef<string | undefined>(undefined);
+  const checkingRemoteConfig = useRef(false);
   const exportHeading = useRef<HTMLHeadingElement>(null);
   const draft = drafts[agent] ?? emptyDraft;
   const inventory = inventories[agent] ?? emptyInventory;
@@ -390,7 +391,6 @@ export function useExportFlow({
         setPhase({ kind: "preview", preview: plan, staleReason: message });
         return;
       }
-      setPhase({ kind: "select" });
       throw error;
     } finally {
       setSaving(false);
@@ -445,7 +445,8 @@ export function useExportFlow({
 
   function syncSelectionToRemote() {
     const selections = currentSyncSelections();
-    if (!selections.length) return;
+    if (!selections.length || remoteRunId.current || checkingRemoteConfig.current) return;
+    checkingRemoteConfig.current = true;
     void desktop.getAutoSyncConfig().then(res => {
       setRemoteConfig(res.config);
       const configured = res.config.transport.kind === "git"
@@ -458,6 +459,8 @@ export function useExportFlow({
       }
     }).catch(() => {
       onConfigureRemote(true);
+    }).finally(() => {
+      checkingRemoteConfig.current = false;
     });
   }
 

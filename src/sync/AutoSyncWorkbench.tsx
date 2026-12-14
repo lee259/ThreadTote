@@ -96,10 +96,22 @@ export function AutoSyncWorkbench({
   useEffect(() => {
     if (outcome?.kind !== "complete") return;
     const r = outcome.report;
-    if (r.recording_error || r.conflicts.length || r.pull_issues?.length) return;
+    if (r.recording_error || r.conflicts.length || r.pull_issues?.length || r.backup_directory) return;
     const timeout = window.setTimeout(() => setOutcome(current => current === outcome ? undefined : current), 4000);
     return () => window.clearTimeout(timeout);
   }, [outcome]);
+  useEffect(() => {
+    if (!active || !previewSnapshot) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.key !== "Escape") return;
+      if (document.querySelector(".mantine-Modal-content[role=dialog], .mantine-Popover-dropdown")) return;
+      event.preventDefault();
+      setPreviewSnapshot(undefined);
+      void refreshSyncStatus();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active, previewSnapshot]);
   const [cancelling, setCancelling] = useState(false);
   const [progress, setProgress] = useState<AutoSyncProgress | null>(null);
   const [liveSyncedKeys, setLiveSyncedKeys] = useState<Set<string>>(() => new Set());
@@ -433,12 +445,14 @@ export function AutoSyncWorkbench({
   async function toggleBackgroundAutoSync(enabled: boolean) {
     if (!config || savingBackground) return;
     setSavingBackground(true);
+    snapshotRequest.current += 1;
     try {
       const saved = await desktop.saveAutoSyncConfig({
         ...config,
         enabled,
         keep_running_in_background: enabled ? true : config.keep_running_in_background,
       });
+      snapshotRequest.current += 1;
       setConfig(saved.config);
     } catch (err) {
       onNotify?.(errorText(err instanceof Error ? err.message : String(err)), true);
@@ -621,6 +635,7 @@ export function AutoSyncWorkbench({
     destinationLabel: config ? destinationLabel(config) : "…",
     destinationWebUrl: webUrl,
     backgroundEnabled: Boolean(config?.enabled),
+    backgroundSaving: savingBackground,
     activity: <SyncActivity overview={page === "overview"} hasConflicts={conflicts.length > 0} view={pendingView} onViewChange={setPendingView} incoming={incoming?.items} cached={cached} remoteUnknown={!incoming} items={snapshot ? pendingItems : undefined} excluded={snapshot?.excluded_size ?? 0}
       scopes={agentScopes} disabled={disabled} readPreview={onPreviewItem} />,
     statusFilter,
@@ -669,7 +684,7 @@ export function AutoSyncWorkbench({
         scopeEditor={scopeEditor}
         scopeScroll={scopeScroll}
         onScopeEditorChange={setScopeEditor}
-        disabled={disabled || repairing || savingBackground}
+        disabled={disabled || repairing}
         scanning={scanning}
         canExport={false}
         bundleCount={0}

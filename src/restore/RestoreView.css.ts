@@ -3,7 +3,8 @@ import { theme, windowWidth } from "../shared/theme.css";
 
 export const setupRows = style({
   background: theme.surface.panel,
-  border: `1px solid ${theme.border.subtle}`, borderRadius: theme.radius.medium,
+  border: `1px solid ${theme.border.subtle}`, borderRadius: 10,
+  boxShadow: "var(--shadow-card)",
   overflow: "hidden",
   selectors: { '&[data-dragging="true"]': { borderColor: theme.accent.base } },
 });
@@ -45,7 +46,7 @@ export const verifyPanelHead = style({
 export const verifyPanelActions = style({
   display: "flex",
   alignItems: "center",
-  gap: 6,
+  gap: 8,
   flexWrap: "wrap",
 });
 
@@ -59,7 +60,7 @@ export const cliPathChip = style({
 });
 
 export const verifyGroup = style({
-  borderRadius: theme.radius.small,
+  borderRadius: 10,
   background: theme.surface.subtle,
   overflow: "hidden",
 });

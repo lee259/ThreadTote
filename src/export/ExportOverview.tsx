@@ -3,7 +3,7 @@ import { WorkbenchFooter, WorkbenchRoute } from "../shared/Workbench";
 import { WorkbenchTask } from "../shared/WorkbenchTask";
 import { Button } from "@mantine/core";
 import type { RefObject } from "react";
-import { formatSize } from "../shared/format";
+import { formatSize, pathName } from "../shared/format";
 import { useLanguage } from "../i18n/i18n";
 import * as stageStyles from "../shared/MigrationStage.css";
 import * as workbench from "../shared/Workbench.css";
@@ -35,7 +35,7 @@ export function SavedBundlePanel({
             </div>
             <WorkbenchRoute
               source={{ label: t("Source"), value: t("Local agent files") }}
-              destination={{ label: t("Destination"), value: savedPath, path: true }}
+              destination={{ label: t("Destination"), value: pathName(savedPath), path: true }}
             />
           </header>
           <div className={stageStyles.body}>
@@ -44,6 +44,7 @@ export function SavedBundlePanel({
               <div className={stageStyles.content}>
                 <p className={stageStyles.metadata}>{t("Take this file to the other computer and open it in ThreadTote.")}</p>
                 <div className={styles.savedPathRow}>
+                  <code className="mono" style={{ overflowWrap: "anywhere", userSelect: "text", flex: "1 1 240px", fontSize: 12 }}>{savedPath}</code>
                   <CopyAction value={savedPath} label={t("Copy path")} />
                 </div>
               </div>

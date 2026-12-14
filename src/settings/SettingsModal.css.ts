@@ -41,7 +41,7 @@ export const sidebar = style({
   flexShrink: 0,
   display: "flex",
   flexDirection: "column",
-  background: theme.surface.canvas,
+  background: "var(--bg-sidebar)",
   borderRight: `1px solid ${theme.border.subtle}`,
   padding: "14px 10px",
   gap: 14,
@@ -141,9 +141,10 @@ export const groupTitle = style({
 export const card = style({
   display: "flex",
   flexDirection: "column",
-  borderRadius: theme.radius.medium,
+  borderRadius: 10,
   border: `1px solid ${theme.border.subtle}`,
   background: theme.surface.panel,
+  boxShadow: "var(--shadow-card)",
   overflow: "hidden",
 });
 
@@ -153,10 +154,11 @@ globalStyle(`${card} > * + *`, {
 
 export const settingRow = style({
   display: "flex",
+  flexWrap: "wrap",
   "@media": { [windowWidth.compact]: { gap: 8 } },
   alignItems: "center",
   justifyContent: "space-between",
-  gap: 16,
+  gap: "10px 16px",
   padding: "13px 16px",
 });
 
@@ -269,6 +271,7 @@ export const fieldGrid = style({
 
 export const inlineField = style({
   display: "flex",
+  flexWrap: "wrap",
   alignItems: "flex-end",
   gap: 8,
 });

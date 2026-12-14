@@ -87,7 +87,7 @@ export function BatchRestore({ review, disabled, onClose }: {
       {error && <Text role="alert" size="sm" c="red">{error}</Text>}
       {busy && <Progress aria-label={t("Restore projects")} size="xs" value={100 * progress / choices.length} />}
       <Group justify="space-between" gap={8}>
-        <Text size="xs" role="status">{busy ? t("Restoring project {0} of {1}…", progress + 1, choices.length)
+        <Text size="xs" role="status">{busy ? t("Restoring project {0} of {1}…", Math.min(progress + 1, choices.length), choices.length)
           : !finished && (!available.length ? t("Review these projects individually in the overview.")
             : !choices.length ? t("Choose at least one project.") : t("Link {0} · Clone {1}", links, choices.length - links))}</Text>
         <Group gap={8}>

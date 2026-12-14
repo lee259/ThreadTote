@@ -1,4 +1,5 @@
 import { currentLanguage, translate, type Translate } from "../i18n/i18n";
+import { createBrowserPreviewDesktop } from "./browserPreview";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -29,7 +30,7 @@ function pickExportPath(recipient?: string) {
   });
 }
 
-export const desktop: Desktop = {
+const nativeDesktop: Desktop = {
   inventory: agent => invoke<Inventory>("inventory", { agent }),
   onBundleOpened: notify => listen("bundle-opened", notify),
   onBundleDrag: notify => getCurrentWebview().onDragDropEvent(({ payload }) => {
@@ -130,3 +131,9 @@ export const desktop: Desktop = {
     handler(event.payload);
   }),
 };
+
+const isTauriRuntime = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export const desktop: Desktop = import.meta.env.DEV && !isTauriRuntime
+  ? createBrowserPreviewDesktop(nativeDesktop)
+  : nativeDesktop;

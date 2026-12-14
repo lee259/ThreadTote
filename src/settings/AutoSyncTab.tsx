@@ -6,6 +6,7 @@ import { ScanStatus } from "../shared/ScanStatus";
 import { GitSyncHelp } from "../sync/GitSyncHelp";
 import { RemoteSyncProgress } from "../sync/RemoteSyncProgress";
 import { Button, Checkbox, SegmentedControl, Switch, TextInput } from "@mantine/core";
+import { useReducedMotion } from "@mantine/hooks";
 import type { DraftHandle, DraftState } from "./SettingsView";
 import { type Ref, useLayoutEffect, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
@@ -41,6 +42,7 @@ export function AutoSyncTab({ ref, disabled, onStateChange, hookDraftOpen, onCon
   const [savedConfig, setSavedConfig] = useState<AutoSyncConfig>();
   const [storage, setStorage] = useState<"duplicates" | "storage" | "history">();
   const storageOpener = useRef<HTMLButtonElement | null>(null);
+  const reducedMotion = useReducedMotion();
   const [enableBackground, setEnableBackground] = useState(false);
   const [testing, setTesting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -455,6 +457,8 @@ export function AutoSyncTab({ ref, disabled, onStateChange, hookDraftOpen, onCon
             </div>
             <SegmentedControl
               size="xs"
+              aria-label={t("Sync location")}
+              transitionDuration={reducedMotion ? 0 : undefined}
               disabled={controlsDisabled}
               value={transportKind}
               onChange={setTransportKind}
@@ -597,13 +601,12 @@ export function AutoSyncTab({ ref, disabled, onStateChange, hookDraftOpen, onCon
               }} />
           </div>
         </div>
-        {savedConfig?.transport.kind === "git" && transportKind === "git" && !!savedConfig.transport.repo_url.trim() && (
+        {savedConfig?.transport.kind === "git" && !!savedConfig.transport.repo_url.trim() && (
           <div className={styles.card}>
             <div className={styles.settingRow}>
               <div className={styles.settingCopy}>
                 <span className={styles.label}>{t("Git storage")}</span>
-                {onPushSelection && hookDraftOpen && <span className={styles.desc}>{t("Finish editing the hook before pushing files.")}</span>}
-        {dirty && !busy && <span className={styles.desc}>{t("Save changes before managing storage.")}</span>}
+                {dirty && !busy && <span className={styles.desc}>{t("Save changes before managing storage.")}</span>}
               </div>
               <div className={styles.actionRow}>
                 <Button variant="default" disabled={controlsDisabled || dirty} onClick={event => {
@@ -705,6 +708,12 @@ export function AutoSyncTab({ ref, disabled, onStateChange, hookDraftOpen, onCon
       </>}
       <div className={styles.syncActions} aria-busy={busy}>
         {busy && !syncProgress && !testing && <ScanStatus label={t("Applying settings…")} />}
+        {onPushSelection && hookDraftOpen && !busy && (
+          <span className={styles.desc}>{t("Finish editing the hook before pushing files.")}</span>
+        )}
+        {!hasDestination && (onPushSelection || config.enabled) && !busy && (
+          <span className={styles.desc}>{t("Enter a repository URL or choose a folder to test the connection.")}</span>
+        )}
         {dirty && !busy && <span className={styles.desc}>{t("Unsaved changes")}</span>}
         {busy && syncProgress && <RemoteSyncProgress progress={syncProgress} cancelling={cancelling} />}
         {status && (

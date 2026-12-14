@@ -74,7 +74,7 @@ export function GitSyncHelp({ raw = "", repo, repairable = false }: {
           <Text size="sm">{t("Check which account your SSH key identifies. That account needs access to this repository. Add only the public key to the account.")}</Text>
           {path && <CommandLine value="ssh -T git@github.com" />}
           <Text size="sm">{t("Alternatively, paste the HTTPS clone URL into Auto-sync settings, test the connection and save.")}</Text>
-          {path && <Code style={{ overflowWrap: "anywhere" }}>{`https://github.com/${path}`}</Code>}
+          {path && <CommandLine value={`https://github.com/${path}`} />}
         </>}
         {(issue === "cache" || repairable) && <>
           <Text size="sm">{t("Test the connection first. In Sync, choose Repair and sync. ThreadTote verifies the new cache before backing up the old one. Keep the backup until you confirm your files arrived.")}</Text>

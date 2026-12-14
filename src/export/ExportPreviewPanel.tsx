@@ -20,6 +20,7 @@ import {
   IconSync,
 } from "../shared/icons";
 import type { Agent, AutoSyncConfig, AutoSyncProgress, AutoSyncReport, ExportPreview } from "../tauri/protocol";
+import { checkoutKey } from "../sync/projectGroups";
 import { RemoteSyncCard } from "./RemoteSyncCard";
 import { isValidRecipient } from "./selection";
 import {
@@ -108,10 +109,9 @@ export function ExportPreviewPanel({
   const remoteSyncDone = Boolean(lastRemoteSyncReport && !syncingRemote);
   const agentProgressMap = remoteSyncProgress?.agent_progress;
 
-  const totalWorkspaces = visibleProviders.reduce(
-    (sum, provider) => sum + getWorkspaces(provider).length,
-    0,
-  );
+  const totalWorkspaces = new Set(
+    visibleProviders.flatMap(provider => getWorkspaces(provider).map(ws => checkoutKey(ws.source))),
+  ).size;
   const totalAttention = visibleProviders.reduce((sum, provider) => {
     const archiveOnly = provider.session_plan?.filter(item => item.status === "archive_only").length ?? 0;
     const uncommitted = getWorkspaces(provider).reduce((wsSum, ws) => wsSum + ws.changes.length, 0);

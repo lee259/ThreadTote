@@ -89,12 +89,12 @@ export function UpdateControls({ disabled, unsaved, work, update }: {
         <h2 id="settings-updates" className={styles.title}>{t("Updates")}</h2>
         {message && <p className={offer ? styles.availableMessage : styles.message} role="status">{message}</p>}
         {unsaved && (offer || state.phase === "restart_required") && <p className={styles.message}>{t("Save or discard your edits before installing or restarting.")}</p>}
-        {offer && disabled && !unsaved && <p className={styles.message}>{t("Update available after the current task finishes.")}</p>}
+        {(offer || state.phase === "restart_required") && disabled && !unsaved && <p className={styles.message}>{t("Update available after the current task finishes.")}</p>}
         {error && <p className={styles.error} role="alert">{errorText(error)}
           {networkError && <>{" "}<a href="https://github.com/lee259/ThreadTote/releases/latest"
             onClick={event => {
               event.preventDefault();
-              void desktop.openExternalUrl(event.currentTarget.href);
+              void Promise.resolve(desktop.openExternalUrl(event.currentTarget.href)).catch(() => {});
             }}>{t("Download manually")}</a></>}
         </p>}
       </div>

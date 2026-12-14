@@ -7,7 +7,7 @@ import { WorkspaceScope } from "./WorkspaceScope";
 import { ExportPreviewPanel } from "./ExportPreviewPanel";
 import { useLanguage } from "../i18n/i18n";
 import { Checkbox, TextInput } from "@mantine/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ItemPreviewModal, type PreviewItem } from "./ItemPreviewModal";
 import { isValidRecipient } from "./selection";
 import type { Agent, ItemPreview } from "../tauri/protocol";
@@ -76,6 +76,7 @@ export function ExportView({
   onRestore: (bundlePath?: string) => void;
 }) {
   const { t } = useLanguage();
+  const loadMoreSeq = useRef(0);
   const [itemPreview, setItemPreview] = useState<{
     item: PreviewItem;
     agent?: Agent;
@@ -89,6 +90,7 @@ export function ExportView({
   }, [exportHeading, exportPreview, savedPath]);
 
   async function openItemPreview(item: PreviewItem, source?: Agent) {
+    loadMoreSeq.current += 1;
     setItemPreview({ item, agent: source });
     try {
       const result = await onPreviewItem(item.category, item.path, source);
@@ -102,13 +104,16 @@ export function ExportView({
   async function loadMoreItemPreview(nextLimit: number) {
     const active = itemPreview;
     if (!active || active.loadingMore) return;
-    setItemPreview(current => current?.item === active.item ? { ...current, loadingMore: true } : current);
+    const seq = ++loadMoreSeq.current;
+    setItemPreview(current => current?.item === active.item ? { ...current, error: undefined, loadingMore: true } : current);
     try {
       const result = await onPreviewItem(active.item.category, active.item.path, active.agent, nextLimit);
+      if (loadMoreSeq.current !== seq) return;
       setItemPreview(current => current?.item === active.item
         ? { item: active.item, agent: active.agent, result, loadingMore: false }
         : current);
     } catch (error) {
+      if (loadMoreSeq.current !== seq) return;
       const message = error instanceof Error ? error.message : String(error);
       setItemPreview(current => current?.item === active.item
         ? { ...current, error: message, loadingMore: false }

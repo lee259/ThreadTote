@@ -12,7 +12,7 @@ export function BundleTotals({ shared = 0, filtered, bundleCount, bundleWorkspac
   return (
     <div className={styles.bundleTotals} aria-live="polite" aria-atomic="true">
       <span>{t(filtered ? "Bundle total: {0} selected" : "{0} selected", bundleCount)}
-        {bundleWorkspaceCount > 0 && ` · ${t("{0} Git workspaces", bundleWorkspaceCount)}`}
+        {bundleWorkspaceCount > 0 && ` · ${bundleWorkspaceCount === 1 ? t("1 Git workspace") : t("{0} Git workspaces", bundleWorkspaceCount)}`}
         {shared > 0 && ` · ${t("{0} shared by both apps", shared)}`}
       </span>
       {sourceBytes !== undefined

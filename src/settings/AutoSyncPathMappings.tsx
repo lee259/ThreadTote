@@ -51,7 +51,7 @@ export function AutoSyncPathMappings({ disabled, mappings, onChange }: AutoSyncP
                 value={row.local_prefix}
                 onChange={event => updateRow(index, "local_prefix", event.currentTarget.value)}
               />
-              <div className={styles.actionRow}>
+              <div className={styles.actionRow} style={{ gridColumn: "1 / -1" }}>
                 <Button
                   variant="subtle"
                   color="red"

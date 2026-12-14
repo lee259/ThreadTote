@@ -118,7 +118,7 @@ export function RestoreView({
   return (
     <section className="view-shell" aria-label={t("Restore bundle")}>
       <div className={workbench.importPane} data-review={Boolean(report || restoreOperation)}>
-        {!restorePreview && <ImportTools disabled={disabled} onSwitch={onOpenSync} onOpenFolder={onOpenRestoreFolder} />}
+        {!restorePreview && !restoreOperation && <ImportTools disabled={disabled} onSwitch={onOpenSync} onOpenFolder={onOpenRestoreFolder} />}
         <div className={workbench.main}>
           <header className={workbench.mainHeader} data-tauri-drag-region>
             <div className={workbench.mainHeaderTop} data-tauri-drag-region>
@@ -149,7 +149,7 @@ export function RestoreView({
             </div>
             {(report || restoreOperation) && <aside aria-label={t("Restore folder")}>
               <WorkbenchRoute
-                source={{ label: t("Migration bundle"), value: pathName(paths.bundle), path: true }}
+                source={{ label: t("Migration bundle"), value: paths.bundle ? pathName(paths.bundle) : t("Existing restore folder"), path: Boolean(paths.bundle) }}
                 destination={{ label: t("Restore folder"), value: report?.destination ?? paths.destination, path: true }}
               />
             </aside>}
@@ -253,7 +253,7 @@ export function RestoreView({
                   {restored.skills_need_link?.length ? (
                     <div className={inlineNote({ tone: "warning" })}>
                       <IconAlertTriangle size={15} />
-                      <span>{t("Skills that need links: {0}", restored.skills_need_link.join("、"))}</span>
+                      <span>{t("Skills that need links: {0}", restored.skills_need_link.join(", "))}</span>
                     </div>
                   ) : null}
 
@@ -328,7 +328,7 @@ export function RestoreView({
                             <p className="view-subtitle item-preview-path">{restored.project_directory}</p>
                           )}
                           {restored.continue_command && (
-                            <p className="view-subtitle">{t("Run the copied command in {0}.", restored.command_shell === "powershell" ? " PowerShell " : t("Terminal"))}</p>
+                            <p className="view-subtitle">{t("Run the copied command in {0}.", restored.command_shell === "powershell" ? "PowerShell" : t("Terminal"))}</p>
                           )}
                         </div>
                         <div className={styles.verifyPanelActions}>
@@ -351,7 +351,7 @@ export function RestoreView({
       </div>
       {(!restored || needsVerification) && (
         <WorkbenchFooter>
-              {restorePreview
+              {restorePreview || restoreOperation
                 ? <Button variant="subtle" disabled={disabled} onClick={onReset}>{t("Edit restore settings")}</Button>
                 : <span className={stage.metadata}>{needsVerification
                   ? t("Verify the restored sessions to get resume commands.")
@@ -360,7 +360,7 @@ export function RestoreView({
                       : !paths.destination ? t("Choose a restore folder to preview.")
                         : t("Restore writes to a separate folder and keeps the bundle intact.")}</span>}
               <div className={workbench.footerActions}>
-                {restorePreview ? (
+                {restorePreview || restoreOperation ? (
                   <>
                     <Button variant="subtle" leftSection={<IconRefresh size={14} />} disabled={disabled} onClick={onPreview}>{t("Refresh preview")}</Button>
                     <Button disabled={disabled} onClick={onConfirm}>{t("Confirm restore")}</Button>

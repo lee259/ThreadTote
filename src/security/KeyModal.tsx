@@ -12,6 +12,7 @@ export interface KeyModalProps {
   generatedRecipient: string;
   identityPath: string;
   disabled: boolean;
+  generating?: boolean;
   onGenerate: () => void;
 }
 
@@ -22,6 +23,7 @@ export function KeyModal({
   generatedRecipient,
   identityPath,
   disabled,
+  generating,
   onGenerate,
 }: KeyModalProps) {
   const { t } = useLanguage();
@@ -47,9 +49,10 @@ export function KeyModal({
           <Button
             variant="default"
             leftSection={<IconKey size={15} />}
+            loading={generating}
             disabled={disabled}
             onClick={onGenerate}
-          >{t("Generate receiving keys")}</Button>
+          >{generating ? t("Generating receiving keys…") : t("Generate receiving keys")}</Button>
         </Group>
 
         {error && <Text role="alert" className={styles.error}>{error}</Text>}
@@ -62,16 +65,16 @@ export function KeyModal({
               </div>
             )}
 
-            <TextInput
-              label={t("Recipient’s public key")}
-              readOnly
-              value={generatedRecipient}
-              classNames={{ input: "mono" }}
-              rightSectionWidth={88}
-              rightSection={
-                <CopyAction value={generatedRecipient} label={t("Copy")} />
-              }
-            />
+            <Group gap={8} align="flex-end" wrap="nowrap">
+              <TextInput
+                style={{ flex: 1, minWidth: 0 }}
+                label={t("Recipient’s public key")}
+                readOnly
+                value={generatedRecipient}
+                classNames={{ input: "mono" }}
+              />
+              <CopyAction value={generatedRecipient} label={t("Copy")} variant="default" />
+            </Group>
           </Stack>
         )}
       </Stack>
