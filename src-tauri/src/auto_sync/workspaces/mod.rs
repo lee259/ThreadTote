@@ -634,7 +634,6 @@ pub enum Request {
         search: Option<PathBuf>,
     },
     /// Read only repositories tied to local sessions, without a remote check.
-    #[cfg_attr(feature = "cli", command(skip))]
     Local,
     /// Preview tracked modifications and explicitly selected untracked paths.
     Preview {

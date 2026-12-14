@@ -44,5 +44,11 @@ jobs:
         run: pnpm build
       - name: Run frontend unit and UI tests
         run: pnpm test
+      - name: Verify CLI and desktop capability parity
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli --bin threadtote parity::interface_parity -- --exact | tee "$RUNNER_TEMP/parity.log"
+          grep -F 'test parity::interface_parity ... ok' "$RUNNER_TEMP/parity.log"
       - name: Test the Rust core and CLI interoperability
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features cli

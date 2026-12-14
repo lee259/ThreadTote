@@ -29,6 +29,7 @@ pub struct PreviewOptions {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "cli", derive(Clone, clap::ValueEnum))]
 pub enum PreviewCategory {
     Sessions,
     Artifacts,

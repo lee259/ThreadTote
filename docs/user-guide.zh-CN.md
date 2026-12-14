@@ -51,13 +51,13 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-桌面端和独立 CLI 可从 [v0.4.30 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.30) 下载，两者可以互读迁移包。
+桌面端和独立 CLI 可从 [v0.4.31 发行版](https://github.com/lee259/ThreadTote/releases/tag/v0.4.31) 下载，两者可以互读迁移包。
 
-- **macOS 桌面端**下载 `ThreadTote-0.4.30-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
-- **Windows 桌面端**运行 `ThreadTote-0.4.30-windows-x64-setup.exe`，安装到当前用户。
-- **macOS CLI** 下载 `threadtote-0.4.30-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
-- **Windows CLI** 下载 `threadtote-0.4.30-windows-x64.zip`，解压出 `threadtote.exe` 并加入 `PATH` 后运行 `threadtote --version`。
-- **Linux CLI** 下载 `threadtote-0.4.30-linux-x64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
+- **macOS 桌面端**下载 `ThreadTote-0.4.31-macos-arm64.dmg`，打开后将 ThreadTote 拖入「应用程序」。
+- **Windows 桌面端**运行 `ThreadTote-0.4.31-windows-x64-setup.exe`，安装到当前用户。
+- **macOS CLI** 下载 `threadtote-0.4.31-macos-arm64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
+- **Windows CLI** 下载 `threadtote-0.4.31-windows-x64.zip`，解压出 `threadtote.exe` 并加入 `PATH` 后运行 `threadtote --version`。
+- **Linux CLI** 下载 `threadtote-0.4.31-linux-x64.tar.gz`，解压后运行 `./threadtote --version`，或把 `threadtote` 移到 `PATH` 中使用。
 
 下载安装包无需 Node.js 或 Rust。迁移 Git 项目时需要本机 Git。续接会话时，请在新设备安装对应的 Agent。Release 同时提供 `SHA256SUMS`，可用 `shasum -a 256` 计算下载文件的摘要，与清单核对。
 
@@ -332,6 +332,28 @@ threadtote auto-sync workspace clone DEVICE TOKEN /local/projects/new --changes
 threadtote auto-sync run --pull-only
 ```
 
+### CLI 预览和维护
+
+用 `threadtote auto-sync overview` 查看待接收文件、项目匹配、本机改动和缓存状态。查看本机项目可用 `auto-sync workspace local`，无需连接同步位置。下表命令均接在 `threadtote auto-sync` 后。
+
+| 操作 | 预览 | 核对后执行 |
+| --- | --- | --- |
+| 全部保留本机 | `resolve-all --keep-local` | 原命令追加 `--apply PLAN_ID`，已删除的文件留待单独处理 |
+| 全部采用远端 | `resolve-all --use-remote` | 核对替换和恢复数量后追加 `--apply PLAN_ID` |
+| 批量关联或克隆项目 | `restore-projects FOLDER` | 每选一个项目追加一次 `--apply ROW_ID` |
+| 清理重复副本 | `cleanup preview` | `cleanup apply PLAN_ID` |
+| 升级 Git 存储 | `cleanup preview-storage` | `cleanup migrate PLAN_ID` |
+| Git 仓库瘦身 | `compact prepare` | `compact apply PLAN_ID` 会改写整个同步分支的历史 |
+| 修复损坏的默认缓存 | `repair-cache` | `repair-cache --apply`，原目录保留为备份 |
+
+**单项冲突**。例如运行 `threadtote auto-sync resolve --device laptop --agent codex --category guidance --path AGENTS.md --preview`。输出的 JSON 可能包含敏感内容。核对后将 `--preview` 换成 `--use-remote --review-hash HASH` 或 `--keep-local --review-hash HASH`，其中 HASH 用返回的 `review_hash` 替换。省略该参数会使用最新的待处理记录。传入它还能防止另一次同步更新记录后误用之前的选择。两端都会重新校验目标路径及双方版本。旧记录缺少校验信息或版本有变化时先重新同步。替换后请保存 `backup_path`。
+
+**批量操作**。使用同一处理方式预览返回的 `plan`。同一目标有多个远端版本时请单独选择。批量恢复使用 `rows[].row_id`，HTTP 地址请在可信网络下核对。未提交改动仍需单独用 `workspace clone --changes` 恢复。部分成功时检查 `failed`（退出码 3），重新预览并只选择失败项。完成后可用 `run --pull-only` 更新会话路径。
+
+**撤销**。瘦身前暂停所有设备的同步。预览会下载完整分支并验证本机备份，请保护好备份并预留两份仓库的空间。下一次提交前，瘦身可用返回的 `compacted` 执行 `compact restore REVISION`。去重和存储升级使用 `undo.revision` 执行 `cleanup undo REVISION`。
+
+**其他命令**。使用 `threadtote preview-item CATEGORY PATH` 预览清单内容，`threadtote bundle-encrypted BUNDLE` 检查加密状态，`threadtote restore-report DEST` 读取恢复报告。`threadtote auto-sync configure FILE` 使用 `auto-sync status` 中的 `config` JSON 对象替换同步配置。`threadtote hooks save FILE` 使用包含 `hooks` 数组的 JSON 对象替换规则，仅使用可信文件并核对其中的命令。
+
 ## 更新 ThreadTote
 
 - **桌面端**启动时会自动检查更新，也可以在「设置 → 通用 → 软件更新」中手动检查。应用会复用 30 分钟内查到的版本信息。网络异常时可重试，或点击「手动下载」打开发行页。发现新版后点「更新」，ThreadTote 会下载、验签、安装并重启。如果已安装的旧版仍通过 DMG 更新，先用 DMG 手动装一次支持应用内更新的版本。
@@ -345,6 +367,7 @@ threadtote auto-sync run --pull-only
 
 ### CI 与发布
 
+- 新的通用功能要在同一批改动中同时提供 CLI 和桌面端入口，更新 `src-tauri/src/bin/threadtote/parity.rs` 中的功能对应表，并用模拟数据验证共享 Rust 逻辑。Verify 会检查命令注册、关键参数和共享操作。平台专属功能需在对应表中注明例外原因。
 - 分支推送和 PR 运行 Verify，覆盖格式、前端构建、单测和 Rust CLI 集成测试。纯文档改动跳过此流程，同一分支或 PR 的新检查会取消旧检查。
 - 手动运行 Release，保持 `publish` 关闭，可进行完整的跨平台打包和安装验证。验证产物可从该次运行下载，不创建发行版。
 - 推送版本标签或手动运行 Release 并开启 `publish`，会对同一提交执行检查、构建、安装验证和发布。发布直接使用已验证的构建产物。正式发布后验证 Windows 应用内升级，也可手动运行该检查。

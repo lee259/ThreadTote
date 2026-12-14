@@ -7,6 +7,8 @@ use threadtote_desktop::handoff;
 use threadtote_desktop::hooks::{self, HookContext, HookEvent};
 use threadtote_desktop::migration::{self, Roots, Selection};
 use threadtote_desktop::update;
+#[path = "threadtote/sync_actions.rs"]
+mod sync_actions;
 #[path = "threadtote/tui.rs"]
 mod tui;
 
@@ -46,6 +48,18 @@ enum Action {
     Tui,
     /// List items available for export without writing files.
     Inventory,
+    /// Preview an inventory item. Output may contain private data.
+    PreviewItem {
+        #[arg(value_enum)]
+        category: migration::PreviewCategory,
+        path: String,
+        #[arg(long)]
+        limit: Option<usize>,
+    },
+    /// Check whether a migration bundle is encrypted.
+    BundleEncrypted { bundle: PathBuf },
+    /// Read the saved report for a restore directory.
+    RestoreReport { dest: PathBuf },
     /// List local plugin, MCP, and hook dependencies without secrets.
     Dependencies {
         #[arg(long = "project")]
@@ -171,6 +185,8 @@ enum Action {
 
 #[derive(Subcommand)]
 enum HooksCommand {
+    /// Replace hook rules with a trusted, reviewed JSON configuration.
+    Save { file: PathBuf },
     /// List configured lifecycle hooks and the config file path.
     List,
     /// Create a starter hooks.toml configuration file if it does not exist.
@@ -186,6 +202,44 @@ enum HooksCommand {
 
 #[derive(Subcommand)]
 enum AutoSyncCommand {
+    /// Replace sync settings from a JSON configuration without starting a transfer.
+    Configure { file: PathBuf },
+    /// Read local changes, incoming files and project matches without applying them.
+    Overview,
+    /// Preview verified duplicates or a CAS storage upgrade, apply or undo.
+    Cleanup {
+        #[command(subcommand)]
+        command: auto_sync::dedup::Request,
+    },
+    /// Back up, compact or restore the Git sync branch history.
+    Compact {
+        #[command(subcommand)]
+        command: auto_sync::compact::Request,
+    },
+    /// Check the default Git cache. Pass --apply to back it up and rebuild it.
+    RepairCache {
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Review unlinked projects under FOLDER. Repeat --apply ROW_ID to approve rows.
+    RestoreProjects {
+        folder: PathBuf,
+        #[arg(long, value_name = "ROW_ID")]
+        apply: Vec<String>,
+    },
+    /// Preview a batch decision, then repeat with --apply PLAN_ID.
+    ResolveAll {
+        #[arg(
+            long,
+            conflicts_with = "use_remote",
+            required_unless_present = "use_remote"
+        )]
+        keep_local: bool,
+        #[arg(long)]
+        use_remote: bool,
+        #[arg(long, value_name = "PLAN_ID")]
+        apply: Option<String>,
+    },
     /// Discover, link, clone or share workspace changes.
     Workspace {
         #[command(subcommand)]
@@ -278,8 +332,14 @@ enum AutoSyncCommand {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
-    /// Resolve a pending auto-sync conflict by keeping the local file or applying the remote copy.
+    /// Compare a pending conflict or choose a verified version.
     Resolve {
+        /// Print changed lines. Output may contain private file contents.
+        #[arg(long, conflicts_with_all=["keep_local","use_remote"])]
+        preview: bool,
+        /// Require the exact conflict version returned by --preview or history.
+        #[arg(long)]
+        review_hash: Option<String>,
         #[arg(long)]
         device: String,
         #[arg(long, value_enum, ignore_case = true)]
@@ -385,6 +445,11 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
     };
     match action {
         Action::Tui => unreachable!("The terminal action is handled before JSON commands"),
+        Action::PreviewItem { category, path, limit } => migration::preview_item_with_options(
+            roots()?, cli.agent, category, &path, migration::PreviewOptions { limit },
+        ),
+        Action::BundleEncrypted { bundle } => Ok(json!({ "encrypted": migration::bundle_encrypted(bundle)? })),
+        Action::RestoreReport { dest } => migration::load_restore_report(&dest),
         Action::Inventory => migration::inventory_for(roots()?, cli.agent),
         Action::Dependencies { projects } => {
             migration::dependency_inventory_for(roots()?, cli.agent, projects)
@@ -523,6 +588,15 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
         Action::Hooks { command } => {
             let cfg_path = hooks::config_path(&home_dir()?);
             match command {
+                HooksCommand::Save { file } => {
+                    let input: Value = serde_json::from_slice(&std::fs::read(file)?)?;
+                    if !input["hooks"].is_array() {
+                        return Err("Expected a JSON object containing a hooks array.".into());
+                    }
+                    let config: hooks::HooksConfig = serde_json::from_value(input)?;
+                    hooks::save_config(&cfg_path, &config)?;
+                    Ok(json!({ "config_path": cfg_path, "count": config.hooks.len() }))
+                }
                 HooksCommand::List => {
                     let config = hooks::load_config(&cfg_path)?;
                     Ok(json!({ "config_path": cfg_path, "hooks": config.hooks }))
@@ -544,9 +618,29 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
         Action::AutoSync { command } => {
             let home = home_dir()?;
             match command {
-                AutoSyncCommand::Workspace {command} => {
-                    Ok(auto_sync::workspaces::execute(&home,&roots()?,&auto_sync::load_config(&home)?,command)?)
+                AutoSyncCommand::Configure { file } => {
+                    let config: AutoSyncConfig = serde_json::from_slice(&std::fs::read(file)?)?;
+                    auto_sync::save_config(&home, &config)?;
+                    Ok(json!({ "config_path": auto_sync::config_path(&home) }))
                 }
+                AutoSyncCommand::Overview => sync_actions::overview(&home, roots()?),
+                AutoSyncCommand::Cleanup { command } => Ok(auto_sync::dedup::execute_with_progress(
+                    &home, &auto_sync::load_config(&home)?, command, |_, _| {},
+                )?),
+                AutoSyncCommand::Compact { command } => Ok(serde_json::to_value(
+                    auto_sync::compact::execute(&home, &auto_sync::load_config(&home)?, command,
+                        &std::sync::atomic::AtomicBool::new(false), |_| {})?,
+                )?),
+                AutoSyncCommand::RepairCache { apply } => sync_actions::repair(&home, apply),
+                AutoSyncCommand::RestoreProjects { folder, apply } => {
+                    sync_actions::restore_projects(&home, roots()?, folder, apply)
+                }
+                AutoSyncCommand::ResolveAll { use_remote, apply, .. } => {
+                    sync_actions::resolve_all(&home, roots()?, use_remote, apply)
+                }
+                AutoSyncCommand::Workspace { command } => Ok(auto_sync::workspaces::execute(
+                    &home, &roots()?, &auto_sync::load_config(&home)?, command,
+                )?),
                 AutoSyncCommand::Status { files } => {
                     let config = auto_sync::load_config(&home)?;
                     let mut report = json!({
@@ -697,33 +791,13 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
                     }))
                 }
                 AutoSyncCommand::Resolve {
-                    device,
-                    agent,
-                    category,
-                    path,
-                    keep_local,
-                    use_remote,
+                    device, agent, category, path, keep_local, use_remote, preview, review_hash,
                 } => {
-                    if !keep_local && !use_remote {
-                        return Err("Specify either --keep-local or --use-remote.".into());
+                    if !preview && !keep_local && !use_remote {
+                        return Err("Specify --preview, --keep-local or --use-remote.".into());
                     }
-                    let resolution = if use_remote {
-                        auto_sync::ConflictResolution::UseRemote
-                    } else {
-                        auto_sync::ConflictResolution::KeepLocal
-                    };
-                    let config = auto_sync::load_config(&home)?;
-                    let result = auto_sync::resolve_conflict(
-                        &home,
-                        roots()?,
-                        &config,
-                        &device,
-                        agent,
-                        &category,
-                        &path,
-                        resolution,
-                    )?;
-                    Ok(serde_json::to_value(result)?)
+                    let item = auto_sync::pending_conflict(&home, &device, agent, &category, &path)?;
+                    sync_actions::resolve(&home, roots()?, item, preview, use_remote, review_hash)
                 }
                 AutoSyncCommand::Scheduler { action } => match action.to_ascii_lowercase().as_str()
                 {
@@ -787,3 +861,7 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "threadtote/parity.rs"]
+mod parity;

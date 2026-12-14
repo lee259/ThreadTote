@@ -533,6 +533,10 @@ fn cli_exports_a_bundle_the_desktop_backend_can_restore() -> migration::Result<(
         fixture.ok(&["inventory"])["skills"],
         json!(["leave", "take"])
     );
+    assert_eq!(
+        fixture.ok(&["preview-item", "skills", "take"])["kind"],
+        "text"
+    );
     let empty = fixture.cli(&["export"]);
     assert_eq!(empty.status.code(), Some(1));
     assert!(empty.stdout.is_empty());
@@ -624,6 +628,10 @@ fn cli_can_restore_a_bundle_from_the_desktop_backend() -> migration::Result<()> 
     assert!(migration::bundle_encrypted(
         fixture.home.join("by-desktop.age")
     )?);
+    assert_eq!(
+        fixture.ok(&["bundle-encrypted", "by-desktop.age"])["encrypted"],
+        true
+    );
     let missing_key = fixture.cli(&["restore", "by-desktop.age", "--dest", "by-cli"]);
     assert_eq!(missing_key.status.code(), Some(1));
     assert!(
@@ -671,6 +679,10 @@ fn cli_can_restore_a_bundle_from_the_desktop_backend() -> migration::Result<()> 
     apply.extend(["--apply", approved_plan]);
     fixture.ok(&apply);
     assert_eq!(fixture.cli(&apply).status.code(), Some(1));
+    assert_eq!(
+        fixture.ok(&["restore-report", "by-cli"])["destination"],
+        json!(dest.canonicalize()?)
+    );
     assert_restored(&dest)
 }
 
@@ -3006,6 +3018,46 @@ fn workspace_cli_clones_reviewed_origin_then_restores_selected_changes() -> migr
     assert_eq!(item["origin"], "git@example.invalid:org/demo.git");
     assert_eq!(item["branch"], "work");
     assert!(item["matched"].is_null());
+    let batch_receiver = Fixture::new()?;
+    run(
+        &batch_receiver,
+        &[
+            "init",
+            "--repo",
+            store.to_str().unwrap(),
+            "--device",
+            "batch",
+        ],
+    )?;
+    let folder = batch_receiver.home.join("projects");
+    fs::create_dir(&folder)?;
+    let parent = folder.to_str().unwrap();
+    let plan = run(&batch_receiver, &["restore-projects", parent])?;
+    let row = &plan["rows"][0];
+    assert_eq!(row["link"], false);
+    assert_eq!(row["project"]["origin"], item["origin"]);
+    assert!(!folder.join("demo").exists());
+    batch_receiver.refuse_sync(&["restore-projects", parent, "--apply", "invalid"]);
+    assert!(!folder.join("demo").exists());
+    let restored = run(
+        &batch_receiver,
+        &[
+            "restore-projects",
+            parent,
+            "--apply",
+            row["row_id"].as_str().unwrap(),
+        ],
+    )?;
+    assert_eq!(restored["failed"], json!([]));
+    assert_eq!(
+        fs::read_to_string(folder.join("demo/tracked"))?,
+        "initial\n"
+    );
+    assert!(!folder.join("demo/extra").exists());
+    assert_eq!(
+        run(&batch_receiver, &["restore-projects", parent])?["rows"],
+        json!([])
+    );
     let dest = b.home.join("restored");
     run(
         &b,
@@ -3023,5 +3075,313 @@ fn workspace_cli_clones_reviewed_origin_then_restores_selected_changes() -> migr
     run(&b, &["run", "--pull-only"])?;
     let received: Value = serde_json::from_slice(&fs::read(b.codex.join(session))?)?;
     assert_eq!(received["payload"]["cwd"], json!(dest));
+    Ok(())
+}
+
+impl Fixture {
+    fn sync_json(&self, args: &[&str]) -> Value {
+        let out = self.sync_cli().args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+    fn refuse_sync(&self, args: &[&str]) {
+        let out = self.sync_cli().args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?} {out:?}");
+    }
+    fn share_folder(&self, folder: &Path, device: &str) {
+        self.sync_json(&[
+            "init",
+            "--transport",
+            "folder",
+            "--folder",
+            folder.to_str().unwrap(),
+            "--device",
+            device,
+        ]);
+    }
+}
+
+#[test]
+fn cli_conflict_protection_checks_reviewed_versions_and_batch_decisions() -> migration::Result<()> {
+    let source = Fixture::new()?;
+    let target = Fixture::new()?;
+    let folder = source.home.join("shared");
+    source.share_folder(&folder, "sender");
+    target.share_folder(&folder, "receiver");
+    let local = target.codex.join("AGENTS.md");
+    let remote = source.codex.join("AGENTS.md");
+    for (fixture, version) in [(&source, "remote"), (&target, "local")] {
+        fs::write(
+            fixture.codex.join("AGENTS.md"),
+            format!("unchanged\n{version}\n"),
+        )?;
+        fs::write(
+            fixture.codex.join("config.toml"),
+            format!("model = \"{version}\"\n"),
+        )?;
+    }
+    let one = [
+        "resolve",
+        "--device",
+        "sender",
+        "--agent",
+        "codex",
+        "--category",
+        "guidance",
+        "--path",
+        "AGENTS.md",
+    ];
+    let single = |arg| [one.as_slice(), &[arg]].concat();
+    source.sync_json(&["run", "--push-only"]);
+    target.refuse_sync(&single("--use-remote"));
+    let pull = || target.sync_json(&["run", "--pull-only"]);
+    assert_eq!(pull()["conflicts"].as_array().unwrap().len(), 2);
+    let state = target.home.join("sync-state.json");
+    let original = fs::read(&state)?;
+    let mut legacy: Value = serde_json::from_slice(&original)?;
+    for item in legacy["pending_conflicts"].as_array_mut().unwrap() {
+        item.as_object_mut().unwrap().remove("review_hash");
+    }
+    fs::write(&state, serde_json::to_vec(&legacy)?)?;
+    target.refuse_sync(&single("--use-remote"));
+    target.refuse_sync(&["resolve-all", "--keep-local"]);
+    assert_eq!(fs::read_to_string(&local)?, "unchanged\nlocal\n");
+    fs::write(&state, original)?;
+    let preview = target.sync_json(&single("--preview"));
+    assert_eq!(preview["diff"]["lines"][0]["local"], 2);
+    assert_eq!(preview["diff"]["lines"][1]["text"], "remote");
+    let hash = preview["review_hash"].as_str().unwrap();
+    let reviewed = [one.as_slice(), &["--use-remote", "--review-hash", hash]].concat();
+    let batch = target.sync_json(&["resolve-all", "--use-remote"]);
+    assert_eq!(batch["replace"], 2);
+    let plan = batch["plan"].as_str().unwrap();
+    target.refuse_sync(&["resolve-all", "--keep-local", "--apply", plan]);
+    fs::write(&local, "new local edit")?;
+    target.refuse_sync(&single("--preview"));
+    target.refuse_sync(&single("--keep-local"));
+    target.refuse_sync(&reviewed);
+    target.refuse_sync(&["resolve-all", "--use-remote", "--apply", plan]);
+    assert_eq!(fs::read_to_string(&local)?, "new local edit");
+    pull();
+    target.refuse_sync(&reviewed);
+    target.refuse_sync(&["resolve-all", "--use-remote", "--apply", plan]);
+    fs::write(&remote, "new peer edit")?;
+    source.sync_json(&["run", "--push-only"]);
+    target.refuse_sync(&single("--use-remote"));
+    assert_eq!(fs::read_to_string(&local)?, "new local edit");
+    pull();
+    let fresh = target.sync_json(&["resolve-all", "--use-remote"]);
+    let approved = [
+        "resolve-all",
+        "--use-remote",
+        "--apply",
+        fresh["plan"].as_str().unwrap(),
+    ];
+    let result = target.sync_json(&approved);
+    let saved = Path::new(result["backup_path"].as_str().unwrap());
+    assert_eq!(
+        fs::read_to_string(saved.join("codex/guidance/AGENTS.md"))?,
+        "new local edit"
+    );
+    assert_eq!(fs::read_to_string(&local)?, "new peer edit");
+    assert_eq!(result["remaining_conflicts"], json!([]));
+    target.refuse_sync(&approved);
+    target.refuse_sync(&single("--use-remote"));
+    fs::write(&local, "kept local")?;
+    fs::write(&remote, "later remote")?;
+    source.sync_json(&["run", "--push-only"]);
+    pull();
+    let keep = target.sync_json(&["resolve-all", "--keep-local"]);
+    assert_eq!(keep["items"].as_array().unwrap().len(), 1);
+    target.sync_json(&[
+        "resolve-all",
+        "--keep-local",
+        "--apply",
+        keep["plan"].as_str().unwrap(),
+    ]);
+    assert_eq!(fs::read_to_string(&local)?, "kept local");
+    assert_eq!(
+        target.sync_json(&["history"])["pending_conflicts"],
+        json!([])
+    );
+    Ok(())
+}
+
+#[test]
+fn cli_maintenance_reuses_verified_history_and_preserves_cache_backups() -> migration::Result<()> {
+    let f = Fixture::new()?;
+    let repo = f.home.join("remote.git");
+    assert!(Command::new("git")
+        .args(["init", "--bare", "-q", "-b", "main"])
+        .arg(&repo)
+        .status()?
+        .success());
+    f.sync_json(&[
+        "init",
+        "--repo",
+        repo.to_str().unwrap(),
+        "--device",
+        "sender",
+    ]);
+    for version in ["first", "second"] {
+        fs::write(f.codex.join("AGENTS.md"), version)?;
+        f.sync_json(&["run", "--push-only"]);
+    }
+    let git = |name: &str| {
+        String::from_utf8(
+            Command::new("git")
+                .current_dir(&repo)
+                .args(["rev-parse", name])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+    };
+    let original = git("main");
+    let tree = git("main^{tree}");
+    assert!(!original.trim().is_empty());
+    let preview = f.sync_json(&["cleanup", "preview"]);
+    assert!(preview["rows"].is_array());
+    f.refuse_sync(&["cleanup", "apply", "bad-plan"]);
+    f.sync_json(&["cleanup", "preview-storage"]);
+    f.refuse_sync(&["cleanup", "migrate", "bad-plan"]);
+    f.refuse_sync(&["cleanup", "undo", "bad-revision"]);
+    let plan = f.sync_json(&["compact", "prepare"]);
+    assert!(Path::new(plan["backup"].as_str().unwrap()).is_file());
+    f.refuse_sync(&["compact", "apply", "wrong"]);
+    assert_eq!(git("main"), original);
+    let changed = f.sync_json(&["compact", "apply", plan["plan"].as_str().unwrap()]);
+    assert_eq!(git("main^{tree}"), tree);
+    assert_ne!(git("main"), original);
+    f.sync_json(&["compact", "restore", changed["compacted"].as_str().unwrap()]);
+    assert_eq!(git("main"), original);
+    let cache = f.sync_json(&["repair-cache"]);
+    assert_eq!(cache["can_repair_cache"], false);
+    f.refuse_sync(&["repair-cache", "--apply"]);
+    let path = Path::new(cache["cache"].as_str().unwrap());
+    assert!(path.starts_with(&f.home));
+    fs::rename(path.join(".git"), f.home.join("detached-git"))?;
+    assert_eq!(f.sync_json(&["repair-cache"])["can_repair_cache"], true);
+    let repair = f.sync_json(&["repair-cache", "--apply"]);
+    assert!(Path::new(repair["backup_path"].as_str().unwrap()).is_dir());
+    assert!(path.join(".git").is_dir());
+    Ok(())
+}
+
+#[test]
+fn cli_legacy_cleanup_and_cas_upgrade_both_require_review_and_support_undo() -> migration::Result<()>
+{
+    let a = Fixture::new()?;
+    let b = Fixture::new()?;
+    let repo = a.home.join("legacy");
+    fs::create_dir(&repo)?;
+    for (f, device) in [(&a, "alpha"), (&b, "beta")] {
+        f.share_folder(&repo, device);
+        fs::write(f.codex.join("AGENTS.md"), "shared text\n")?;
+        fs::create_dir_all(f.codex.join("sessions"))?;
+        fs::write(f.codex.join("sessions/rollout-example.jsonl"),
+            json!({"type":"session_meta","payload":{"id":"33333333-3333-4333-8333-333333333333","cwd":f.home.join("project")}}).to_string()+"\n")?;
+        f.sync_json(&["run", "--push-only"]);
+    }
+    git_fixture(
+        &repo,
+        &[
+            &["init", "-q", "-b", "main"],
+            &["add", "devices"],
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "legacy",
+                "--no-gpg-sign",
+            ],
+        ],
+    )?;
+    let bare = a.home.join("remote.git");
+    git_fixture(
+        &repo,
+        &[&["clone", "--bare", "-q", ".", bare.to_str().unwrap()]],
+    )?;
+    a.sync_json(&[
+        "init",
+        "--repo",
+        bare.to_str().unwrap(),
+        "--device",
+        "alpha",
+    ]);
+    let tree = || {
+        Command::new("git")
+            .current_dir(&bare)
+            .args(["rev-parse", "main^{tree}"])
+            .output()
+            .unwrap()
+            .stdout
+    };
+    let old = tree();
+    for (preview, action, count) in [
+        ("preview", "apply", "removed"),
+        ("preview-storage", "migrate", "migrated"),
+    ] {
+        let plan = a.sync_json(&["cleanup", preview]);
+        assert_eq!(tree(), old);
+        let result = a.sync_json(&["cleanup", action, plan["plan"].as_str().unwrap()]);
+        assert!(result[count].as_u64().unwrap() > 0);
+        assert_ne!(tree(), old);
+        a.refuse_sync(&["cleanup", action, plan["plan"].as_str().unwrap()]);
+        a.sync_json(&[
+            "cleanup",
+            "undo",
+            result["undo"]["revision"].as_str().unwrap(),
+        ]);
+        assert_eq!(tree(), old);
+    }
+    Ok(())
+}
+
+#[test]
+fn cli_configuration_and_overview_do_not_run_sync_or_hooks() -> migration::Result<()> {
+    let fixture = Fixture::new()?;
+    let shared = fixture.home.join("shared");
+    fs::create_dir_all(&shared)?;
+    fixture.share_folder(&shared, "test");
+    let mut config = fixture.sync_json(&["status"])["config"].clone();
+    config["share_workspaces"] = json!(true);
+    fs::write(
+        fixture.home.join("settings.json"),
+        serde_json::to_vec(&config)?,
+    )?;
+    fixture.sync_json(&["configure", "settings.json"]);
+    assert_eq!(
+        fixture.sync_json(&["status"])["config"]["share_workspaces"],
+        true
+    );
+    let report = fixture.sync_json(&["overview"]);
+    assert_eq!(report["incoming"]["items"], json!([]));
+    assert_eq!(report["local"]["configured"], true);
+    assert_eq!(
+        fixture.sync_json(&["workspace", "local"])["local"],
+        json!([])
+    );
+    assert!(!shared.join("devices").exists());
+    let hook_file = fixture.home.join("hook.json");
+    let save = || {
+        Command::new(env!("CARGO_BIN_EXE_threadtote"))
+            .env("HOME", &fixture.home)
+            .env("USERPROFILE", &fixture.home)
+            .env("THREADTOTE_HOOKS_CONFIG", fixture.home.join("hooks.toml"))
+            .args(["hooks", "save"])
+            .arg(&hook_file)
+            .output()
+            .unwrap()
+    };
+    fs::write(&hook_file, "{}")?;
+    assert!(!save().status.success());
+    fs::write(&hook_file, r#"{"hooks":[]}"#)?;
+    assert!(save().status.success());
+    assert!(fixture.home.join("hooks.toml").is_file());
     Ok(())
 }

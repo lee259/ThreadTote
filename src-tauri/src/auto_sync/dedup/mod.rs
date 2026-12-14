@@ -15,11 +15,17 @@ const NO_UNDO: &str = "The sync branch changed. Undo is no longer available.";
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
+#[cfg_attr(feature = "cli", derive(clap::Subcommand))]
 pub enum Request {
+    /// Verify and list duplicate copies without removing them.
     Preview,
+    /// Preview a content-addressed storage upgrade.
     PreviewStorage,
+    /// Convert the verified files from the approved storage plan.
     Migrate { plan: String },
+    /// Remove the verified duplicates in the approved plan.
     Apply { plan: String },
+    /// Undo the latest cleanup or upgrade using its undo revision.
     Undo { revision: String },
 }
 

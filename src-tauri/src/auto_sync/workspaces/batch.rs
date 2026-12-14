@@ -189,3 +189,49 @@ pub fn execute(
         }
     }
 }
+
+/// Scripted clients have no open overview. Discover unlinked projects and
+/// build the same folder plan with a single read of the peer indexes.
+pub fn preview_unlinked(
+    home: &Path,
+    roots: &Roots,
+    config: &AutoSyncConfig,
+    folder: &Path,
+) -> Result<Value, String> {
+    if !config.has_destination() {
+        return Err("Configure a sync destination first.".into());
+    }
+    if !folder.is_dir() {
+        return Err("Choose an existing projects folder.".into());
+    }
+    let folder = folder.canonicalize().map_err(|e| e.to_string())?;
+    let state = read_state(&state_path(&config_path(home)))?;
+    let locals = local(home, roots, config)?;
+    let mut selected = BTreeMap::new();
+    let mut summaries = BTreeMap::new();
+    super::super::incoming::visit_peers(home, config, |device, index| {
+        for project in projects(&index, config)? {
+            if matching(home, &index, &project, config, &state, &device, &locals).is_some() {
+                continue;
+            }
+            let key = token(config, &device, &project, &index);
+            summaries.insert(
+                key.clone(),
+                peer_summary(config, &device, &index, &project, None),
+            );
+            selected.insert(key, (device.clone(), project));
+        }
+        Ok(())
+    })?;
+    let tokens: Vec<_> = selected.keys().cloned().collect();
+    let mut report = plan(&folder, &tokens, &selected)?;
+    for (row, key) in report["rows"]
+        .as_array_mut()
+        .ok_or("Invalid workspace plan.")?
+        .iter_mut()
+        .zip(tokens)
+    {
+        row["project"] = summaries.remove(&key).ok_or("Invalid workspace plan.")?;
+    }
+    Ok(report)
+}

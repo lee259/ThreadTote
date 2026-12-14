@@ -626,25 +626,35 @@ pub fn resolve_conflict(
     relative_path: &str,
     resolution: ConflictResolution,
 ) -> Result<ConflictResolveResult, String> {
-    let request = SyncConflict {
-        device_id: remote_device_id.into(),
-        agent,
-        category: category.into(),
-        relative_path: relative_path.into(),
-        reason: String::new(),
-        local_missing: false,
-        review_hash: None,
-    };
-    resolve_selection(
+    let request = pending_conflict(home, remote_device_id, agent, category, relative_path)?;
+    resolve_pending_conflicts(
         home,
         roots,
         config,
         &[request],
-        Some(resolution),
-        false,
+        resolution,
         &AtomicBool::new(false),
-    )?
-    .resolved()
+    )
+}
+
+pub fn pending_conflict(
+    home: &Path,
+    device: &str,
+    agent: Agent,
+    category: &str,
+    path: &str,
+) -> Result<SyncConflict, String> {
+    let mut matches = super::pending_conflicts(home)?.into_iter().filter(|item| {
+        item.device_id == device
+            && item.agent == agent
+            && item.category == category
+            && item.relative_path == path
+    });
+    let item = matches.next().ok_or(STALE_CONFLICT)?;
+    if matches.next().is_some() || item.review_hash.is_none() {
+        return Err(STALE_CONFLICT.into());
+    }
+    Ok(item)
 }
 
 pub fn resolve_pending_conflicts(
@@ -655,16 +665,7 @@ pub fn resolve_pending_conflicts(
     resolution: ConflictResolution,
     cancel: &AtomicBool,
 ) -> Result<ConflictResolveResult, String> {
-    resolve_selection(
-        home,
-        roots,
-        config,
-        selected,
-        Some(resolution),
-        true,
-        cancel,
-    )?
-    .resolved()
+    resolve_selection(home, roots, config, selected, Some(resolution), cancel)?.resolved()
 }
 
 pub fn preview_conflict(
@@ -680,7 +681,6 @@ pub fn preview_conflict(
         config,
         std::slice::from_ref(item),
         None,
-        true,
         cancel,
     )? {
         Outcome::Preview(p) => Ok(p),
@@ -708,7 +708,6 @@ fn resolve_selection(
     config: &AutoSyncConfig,
     selected: &[SyncConflict],
     choice: Option<ConflictResolution>,
-    require_pending: bool,
     cancel: &AtomicBool,
 ) -> Result<Outcome, String> {
     if selected.is_empty() || (choice.is_none() && selected.len() != 1) {
@@ -749,8 +748,9 @@ fn resolve_selection(
     for item in selected {
         let key = logical_key(item.agent, &item.category, &item.relative_path);
         let id = (item.device_id.as_str(), key);
-        if (require_pending
-            && (pending.get(&id).copied() != Some(item) || !config.agents.contains(&item.agent)))
+        if pending.get(&id).copied() != Some(item)
+            || !config.agents.contains(&item.agent)
+            || item.review_hash.is_none()
             || !keys.insert(id)
         {
             return Err(STALE_CONFLICT.into());
@@ -794,11 +794,11 @@ fn resolve_selection(
             )?;
             let dest_path = super::paths::receive_path(dest_path, entry);
             let expected = destination_hash(&dest_path)?;
-            if require_pending
-                && (expected.is_none() != item.local_missing
-                    || item.review_hash.as_ref().is_some_and(|hash| {
-                        *hash != review_hash(&transport, entry, &dest_path, expected.as_deref())
-                    }))
+            if expected.is_none() != item.local_missing
+                || item.review_hash.as_deref()
+                    != Some(
+                        review_hash(&transport, entry, &dest_path, expected.as_deref()).as_str(),
+                    )
             {
                 return Err(STALE_CONFLICT.into());
             }
@@ -817,9 +817,6 @@ fn resolve_selection(
                 if choice.is_none() {
                     return conflicts::compare(&dest_path, expected.as_deref(), &incoming)
                         .map(Outcome::Preview);
-                }
-                if selected.len() > 1 && item.review_hash.is_none() {
-                    return Err(STALE_CONFLICT.into());
                 }
                 if !destinations.insert(dest_path.to_string_lossy().to_lowercase()) {
                     return Err("Multiple devices target the same local file. Choose one version individually.".into());

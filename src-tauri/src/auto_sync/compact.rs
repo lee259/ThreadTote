@@ -17,9 +17,13 @@ const BAD_BACKUP: &str = "The history backup is missing or incomplete. No change
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
+#[cfg_attr(feature = "cli", derive(clap::Subcommand))]
 pub enum Request {
+    /// Download, back up and verify the complete branch without rewriting it.
     Prepare,
+    /// Rewrite the branch using the verified backup and the exact plan ID.
     Apply { plan: String },
+    /// Restore the backup while the branch still points to the compacted revision.
     Restore { revision: String },
 }
 
