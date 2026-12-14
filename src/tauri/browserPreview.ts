@@ -84,7 +84,7 @@ export function createBrowserPreviewDesktop(native: Desktop): Desktop {
     onAutoSyncProgress: noopUnlisten,
     syncMenuLanguage: async () => {},
     takeOpenedBundle: async () => null,
-    checkUpdate: async () => ({ status: "current", current_version: "0.4.34" }),
+    checkUpdate: async () => ({ status: "current", current_version: "0.4.35" }),
     pick: async () => null,
     previewItem: async (_category, name) => ({
       kind: "session",

@@ -91,10 +91,10 @@ function selectExport(findNavigation, timeOrigin, language, theme, exportLabel) 
 async function measureNavigation(findNavigation) {
   await document.fonts.ready;
   const nav = findNavigation();
-  const navRow = nav.closest(".app-navigation");
-  const settings = navRow.querySelector(".migration-settings");
+  const sidebar = nav.closest(".app-sidebar");
+  const settings = sidebar.querySelector(".migration-settings");
   const buttons = [...nav.querySelectorAll("button"), settings];
-  const row = navRow.getBoundingClientRect().toJSON();
+  const row = sidebar.getBoundingClientRect().toJSON();
   const controls = buttons.map(button => {
     const label = button.getAttribute("aria-label") || button.textContent.trim();
     const box = button.getBoundingClientRect().toJSON();
@@ -159,13 +159,14 @@ try {
           const { row, controls, actions, viewport } = await evaluate(measureNavigation, visibleNavigation);
           assert.deepEqual(viewport, [width, height, scale], scenario);
           assert.deepEqual(controls.map(control => control.label), labels, scenario);
-          let right = row.left;
+          let bottom = row.top;
           for (const { label, box, contentFits, hasHitTarget } of controls) {
             const message = `${scenario}: ${label} at ${Math.round(box.x)} with width ${Math.round(box.width)}`;
-            assert.ok(box.width > 0 && box.height > 0 && box.left >= right - 1 && box.right <= row.right + 1,
-              `${message} overlaps another control or exceeds the navigation row`);
+            assert.ok(box.width > 0 && box.height > 0 && box.left >= row.left - 1 && box.right <= row.right + 1
+              && box.top >= bottom - 1 && box.bottom <= row.bottom + 1,
+              `${message} overlaps another control or exceeds the sidebar`);
             assert.ok(contentFits && hasHitTarget, `${message} clips its content or cannot be clicked`);
-            right = box.right;
+            bottom = box.bottom;
           }
           for (const action of actions) {
             assert.equal(action.height, action.footer ? 34 : 30, `${scenario}: inconsistent height for ${action.label}`);
