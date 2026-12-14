@@ -436,7 +436,6 @@ export function App() {
     onPickCodex: () => void pickCodexCli(),
   };
   const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
-  const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
   const modKey = isMac ? "⌘" : "Ctrl+";
   const paletteCommands: PaletteCommand[] = [
     { id: "sync", label: t("Sync"), hint: t("Daily multi-device sync"), shortcut: `${modKey}1`, icon: "sync", disabled: navigationDisabled, run: () => navigate("auto-sync") },
@@ -468,10 +467,10 @@ export function App() {
     </>
   );
   const sidebar = (
-    <aside className="app-sidebar" data-platform={isMac && isTauri ? "macos" : "desktop"}>
+    <aside className="app-sidebar">
       <div className="sidebar-drag" data-tauri-drag-region>
         <div className="migration-brand" data-tauri-drag-region>
-          <img src={mark} width={22} height={22} alt="" /><span data-tauri-drag-region>ThreadTote</span>
+          <img src={mark} width={22} height={22} alt="" draggable={false} data-tauri-drag-region /><span data-tauri-drag-region>ThreadTote</span>
         </div>
       </div>
 

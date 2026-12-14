@@ -154,6 +154,8 @@ Keep native button, checkbox, and dialog interactions available by keyboard. Giv
 
 ## UI checks
 
+- Keep the native macOS title bar separate from web content. Mark toolbar backgrounds as draggable and keep buttons and their icons clickable. When changing window chrome, test an installed Mac build with a pointer. Click each sync tab, drag the title bar and both empty sides of the toolbar, and confirm that the window position changes. Record any unverified gestures separately. Double-click zoom and DOM hit tests alone cannot establish window movement.
+
 - Review light and dark themes, English and Chinese labels, and both a typical window and the `720 × 560` minimum. Check lists, long paths, statuses, and footer actions.
 - The Windows Release job launches the installed app and checks navigation bounds and pointer hit targets in WebView2 at typical, narrow-sidebar, and minimum viewport sizes across both languages and themes.
 - Walk through default selection, removing a session or workspace, creating and saving a bundle, restoring it, verifying with Codex, and copying the resume command. Check the primary action at each stage.

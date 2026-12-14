@@ -426,7 +426,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
         <h1 tabIndex={-1} ref={exportHeading}>{syncMode ? t("Sync") : t("Move out")}</h1>
       </VisuallyHidden>
 
-      {syncMode && !isSyncPreview && <nav className={styles.syncNav} aria-label={t("Device sync")}>
+      {syncMode && !isSyncPreview && <nav className={styles.syncNav} aria-label={t("Device sync")} data-tauri-drag-region>
         {syncPages.map(({ id, label, Icon }) => <button key={id} type="button" className={styles.navButton}
           aria-current={syncMode.page === id ? "page" : undefined} data-active={syncMode.page === id || undefined}
           onClick={() => syncMode.onNavigate(id)}>

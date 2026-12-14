@@ -219,5 +219,22 @@ export async function verifyInstalledSync({ call, evaluate, waitFor }, root) {
   await click("Sync overview");
   const overviewFrame = await waitFor("the sync overview frame", () => evaluate(measureSyncFrame, "Sync overview"));
   assert.deepEqual(overviewFrame, historyFrame, "Sync navigation, device row or footer moved between views");
+  const navigation = 'nav[aria-label="Device sync"]';
+  for (const page of ["Local files", "Sync history", "Sync overview"]) {
+    await click(page, navigation);
+    await waitFor(`the active sync page to be ${page}`, () =>
+      evaluate((selector, page) => {
+        const nav = document.querySelector(selector);
+        return nav?.querySelector('[aria-current="page"]')?.textContent.trim() === page;
+      }, navigation, page));
+  }
+  assert.ok(await evaluate(selector => {
+    const nav = document.querySelector(selector);
+    const rect = nav.getBoundingClientRect();
+    const y = rect.top + rect.height / 2;
+    return ["", "true"].includes(nav.getAttribute("data-tauri-drag-region"))
+      && [rect.left + 10, rect.right - 10].every(x => document.elementFromPoint(x, y) === nav);
+  }, navigation), "Sync toolbar must have reachable drag space on both sides");
+
   console.log("Installed sync: preview returned to the original row, only changed files reached Git, and history showed Manual sync");
 }

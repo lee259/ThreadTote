@@ -6,6 +6,11 @@ import type { AutoSyncHistoryEntry, AutoSyncProgress, AutoSyncReport, Configurat
 import { DesktopApp } from "./App";
 import { desktop } from "./tauri/native";
 
+function expectDraggableBackground(toolbar: HTMLElement) {
+  expect(["", "true"]).toContain(toolbar.getAttribute("data-tauri-drag-region"));
+  expect(toolbar.querySelector("button[data-tauri-drag-region], button [data-tauri-drag-region]")).toBeNull();
+}
+
 vi.mock("./tauri/native", () => ({
   desktop: {
     inventory: vi.fn(),
@@ -1506,7 +1511,9 @@ describe("桌面迁移", () => {
     await user.click(moveIn());
     const restore = within(await screen.findByRole("region", { name: "导入" }));
     expect(tabNames()).toEqual(["同步", "导出", "导入"]);
-    const restoreTools = within(restore.getByRole("complementary", { name: "恢复工具" }));
+    const toolbar = restore.getByRole("complementary", { name: "恢复工具" });
+    expectDraggableBackground(toolbar);
+    const restoreTools = within(toolbar);
     expect(restoreTools.getAllByRole("button").map(button => button.textContent)).toEqual([
       "导入迁移包", "从迁移包更新", "打开已有恢复目录",
     ]);
@@ -2391,6 +2398,7 @@ it("keeps the sync navigation, destination, controls and expanded history when r
   ] });
   render(<DesktopApp />);
   const nav = await screen.findByRole("navigation", { name: "设备同步" });
+  expectDraggableBackground(nav);
   const controls = () => [
     screen.getByRole("navigation", { name: "设备同步" }),
     screen.getByText("fixture/sync · main"),

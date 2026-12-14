@@ -10,7 +10,7 @@ export function ImportTools({ incremental = false, disabled, onSwitch, onOpenFol
   onOpenFolder: () => void;
 }) {
   const { t } = useLanguage();
-  return <aside className={styles.importTools} aria-label={t("Restore tools")}>
+  return <aside className={styles.importTools} aria-label={t("Restore tools")} data-tauri-drag-region>
     <div className={styles.importModes}>
       <button type="button" className={styles.navButton} data-active={!incremental || undefined}
         aria-current={!incremental ? "page" : undefined} disabled={disabled || !incremental} onClick={onSwitch}>
