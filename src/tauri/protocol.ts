@@ -15,6 +15,7 @@ export interface Inventory {
   artifact_workspaces?: Record<string, string>;
   artifact_sessions?: Record<string, string[]>;
   session_sizes?: Record<string, number>;
+  worktree_parents?: Record<string, string>;
   workspace_object_sizes?: Record<string, number>;
   session_projects: { project: string | null; sessions: string[] }[];
   session_locations?: Record<string, { git_root: string | null; within_codex_home: boolean }>;

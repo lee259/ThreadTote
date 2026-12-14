@@ -48,10 +48,6 @@ export function AutoSyncTab({ ref, disabled, onStateChange, hookDraftOpen, onCon
   const activeRunId = useRef<string | undefined>(undefined);
   const [syncProgress, setSyncProgress] = useState<AutoSyncProgress | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const advancedToggle = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (showAdvanced) advancedToggle.current?.scrollIntoView?.({ block: "start" });
-  }, [showAdvanced]);
   const [status, setStatus] = useState<{ text: string; error?: boolean; raw?: string }>();
   const [pendingConflicts, setPendingConflicts] = useState<AutoSyncConflict[]>([]);
   const [scheduler, setScheduler] = useState<AutoSyncSchedulerStatus>();
@@ -672,28 +668,20 @@ export function AutoSyncTab({ ref, disabled, onStateChange, hookDraftOpen, onCon
               />
             </div>
 
-            {!config.enabled && <div className={styles.settingRow}>
-              <span className={styles.desc}>{t("Enable sync, start at login and install Stop hooks for Codex and Claude Code.")}</span>
+          </div>
+        </div>
+
+        <AutoSyncAdvanced
+            quickSetup={!config.enabled && <div className={styles.settingRow}>
+              <div className={styles.settingCopy}>
+                <span className={styles.desc}>{t("Enable sync, start at login and install Stop hooks for Codex and Claude Code.")}</span>
+              </div>
               <Button variant="default" disabled={controlsDisabled || !hasDestination} onClick={() => void enableAndSync()}>
                 {busy && syncProgress ? t("Setting up…") : t("Enable & start syncing")}
               </Button>
             </div>}
-          </div>
-        </div>
-
-        <div className={styles.actionRow}>
-          <Button
-            variant="subtle"
-            ref={advancedToggle}
-            aria-expanded={showAdvanced}
-            onClick={() => setShowAdvanced(prev => !prev)}
-          >
-            {showAdvanced ? t("Hide advanced settings") : t("Advanced settings")}
-          </Button>
-        </div>
-
-        {showAdvanced && (
-          <AutoSyncAdvanced
+            advanced={showAdvanced}
+            onExpand={() => setShowAdvanced(prev => !prev)}
             disabled={controlsDisabled}
             dirty={dirty}
             config={config}
@@ -714,7 +702,6 @@ export function AutoSyncTab({ ref, disabled, onStateChange, hookDraftOpen, onCon
             onInstallCodexHook={() => void installCodexHook()}
             onInstallClaudeHook={() => void installClaudeHook()}
           />
-        )}
       </>}
       <div className={styles.syncActions} aria-busy={busy}>
         {busy && !syncProgress && !testing && <ScanStatus label={t("Applying settings…")} />}

@@ -93,6 +93,13 @@ export function AutoSyncWorkbench({
   const [previewing, setPreviewing] = useState(false);
   const [previewSnapshot, setPreviewSnapshot] = useState<AutoSyncStatusSnapshot>();
   const [outcome, setOutcome] = useState<{ kind: "complete"; report: AutoSyncReport } | { kind: "cancelled" | "failed"; message: string }>();
+  useEffect(() => {
+    if (outcome?.kind !== "complete") return;
+    const r = outcome.report;
+    if (r.recording_error || r.conflicts.length || r.pull_issues?.length) return;
+    const timeout = window.setTimeout(() => setOutcome(current => current === outcome ? undefined : current), 4000);
+    return () => window.clearTimeout(timeout);
+  }, [outcome]);
   const [cancelling, setCancelling] = useState(false);
   const [progress, setProgress] = useState<AutoSyncProgress | null>(null);
   const [liveSyncedKeys, setLiveSyncedKeys] = useState<Set<string>>(() => new Set());
@@ -130,6 +137,7 @@ export function AutoSyncWorkbench({
       const previous = lastCheck.current;
       const same = previous?.key === key;
       if (!same) {
+        if (previous) setOutcome(undefined);
         setIncoming(undefined);
         setRemoteError(undefined);
       }
@@ -500,7 +508,8 @@ export function AutoSyncWorkbench({
     }} />;
   const receivedProjects = new Set(incoming?.projects?.filter(p => p.matched).map(p => checkoutKey(p.matched!)));
   const unlinkedProjects = incoming?.projects?.filter(p => !p.matched).length ?? 0;
-  const result = report ? <WorkbenchTask
+  const transient = report && !needsAttention && !conflicts.length;
+  const result = transient && (page === "history" || localError || remoteError) ? undefined : report ? <WorkbenchTask
     label={needsAttention ? t("Sync needs attention") : conflicts.length ? t("Sync completed with conflicts") : t("Sync complete")}
     tone={needsAttention || conflicts.length ? "warning" : "success"}
     meta={<>{[
@@ -596,7 +605,7 @@ export function AutoSyncWorkbench({
         onBrowse={group => {
           scopeScroll.current = 0;
           setStatusFilter("all");
-          setScopeEditor({ filter: "all", query: "", section: group.id === "global" ? "global" : "workspaces",
+          setScopeEditor({ filter: config?.agents.length === 1 ? config.agents[0]! : "all", query: "", section: group.id === "global" ? "global" : "workspaces",
             activeGroup: group.root ? `ws:${group.root}` : group.id === "other" ? "unlinked" : undefined });
           setPage("files");
         }}
@@ -612,7 +621,7 @@ export function AutoSyncWorkbench({
     destinationLabel: config ? destinationLabel(config) : "…",
     destinationWebUrl: webUrl,
     backgroundEnabled: Boolean(config?.enabled),
-    activity: <SyncActivity hasConflicts={conflicts.length > 0} view={pendingView} onViewChange={setPendingView} incoming={incoming?.items} cached={cached} remoteUnknown={!incoming} items={snapshot ? pendingItems : undefined} excluded={snapshot?.excluded_size ?? 0}
+    activity: <SyncActivity overview={page === "overview"} hasConflicts={conflicts.length > 0} view={pendingView} onViewChange={setPendingView} incoming={incoming?.items} cached={cached} remoteUnknown={!incoming} items={snapshot ? pendingItems : undefined} excluded={snapshot?.excluded_size ?? 0}
       scopes={agentScopes} disabled={disabled} readPreview={onPreviewItem} />,
     statusFilter,
     onStatusFilterChange: setStatusFilter,
@@ -645,6 +654,7 @@ export function AutoSyncWorkbench({
   };
 
   const refresh = () => {
+    workspaceBrowser.order = [];
     setWorkspaceRevision(value => value + 1);
     setPreviewSnapshot(undefined);
     onScan();

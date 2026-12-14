@@ -17,6 +17,7 @@ fn metric(value: &str, rate: bool) -> Option<String> {
 fn parse(line: &str) -> Option<AutoSyncProgress> {
     let (label, detail) = line.trim().split_once(':')?;
     let stage = match label {
+        "Writing objects" => "git_writing",
         "Receiving objects" | "Unpacking objects" => "git_receiving",
         "Resolving deltas" => "git_resolving",
         "Updating files" | "Checking out files" => "git_checkout",
@@ -79,8 +80,11 @@ pub(super) fn read(pipe: impl Read, sender: Sender<AutoSyncProgress>) -> Vec<u8>
 #[test]
 fn streams_counts_and_rates_without_forwarding_remote_messages() {
     let (tx, rx) = std::sync::mpsc::channel();
-    let errors = read(&b"remote: Counting objects: 10% (1/10)\rReceiving objects:  12% (3/25), 1.23 MiB | 90.00 KiB/s\rResolving deltas: 100% (1/1), done.\nUpdating files: 35% (35/100)\rfatal: failed\n"[..],tx);
-    let events = rx.into_iter().collect::<Vec<_>>();
+    let errors = read(&b"Writing objects: 50% (7/14), 3.20 MiB | 1.12 MiB/s\rremote: Counting objects: 10% (1/10)\rReceiving objects:  12% (3/25), 1.23 MiB | 90.00 KiB/s\rResolving deltas: 100% (1/1), done.\nUpdating files: 35% (35/100)\rfatal: failed\n"[..],tx);
+    let mut events = rx.into_iter().collect::<Vec<_>>();
+    let upload = events.remove(0);
+    assert_eq!(upload.stage, "git_writing");
+    assert_eq!(upload.transfer.as_deref(), Some("3.20 MiB · 1.12 MiB/s"));
     assert_eq!(events.len(), 3);
     assert_eq!(
         events[0].transfer.as_deref(),

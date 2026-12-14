@@ -364,6 +364,7 @@ pub(super) fn inventory(home: &Path, user_config: &Path) -> Result<Value> {
         "session_root": home.join("projects"),
         "session_locations": locations, "session_dates": dates,
         "session_sizes": session_sizes,
+        "worktree_parents": super::workspace::worktree_parents(roots.values().flatten()),
         "workspace_object_sizes": super::workspace::object_sizes(roots.values().flatten()),
         "session_titles": titles, "session_activity_ms": activity,
         "skills": super::available_skills(&home.join("skills"))?,

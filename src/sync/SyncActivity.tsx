@@ -55,7 +55,8 @@ export type PendingView = {
   category?: string;
 };
 
-export function SyncActivity({ hasConflicts, view, onViewChange, items, incoming = [], remoteUnknown, cached, excluded, scopes, disabled, readPreview }: {
+export function SyncActivity({ overview, hasConflicts, view, onViewChange, items, incoming = [], remoteUnknown, cached, excluded, scopes, disabled, readPreview }: {
+  overview?: boolean;
   hasConflicts?: boolean;
   view?: PendingView;
   onViewChange: (view?: PendingView) => void;
@@ -156,9 +157,9 @@ export function SyncActivity({ hasConflicts, view, onViewChange, items, incoming
       <Group gap={4}>
         {items && (count > 0 ? (
           <Button variant="light" className={styles.pending} onClick={() => onViewChange({ agent: "all", direction: "all" })}>
-            {hasRemovals ? t("View full list") : t(cached ? "{0} pending · cached" : remoteUnknown ? "{0} local pending" : "{0} pending sync", count)}
+            {hasRemovals || (overview && !cached && !remoteUnknown) ? t("View full list") : t(cached ? "{0} pending · cached" : remoteUnknown ? "{0} local pending" : "{0} pending sync", count)}
           </Button>
-        ) : remoteUnknown || cached || hasConflicts ? null : <Text size="xs" c="dimmed">{t("No files pending sync.")}</Text>)}
+        ) : overview || remoteUnknown || cached || hasConflicts ? null : <Text size="xs" c="dimmed">{t("No files pending sync.")}</Text>)}
         {excluded > 0 && <Text size="xs" c="dimmed">{t("{0} exceed the sync size limit", excluded)}</Text>}
       </Group>
       <DesktopModal opened={opened} closeOnEscape={!query && !showingPreview}
@@ -240,7 +241,9 @@ export function SyncActivity({ hasConflicts, view, onViewChange, items, incoming
                 </div>
               ))}
             </Stack>}
-            {visibleLocal.length > 0 && <Text size="sm" fw={600}>{t("{0} local files pending", visibleLocal.length)}</Text>}
+            {visibleLocal.length > 0 && <Text size="sm" fw={600}>{t("{0} local files pending", visibleLocal.length)}
+              {direction !== "removals" && visibleLocal.some(item => item.status !== "pending_removal") &&
+                ` · ${formatSize(visibleLocal.reduce((total, item) => total + (item.status === "pending_removal" ? 0 : item.bytes), 0))}`}</Text>}
             {visibleLocal.length > 0 && <SyncPreviewFiles
               mode="pending"
               items={visibleLocal.slice(0, limit)}

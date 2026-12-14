@@ -22,6 +22,7 @@ import {
   Moon,
   Package,
   Paperclip,
+  Pin,
   Plug,
   Puzzle,
   RefreshCcw,
@@ -78,6 +79,7 @@ export const IconMonitor = decorativeIcon(Monitor);
 export const IconMoon = decorativeIcon(Moon);
 export const IconPackage = decorativeIcon(Package);
 export const IconPaperclip = decorativeIcon(Paperclip);
+export const IconPin = decorativeIcon(Pin);
 export const IconPlug = decorativeIcon(Plug);
 export const IconPuzzle = decorativeIcon(Puzzle);
 export const IconRefresh = decorativeIcon(RefreshCw);

@@ -9,6 +9,12 @@ export const CATEGORIES = [
   ["configuration", "Configuration"],
 ] as const;
 
+export const CONFIG_SUBGROUPS: readonly { key: string; label: string; description: string; match: (path: string) => boolean }[] = [
+  { key: "global:configuration:agents", label: "Subagents", description: "Custom subagent definitions (agents/).", match: path => path.startsWith("agents/") },
+  { key: "global:configuration:commands", label: "Slash commands", description: "Custom slash commands and prompt templates (commands/ and prompts/).", match: path => path.startsWith("commands/") || path.startsWith("prompts/") },
+  { key: "global:configuration:rules", label: "Rules", description: "Global rule files (rules/).", match: path => path.startsWith("rules/") },
+];
+
 export type CategoryKey = (typeof CATEGORIES)[number][0];
 
 export type ExportSelectionState = Pick<Inventory, CategoryKey>;

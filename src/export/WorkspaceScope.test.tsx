@@ -38,7 +38,7 @@ function makeScopes(): AgentScopeSummary[] {
           "sessions/beta.jsonl": "Refactor billing API",
         },
         session_activity_ms: {
-          "sessions/alpha.jsonl": 2000,
+          "sessions/alpha.jsonl": 4000,
           "sessions/beta.jsonl": 1000,
         },
       },

@@ -899,7 +899,7 @@ describe("桌面迁移", () => {
     });
     render(<DesktopApp />);
     await screen.findByText("已测源数据约 1.0 MiB（部分大小未知）");
-    expect(screen.getByText(/2 个 Git 工作区/)).toBeTruthy();
+    expect(screen.getByText(/1 个 Git 工作区/)).toBeTruthy();
     const search = screen.getByRole("textbox", { name: "搜索工作区或内容" });
     await user.type(search, "Northstar");
     const matched = screen.getByRole("button", { name: /Northstar/ });
@@ -1919,7 +1919,7 @@ it("toggles auto-sync controls without crashing or resetting state", async () =>
   await user.click(screen.getByRole("button", { name: "设置" }));
   await user.click(screen.getByRole("button", { name: "自动同步" }));
 
-  const enableSwitch = await screen.findByRole("switch", { name: "启用逐文件自动增量同步" });
+  const enableSwitch = await screen.findByRole("switch", { name: "后台自动同步" });
   expect(enableSwitch).toHaveProperty("checked", false);
   await user.click(enableSwitch);
   expect(enableSwitch).toHaveProperty("checked", true);
@@ -1981,6 +1981,7 @@ it("enables auto-sync, turns on launch at login, and syncs in one click without 
   await user.click(screen.getByRole("button", { name: "设置" }));
   await user.click(screen.getByRole("button", { name: "自动同步" }));
 
+  await user.click(await screen.findByRole("button", { name: "高级设置" }));
   const enableButton = await screen.findByRole("button", { name: "一键开启并同步" });
   expect(enableButton).toHaveProperty("disabled", true);
 
@@ -2213,8 +2214,7 @@ it("shows synced and pending items in the Sync workbench tab", async () => {
   await user.click(await screen.findByRole("tab", { name: "全局文件" }));
   await user.click(await screen.findByRole("button", { name: /共享 Skill/ }));
   await screen.findByText("keep-skill");
-  expect(screen.getByText("待分片同步")).toBeTruthy();
-  expect(screen.queryByText("待上传")).toBeNull();
+  expect(screen.getByText("待上传")).toBeTruthy();
   expect(screen.getByText("skip-skill")).toBeTruthy();
 
   await user.click(screen.getByRole("tab", { name: /未同步/ }));
@@ -2465,7 +2465,7 @@ it("opens cross-workspace pending files and sync history from the Sync workbench
   render(<DesktopApp />);
   await waitForExportReady();
   await user.click(screen.getByRole("button", { name: "同步" }));
-  const pendingButton = await screen.findByRole("button", { name: "2 项待同步" });
+  const pendingButton = await screen.findByRole("button", { name: "查看全部清单" });
   expect(screen.queryByText(/3673 个已同步/)).toBeNull();
   await user.click(pendingButton);
   const dialog = await screen.findByRole("dialog", { name: "全部待同步" });
@@ -2474,7 +2474,7 @@ it("opens cross-workspace pending files and sync history from the Sync workbench
   expect(pendingDialog.getByText("Second pending session")).toBeTruthy();
   expect(pendingDialog.getByText("alpha-project")).toBeTruthy();
   expect(pendingDialog.getByText("beta-project")).toBeTruthy();
-  expect(pendingDialog.getByText("待分片同步")).toBeTruthy();
+  expect(pendingDialog.getByText("90.0 MiB")).toBeTruthy();
   const firstPreview = pendingDialog.getByRole("button", { name: "预览 sessions/a.jsonl" });
   const secondPreview = pendingDialog.getByRole("button", { name: "预览 sessions/b.jsonl" });
   await user.click(firstPreview);
@@ -2495,7 +2495,7 @@ it("opens cross-workspace pending files and sync history from the Sync workbench
   expect(pendingDialog.getByRole("list", { name: "全部待同步" })).toBeTruthy();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(screen.getByRole("button", { name: "2 项待同步" })).toBe(document.activeElement);
+  expect(screen.getByRole("button", { name: "查看全部清单" })).toBe(document.activeElement);
 
   await user.click(screen.getByRole("button", { name: "同步记录" }));
   const history = within(await screen.findByRole("region", { name: "同步记录" }));
@@ -2691,7 +2691,7 @@ it("shows incoming files before first sync and repairs the cache before retrying
   });
   render(<DesktopApp />);
   await screen.findByText("Git 同步缓存需要修复");
-  await user.click(await screen.findByRole("button", { name: "1 项待同步" }));
+  await user.click(await screen.findByRole("button", { name: "查看全部清单" }));
   const dialog = within(await screen.findByRole("dialog", { name: "全部待同步" }));
   expect(dialog.getByText("sessions/remote.jsonl")).toBeTruthy();
   expect(dialog.getByText(/fixture-mac · Codex · 待下载/)).toBeTruthy();
@@ -2862,7 +2862,7 @@ it("surfaces incoming Claude files independently of local inventory and the firs
   const incoming = await screen.findByRole("button", { name: "Claude Code · 63 个文件待接收" });
   expect(screen.queryByRole("tab", { name: "全局文件" })).toBeNull();
   expect(screen.getByRole("heading", { name: "有 65 项更改" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "65 项待同步" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "查看全部清单" })).toBeTruthy();
   await user.click(incoming);
   const panel = within(await screen.findByRole("dialog", { name: "全部待同步" }));
   expect(panel.getByRole("combobox", { name: "筛选 Agent" })).toHaveProperty("value", "claude-code");
@@ -2879,8 +2879,8 @@ it("surfaces incoming Claude files independently of local inventory and the firs
   expect(panel.getByText("AGENTS.md", { selector: "span.mono" })).toBeTruthy();
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "本机文件" }));
-  expect(screen.getByRole("button", { name: "Claude Code 本机 0" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Codex 本机 1" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Claude Code 0 个会话" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Codex 1 个会话" })).toBeTruthy();
   expect(api.runWorkbenchSync).not.toHaveBeenCalled();
 });
 
@@ -2921,7 +2921,7 @@ describe("Git workspace sync", () => {
     return { user, panel };
   }
 
-  it.each([[true, "已关联"], [false, "需要处理"]] as const)(
+  it.each([[true, "已共享仓库地址"], [false, "需要处理"]] as const)(
     "shows published origin status (%s) without expanding or scanning", async (available, label) => {
       api.getAutoSyncStatus.mockResolvedValueOnce({ ...await desktop.getAutoSyncStatus(), shared_origins: { [project.source]: available } });
       setup();
@@ -2982,6 +2982,53 @@ describe("Git workspace sync", () => {
     expect(api.restoreProjects).not.toHaveBeenCalled();
   });
 
+  it("uses the same local objects for the overview and the global browser", async () => {
+    const user = userEvent.setup();
+    const existing = await desktop.getAutoSyncConfig();
+    api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: { ...existing.config, enabled: true,
+      transport: { kind: "folder", path: "/tmp/display-counts" }, agents: ["codex"] } });
+    const inventory = await desktop.inventory("codex");
+    api.inventory.mockResolvedValue({ ...inventory, skills: ["demo"], configuration: ["config.toml", "rules/test.rules"] });
+    api.getAutoSyncStatus.mockResolvedValue({ ...await desktop.getAutoSyncStatus(), configured: true, items:
+      ["SKILL.md", "readme.md", "assets/example"].map(name => ({
+        agent: "codex" as const, category: "skills", key: "codex/skills/demo/" + name,
+        relative_path: "demo/" + name, bytes: 12, status: "synced" as const,
+      })) });
+    render(<DesktopApp />);
+    await user.click(await screen.findByRole("button", { name: /全局环境/ }));
+    await screen.findByText(/共享 Skill 1 个（3 个文件）.*配置 1 · 规则 1/);
+    await user.click(screen.getByRole("button", { name: "浏览本机文件" }));
+    expect(await screen.findByRole("button", { name: "共享 Skill 1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "规则 1" })).toBeTruthy();
+  });
+
+  it("keeps child checkout actions separate and includes collapsed worktrees in search", async () => {
+    const user = userEvent.setup();
+    const root = "/repos/primary";
+    const extra = "/home/.codex/worktrees/login/feature";
+    const sessions = ["a.jsonl", "b.jsonl"];
+    api.inventory.mockResolvedValue({
+      sessions, session_projects: [], skills: [], configuration: [], memories: [], artifacts: [], guidance: [],
+      session_locations: {
+        "a.jsonl": { git_root: root, within_codex_home: false },
+        "b.jsonl": { git_root: extra, within_codex_home: false },
+      },
+      worktree_parents: { [extra]: root },
+    });
+    const existing = await desktop.getAutoSyncConfig();
+    api.getAutoSyncConfig.mockResolvedValue({ ...existing, config: { ...existing.config,
+      enabled: true, transport: { kind: "folder", path: "/tmp/test-folder" }, agents: ["codex"] } });
+    render(<DesktopApp />);
+    const toggle = await screen.findByRole("button", { name: /关联工作树（1）/ });
+    expect(screen.queryByRole("button", { name: /login\/feature/ })).toBeNull();
+    await user.click(toggle);
+    expect(screen.getByRole("button", { name: /login\/feature/ })).toBeTruthy();
+    await user.click(toggle);
+    await user.type(screen.getByRole("textbox", {name: "搜索项目"}), "feature");
+    expect(screen.getByRole("button", { name: /login\/feature/ })).toBeTruthy();
+    expect(api.restoreSyncWorkspace).not.toHaveBeenCalled();
+  });
+
   it("shows the HTTP source and warning before a user-initiated clone", async () => {
     const user = userEvent.setup();
     const origin = "http://git.example.invalid:8080/team/demo.git";
@@ -3013,7 +3060,7 @@ describe("Git workspace sync", () => {
     const current = within(await screen.findByRole("region", { name: "同步概览" }));
     await user.click((await current.findAllByRole("button", { name: /workspace/ }))[0]!);
     expect(await current.findByRole("button", { name: "预览代码改动" })).toBeTruthy();
-    expect(current.getAllByRole("button", { name: /workspace/ })).toHaveLength(1);
+    expect(current.getAllByRole("button", { name: /workspace/ }).filter(row => row.hasAttribute("data-project"))).toHaveLength(1);
     expect(api.previewWorkspaceChanges).not.toHaveBeenCalled();
   });
 

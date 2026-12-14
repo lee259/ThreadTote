@@ -1,3 +1,4 @@
+import { allItems, CONFIG_SUBGROUPS, CATEGORIES } from "../export/selection";
 import type { AgentScopeSummary } from "../export/ExportView.types";
 import type { Agent, AutoSyncStatusItem, IncomingStatus, PeerProject } from "../tauri/protocol";
 
@@ -10,6 +11,7 @@ export type ProjectGroup = {
   peers: PeerProject[];
   keys: Set<string>;
   categories: Map<string, number>;
+  activity: number;
   incoming: number;
   outgoing: number;
   removals: number;
@@ -21,7 +23,7 @@ export function fileId(file: FileItem) {
 
 function bucket(id: string, root?: string): ProjectGroup {
   return { id, root, local: false, peers: [], keys: new Set(), categories: new Map(),
-    incoming: 0, outgoing: 0, removals: 0 };
+    activity: 0, incoming: 0, outgoing: 0, removals: 0 };
 }
 
 // Windows canonicalization adds a verbatim prefix that Git strips. Preserve
@@ -63,7 +65,9 @@ export function groupProjects(scopes: AgentScopeSummary[], agents: Agent[], item
       if (!root) { sessions.delete(name); continue; }
       sessions.set(name, root);
       localRoots.set(fileId({ agent, category: "sessions", relative_path: name }), root);
-      localProject(root).local = true;
+      const group = localProject(root);
+      group.local = true;
+      group.activity = Math.max(group.activity, inventory.session_activity_ms?.[name] ?? 0);
     }
     for (const [category, paths, roots, links] of [
       ["memories", inventory.memories, inventory.memory_workspaces, inventory.memory_sessions],
@@ -95,13 +99,34 @@ export function groupProjects(scopes: AgentScopeSummary[], agents: Agent[], item
       const prefix = /^projects\/[^/]+\/memory\//.exec(path)?.[0];
       if (prefix) return remoteMemories.get(JSON.stringify([device, prefix])) ?? other;
     }
-    return category === "sessions" || (category === "memories" && path.startsWith("projects/")) ? other : global;
+    return category === "sessions" || (device && category === "memories" && path.startsWith("projects/")) ? other : global;
+  }
+  // Local summaries use the same inventory objects as the browser. Transfer
+  // rows remain file-granular, including every file inside a skill folder.
+  const inventoryAgents = new Set<Agent>();
+  const counted = new Set<string>();
+  function count(file: FileItem) {
+    const path = file.category === "skills" ? file.relative_path.split("/")[0]! : file.relative_path;
+    const key = fileId({ ...file, relative_path: path });
+    if (counted.has(key)) return;
+    counted.add(key);
+    const group = classify(file);
+    if (!file.device_id && group.root) group.local = true;
+    const subgroup = file.category === "configuration" && CONFIG_SUBGROUPS.find(c => c.match(file.relative_path));
+    const label = subgroup ? subgroup.label : file.category;
+    group.categories.set(label, (group.categories.get(label) ?? 0) + 1);
+  }
+  for (const { agent, inventory } of scopes) {
+    if (!inventory || !agents.includes(agent)) continue;
+    inventoryAgents.add(agent);
+    const all = allItems(inventory);
+    for (const [category] of CATEGORIES) {
+      for (const relative_path of all[category]) count({ agent, category, relative_path });
+    }
   }
   function add(file: FileItem, type: "incoming" | "outgoing" | "removals" | "synced" | "excluded_size") {
     const group = classify(file);
-    if (type !== "removals" && type !== "excluded_size") {
-      group.categories.set(file.category, (group.categories.get(file.category) ?? 0) + 1);
-    }
+    if (!file.device_id && !inventoryAgents.has(file.agent) && type !== "removals") count(file);
     if (type === "synced" || type === "excluded_size") return;
     group.keys.add(fileId(file));
     group[type]++;

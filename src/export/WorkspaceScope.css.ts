@@ -428,6 +428,8 @@ export const items = style({
   listStyle: "none",
 });
 
+export const childGroup = style({ marginInlineStart: 12, borderLeft: `1px solid ${theme.border.subtle}`, paddingInlineStart: 4 });
+
 export const itemRow = style({
   display: "flex",
   alignItems: "center",

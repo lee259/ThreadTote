@@ -13,6 +13,32 @@ export class WorkspaceBrowser {
   missingOnly = false;
   limit = 8;
   linked = false;
+  openTrees = new Set<string>();
+  showTemporary = false;
+  order: string[] = [];
+  private anchor?: { id: string; top: number };
+  private pane?: HTMLElement;
+
+  // Preserve the row being read, even if a refresh inserts content above it.
+  private remember = () => {
+    const pane = this.pane;
+    if (!pane || !pane.clientHeight) return;
+    this.scrollTop = pane.scrollTop;
+    const bounds = pane.getBoundingClientRect();
+    const rows = Array.from(pane.querySelectorAll<HTMLElement>("[data-workspace-id]"));
+    const visible = rows.filter(row => row.getBoundingClientRect().bottom > bounds.top && row.getBoundingClientRect().top < bounds.bottom);
+    const row = visible.find(r => r.dataset.workspaceId === this.expanded) ?? visible[0];
+    this.anchor = row && this.scrollTop > 0 ? { id: row.dataset.workspaceId!, top: row.getBoundingClientRect().top - bounds.top } : undefined;
+  };
+
+  restoreAnchor() {
+    const pane = this.pane;
+    if (!pane || !this.anchor || !pane.clientHeight) return;
+    const row = Array.from(pane.querySelectorAll<HTMLElement>("[data-workspace-id]")).find(r => r.dataset.workspaceId === this.anchor?.id);
+    if (row) pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top - this.anchor.top;
+  }
+
+  forgetAnchor() { this.anchor = undefined; }
   private scrollTop = 0;
   private checkedAt = 0;
   private revision = -1;
@@ -20,8 +46,15 @@ export class WorkspaceBrowser {
 
   readonly restoreScroll = (element: HTMLElement | null) => {
     if (!element) return;
+    this.pane = element;
     element.scrollTop = this.scrollTop;
-    return () => { this.scrollTop = element.scrollTop; };
+    this.restoreAnchor();
+    element.addEventListener("scroll", this.remember, { passive: true });
+    return () => {
+      this.remember();
+      element.removeEventListener("scroll", this.remember);
+      this.pane = undefined;
+    };
   };
 
   fresh(revision: number) {

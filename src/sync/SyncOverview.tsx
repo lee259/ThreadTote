@@ -40,7 +40,7 @@ export function SyncOverview({ incoming, local, failed, localFailed, cached, sho
   ] as const;
   const total = uploads && incoming && !cached && !failed && !localFailed
     ? uploads.length + incoming.items.length : undefined;
-  const ready = showEmpty && Boolean(incoming?.devices.length || lastSync || removals?.length) && total === 0;
+  const ready = showEmpty && total === 0;
   const DetailsIcon = details ? IconChevronDown : IconChevronRight;
   const source = incoming?.devices.join(", ");
 
@@ -60,7 +60,7 @@ export function SyncOverview({ incoming, local, failed, localFailed, cached, sho
   return <div className={styles.body}>
     {ready ? <div className={styles.ready}>
       <span className={surfaceIcon({ shape: "route", tone: "success" })}><IconCheck size={18} /></span>
-      <strong>{t("No changes to send or receive")}</strong>
+      <strong>{t("No files pending sync.")}</strong>
     </div> : <div className={styles.panel}>
       <div className={styles.hero}>
         <span className={styles.symbol}><IconSync size={25} /></span>
@@ -68,6 +68,7 @@ export function SyncOverview({ incoming, local, failed, localFailed, cached, sho
           <h2>{total ? t(total === 1 ? "1 change" : "{0} changes", total) : t("Sync contents")}</h2>
           <div className={styles.summary}>
             {transfers.map(({ label, direction, items, error }) => {
+              if (total && !items?.length && !error) return null;
               const text = label + " " + (items?.length ?? (error ? t("Unavailable") : "—"));
               return items?.length ? <button key={direction} type="button" onClick={() => onOpen({ direction, agent: "all" })}>{text}</button>
                 : <span key={direction}>{text}</span>;

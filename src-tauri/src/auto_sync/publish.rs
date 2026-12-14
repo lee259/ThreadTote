@@ -1,9 +1,9 @@
 //! Shared publication after the caller has selected files and approved removals.
 use super::{
     atomic_write, confirmed_plain_session, logical_key, mirror_file, safe_relative_path,
-    source_is_missing, transport::commit_and_push_device, Agent, AutoSyncConfig, AutoSyncProgress,
-    AutoSyncReport, DeviceIndex, LocalSyncFile, ProgressCount, Roots, SourceCache, SyncFileEntry,
-    SyncTransport, STALE_SYNC_PREVIEW,
+    source_is_missing, transport::commit_and_push_with_progress, Agent, AutoSyncConfig,
+    AutoSyncProgress, AutoSyncReport, DeviceIndex, LocalSyncFile, ProgressCount, Roots,
+    SourceCache, SyncFileEntry, SyncTransport, STALE_SYNC_PREVIEW,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -338,41 +338,50 @@ impl Publication<'_> {
                 }
             }
 
-            let mut emit = |stage: &str, batch: &Batch, synced_keys| {
-                on_progress(AutoSyncProgress {
-                    stage: stage.into(),
-                    completed: Some(index + 1),
-                    total: Some(total_local),
-                    current_agent: Some(agent),
-                    current_category: Some(category.clone()),
-                    current_file: Some(current_rel.clone()),
-                    uploaded_files: Some(batch.uploaded),
-                    batch_index: (batch.number > 0).then_some(batch.number),
-                    agent_progress: Some(agent_progress.clone()),
-                    category_progress: Some(category_progress.clone()),
-                    synced_keys,
-                    ..Default::default()
-                });
+            let event = |stage: &str, batch: &Batch, synced_keys| AutoSyncProgress {
+                stage: stage.into(),
+                completed: Some(index + 1),
+                total: Some(total_local),
+                current_agent: Some(agent),
+                current_category: Some(category.clone()),
+                current_file: Some(current_rel.clone()),
+                uploaded_files: Some(batch.uploaded),
+                batch_index: (batch.number > 0).then_some(batch.number),
+                agent_progress: Some(agent_progress.clone()),
+                category_progress: Some(category_progress.clone()),
+                synced_keys,
+                ..Default::default()
             };
             if index % 10 == 0 || index + 1 == total_local {
                 let keys = (!is_git_transport && !batch.keys.is_empty()).then(|| batch.confirm());
-                emit("pushing", &batch, keys);
+                on_progress(event("pushing", &batch, keys));
             }
 
             if let SyncTransport::Git { branch, .. } = &config.transport {
                 if batch.full() && index + 1 < total_local {
                     save_index(&index_path, &next)?;
                     batch.number += 1;
-                    emit("uploading", &batch, None);
+                    on_progress(event("uploading", &batch, None));
                     let message = format!("sync({device_id}): batch {}/{}", index + 1, total_local);
                     remove_superseded_storage(&self_dir, &previous_index, &next)?;
                     if let Some(store) = store.as_mut() {
                         store.checkpoint(sync_root, &previous_index, &next, cancel)?;
                     }
-                    commit_and_push_device(sync_root, device_id, branch, &message, cancel)?;
+                    commit_and_push_with_progress(
+                        sync_root,
+                        device_id,
+                        branch,
+                        &message,
+                        cancel,
+                        &mut |mut p| {
+                            p.uploaded_files = Some(batch.uploaded);
+                            p.batch_index = Some(batch.number);
+                            on_progress(p);
+                        },
+                    )?;
                     source_cache.save();
                     let committed = batch.confirm();
-                    emit("pushing", &batch, Some(committed));
+                    on_progress(event("pushing", &batch, Some(committed)));
                 }
             }
         }
@@ -425,7 +434,18 @@ impl Publication<'_> {
                     "sync({device_id}): +{} ~{} {suffix}",
                     report.pushed_added, report.pushed_updated
                 );
-                commit_and_push_device(sync_root, device_id, branch, &message, cancel)?;
+                commit_and_push_with_progress(
+                    sync_root,
+                    device_id,
+                    branch,
+                    &message,
+                    cancel,
+                    &mut |mut p| {
+                        p.uploaded_files = Some(batch.uploaded);
+                        p.batch_index = Some(batch.number);
+                        on_progress(p);
+                    },
+                )?;
                 let keys = batch.confirm();
                 on_progress(AutoSyncProgress {
                     stage: "pushed".into(),

@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import type { Work } from "../shared/migrationFlow";
+import { checkoutKey } from "../sync/projectGroups";
 import { agentName } from "../shared/agents";
 import { desktop } from "../tauri/native";
 import type { Agent, AutoSyncConfig, AutoSyncProgress, AutoSyncReport, ExportPreview, ExportPreviewProgress, Inventory, Selection } from "../tauri/protocol";
@@ -135,8 +136,10 @@ export function useExportFlow({
   const scopes = scopesFor(drafts);
   const includedScopes = scopes.filter(scope => includedAgents.includes(scope.source));
   const bundleScopes = includedScopes.filter(scope => scope.count > 0);
-  const bundleCount = bundleScopes.reduce((sum, scope) => sum + scope.count, 0);
-  const bundleWorkspaceCount = bundleScopes.reduce((sum, scope) => sum + scope.projects.length, 0);
+  // Count checkouts once in the UI. Bundle plans and size estimates retain
+  // each provider's independent payload for compatibility with old restores.
+  const bundleWorkspaceCount = new Set(bundleScopes.flatMap(scope => scope.projects.map(checkoutKey))).size;
+  const bundleCount = bundleScopes.reduce((sum, scope) => sum + scope.count - scope.projects.length, bundleWorkspaceCount);
   const sizes = bundleScopes.flatMap(({ inventory, selected, projects }) => [
     ...selected.sessions.map(path => inventory?.session_sizes?.[path]),
     ...selected.memories.map(path => inventory?.memory_sizes?.[path]),

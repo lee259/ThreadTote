@@ -1,3 +1,5 @@
+import { checkoutKey } from "../sync/projectGroups";
+import { parentPaths, usePins, workspaceTree } from "../shared/workspaceTree";
 import { SyncActions } from "../sync/SyncActions";
 import { ScanStatus } from "../shared/ScanStatus";
 import { WorkspaceFileRow } from "./WorkspaceFileRow";
@@ -19,7 +21,7 @@ import type { Agent, AutoSyncItemStatus, AutoSyncStatusItem, AutoSyncProgress, A
 import * as previewStyles from "./ExportPreviewPanel.css";
 import type { ExportViewProps } from "./ExportView.types";
 import type { PreviewItem } from "./ItemPreviewModal";
-import { CATEGORIES, type CategoryKey } from "./selection";
+import { CONFIG_SUBGROUPS, CATEGORIES, type CategoryKey } from "./selection";
 import { buildItemSections, buildScopeGroups, type ScopeItem, type WorkspaceGroup } from "./scopeGroups";
 import { BundleTotals, type BundleTotalsProps } from "./BundleTotals";
 import { buildPluginRows, PluginsScopePanel } from "./PluginsScopePanel";
@@ -39,11 +41,11 @@ type SidebarGroup = {
   agents: Agent[];
 };
 
-const CONFIG_SUBGROUPS: readonly { key: string; label: string; description: string; icon: typeof IconFolder; match: (path: string) => boolean }[] = [
-  { key: "global:configuration:agents", label: "Subagents", description: "Custom subagent definitions (agents/).", icon: IconBot, match: path => path.startsWith("agents/") },
-  { key: "global:configuration:commands", label: "Slash commands", description: "Custom slash commands and prompt templates (commands/ and prompts/).", icon: IconCommand, match: path => path.startsWith("commands/") || path.startsWith("prompts/") },
-  { key: "global:configuration:rules", label: "Rules", description: "Global rule files (rules/).", icon: IconShieldCheck, match: path => path.startsWith("rules/") },
-];
+const configIcons: Record<string, typeof IconFolder> = {
+  "global:configuration:agents": IconBot,
+  "global:configuration:commands": IconCommand,
+  "global:configuration:rules": IconShieldCheck,
+};
 
 const OPTIONS_KEY = "global:options";
 const DEP_GROUPS: readonly { key: string; kind: Dependency["kind"]; label: string; description: string; icon: typeof IconPlug }[] = [
@@ -230,7 +232,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
             key: subgroup.key,
             tab: "global",
             category,
-            icon: subgroup.icon,
+            icon: configIcons[subgroup.key],
             label: t(subgroup.label),
             sublabel: t(subgroup.description),
             items,
@@ -261,7 +263,17 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
     : syncMode?.checkLabel ?? (scanning && (!panel || panel.id === "overview")
       ? checkingAgent ? t("Scanning {0} files…", agentName(checkingAgent)) : t("Scanning local files…")
       : undefined);
-  const visibleTabGroups = activeTab === "workspaces" ? workspaceGroups : globalGroups;
+  const { pins } = usePins();
+  const [openTrees, setOpenTrees] = useState<Set<string>>(new Set());
+  const tree = workspaceTree(workspaceGroups.filter(g => g.workspace), g => checkoutKey(g.workspace!.path),
+    parentPaths(agentScopes), pins,
+    g => !!syncMode && g.items.some(i => {
+      const status = syncMode.itemStatus(i.agent, i.category, i.path);
+      return status && status !== "synced" && status !== "excluded_size";
+    }),
+    g => g.items.reduce((latest, i) => Math.max(latest, i.activityMs ?? 0), 0));
+  const roots = [...tree.main, ...workspaceGroups.filter(g => !g.workspace)];
+  const visibleTabGroups = activeTab === "workspaces" ? (term ? workspaceGroups : [...roots, ...tree.temporary, ...[...tree.children.values()].flat()]) : globalGroups;
   const filteredAgentScopes = agentScopes.filter(scope => scope.inventory && (filter === "all" || scope.agent === filter));
   const depGroupSummaries = syncMode ? [] : DEP_GROUPS.map(group => {
     const { rows, unreadable } = buildPluginRows(filteredAgentScopes, includedAgents, query, group.kind);
@@ -285,7 +297,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
   function selectTab(next: "workspaces" | "global") {
     syncMode?.onNavigate("files");
     scopeScroll.current = 0;
-    const nextFirst = next === "workspaces" ? workspaceGroups[0]?.key : (globalGroups[0]?.key ?? (syncMode ? undefined : OPTIONS_KEY));
+    const nextFirst = next === "workspaces" ? (roots[0] ?? workspaceGroups[0])?.key : (globalGroups[0]?.key ?? (syncMode ? undefined : OPTIONS_KEY));
     onScopeEditorChange(previous => ({ ...previous, section: next, activeGroup: nextFirst }));
   }
 
@@ -333,6 +345,26 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
         </span>
       </button>
     );
+  }
+
+  function renderChildren(key: string, groups: SidebarGroup[], title: string) {
+    if (!groups.length) return null;
+    const activeChild = groups.some(group => group === currentGroup);
+    const show = !!term || activeChild || openTrees.has(key);
+    return <div className={styles.childGroup}>
+      <button type="button" className={styles.navButton} aria-expanded={show}
+        onClick={() => {
+          const next = new Set(openTrees);
+          if (show) {
+            next.delete(key);
+            if (activeChild && roots.length) selectGroup(roots.find(g => g.workspace && checkoutKey(g.workspace.path) === key)?.key ?? roots[0]!.key);
+          } else next.add(key);
+          setOpenTrees(next);
+        }}>
+        <span aria-hidden="true">{show ? "⌄" : "›"}</span><span className={styles.navLabel}>{title}</span>
+      </button>
+      {show && groups.map(renderNavGroup)}
+    </div>;
   }
 
   const currentSections = currentGroup ? buildItemSections(currentGroup, t) : [];
@@ -470,27 +502,14 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
                           </span>
                         );
                       }
-                      if (syncMode) {
-                        const local = syncMode.localByAgent?.[scope.agent];
-                        return <span className={styles.agentCount} title={t("Local files in the sync scope")}>
-                          {local === undefined ? "—" : t("Local {0}", local)}
-                        </span>;
-                      }
-                      return (
-                        <span
-                          className={styles.agentCount}
-                          title={!showSkeleton && scope.inventory
-                            ? t(
-                              "{0} sessions · {1} workspaces · {2} other items",
-                              scope.selected.sessions.length,
-                              scope.projects.length,
-                              Math.max(0, scope.count - scope.selected.sessions.length - scope.projects.length),
-                            )
-                            : undefined}
-                        >
-                          {scope.inventory ? scope.count : "—"}
-                        </span>
-                      );
+                      const sessions = syncMode ? scope.inventory?.sessions.length : scope.selected.sessions.length;
+                      const files = syncMode?.localByAgent?.[scope.agent];
+                      const detail = syncMode && files != null ? t("{0} local files in sync scope", files)
+                        : t("{0} sessions · {1} workspaces · {2} other items", sessions ?? 0, scope.projects.length,
+                          Math.max(0, scope.count - (sessions ?? 0) - scope.projects.length));
+                      return <span className={styles.agentCount} title={detail}>
+                        {scope.inventory && sessions != null ? t("{0} sessions", sessions) : "—"}
+                      </span>;
                     })()}
                   </button>
                 </div>
@@ -525,7 +544,17 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
             ) : activeTab === "workspaces" ? (
               <div className={styles.sidebarSection}>
                 {!scanning && syncMode && !workspaceGroups.length && <div className={styles.sectionLabel}>{t("No local sessions")}</div>}
-                {workspaceGroups.map(renderNavGroup)}
+                {term ? workspaceGroups.map(renderNavGroup) : <>
+                  {roots.map(group => {
+                    const root = group.workspace && checkoutKey(group.workspace.path);
+                    const children = root ? tree.children.get(root) : undefined;
+                    return <div key={group.key}>
+                      {renderNavGroup(group)}
+                      {root && children && renderChildren(root, children, t("Worktrees ({0})", children.length))}
+                    </div>;
+                  })}
+                  {renderChildren("temporary", tree.temporary, t("Temporary workspaces ({0})", tree.temporary.length))}
+                </>}
               </div>
             ) : (
               <div className={styles.sidebarSection}>
@@ -891,7 +920,7 @@ export function WorkspaceScope(props: Pick<ExportViewProps,
 
       <WorkbenchFooter>
           {syncMode ? syncMode.activity : firstScan ? <span /> : (
-            <BundleTotals filtered={Boolean(term || filter !== "all")} bundleCount={bundleCount} bundleWorkspaceCount={bundleWorkspaceCount}
+            <BundleTotals shared={agentScopes.filter(s => active(s.agent)).reduce((n, s) => n + s.projects.length, 0) - bundleWorkspaceCount} filtered={Boolean(term || filter !== "all")} bundleCount={bundleCount} bundleWorkspaceCount={bundleWorkspaceCount}
               sourceBytes={sourceBytes} incompleteSourceSize={incompleteSourceSize} />
           )}
           <div className={styles.footerActions}>

@@ -471,6 +471,17 @@ pub(super) fn commit_and_push_device(
     message: &str,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
+    commit_and_push_with_progress(sync_root, device_id, branch, message, cancel, &mut |_| {})
+}
+
+pub(super) fn commit_and_push_with_progress(
+    sync_root: &Path,
+    device_id: &str,
+    branch: &str,
+    message: &str,
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(AutoSyncProgress),
+) -> Result<(), String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("Sync cancelled.".into());
     }
@@ -495,8 +506,12 @@ pub(super) fn commit_and_push_device(
         } else {
             run_git(sync_root, &["commit", "-m", message])?;
         }
-        if let Err(err) = run_git_cancellable(sync_root, &["push", "-u", "origin", branch], cancel)
-        {
+        if let Err(err) = run_git_progress(
+            sync_root,
+            &["push", "--progress", "-u", "origin", branch],
+            cancel,
+            emit,
+        ) {
             // Roll back the unpushed batch commit so a cancelled or failed push never leaves a bloated commit behind.
             if let Some(head) = prev_head {
                 let _ = run_git(sync_root, &["reset", "--hard", &head]);

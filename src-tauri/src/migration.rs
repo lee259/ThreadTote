@@ -214,6 +214,7 @@ pub fn inventory(roots: Roots) -> Result<Value> {
         "session_projects": session_projects,
         "session_locations": locations,
         "session_sizes": session_sizes,
+        "worktree_parents": workspace::worktree_parents(project_for_cwd.values().flatten()),
         "workspace_object_sizes": workspace::object_sizes(project_for_cwd.values().flatten()),
         "session_titles": session_titles,
         "session_activity_ms": activity,

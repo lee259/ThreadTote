@@ -1,3 +1,4 @@
+import { type ReactNode, useEffect, useRef } from "react";
 import { Button, NativeSelect, NumberInput, SegmentedControl, Switch, TextInput } from "@mantine/core";
 import { useLanguage } from "../i18n/i18n";
 import { desktop } from "../tauri/native";
@@ -31,6 +32,9 @@ const MINUTES = Array.from({ length: 60 }, (_, index) => ({
 }));
 
 interface AutoSyncAdvancedProps {
+  advanced: boolean;
+  quickSetup: ReactNode;
+  onExpand: () => void;
   dirty: boolean;
   disabled: boolean;
   config: AutoSyncConfig;
@@ -53,6 +57,7 @@ interface AutoSyncAdvancedProps {
 }
 
 export function AutoSyncAdvanced({
+  advanced, onExpand, quickSetup,
   disabled,
   config,
   schedule,
@@ -72,6 +77,10 @@ export function AutoSyncAdvanced({
   onInstallClaudeHook,
 }: AutoSyncAdvancedProps) {
   const { t } = useLanguage();
+  const more = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (advanced) more.current?.scrollIntoView?.({ block: "start" });
+  }, [advanced]);
 
   return (
     <>
@@ -191,6 +200,35 @@ export function AutoSyncAdvanced({
             )}
           </div>
 
+          {autostart?.supported && (
+            <div className={styles.settingRow}>
+              <div className={styles.settingCopy}>
+                <span className={styles.label}>{t("Launch at login in background")}</span>
+                <span className={styles.desc}>
+                  {t("Starts ThreadTote silently in the menu bar or system tray when you sign in.")}
+                </span>
+              </div>
+              <Switch
+                size="xs"
+                aria-label={t("Launch at login in background")}
+                checked={autostart.enabled}
+                disabled={disabled}
+                onChange={event => onToggleAutostart(event.currentTarget.checked)}
+              />
+            </div>
+          )}
+
+        </div>
+      </div>
+      <div className={styles.actionRow}>
+        <Button ref={more} variant="subtle" aria-expanded={advanced} onClick={onExpand}>
+          {advanced ? t("Hide advanced settings") : t("Advanced settings")}
+        </Button>
+      </div>
+      {advanced && <>
+      <div className={styles.groupSection}>
+        <h2 className={styles.groupTitle}>{t("Background behavior")}</h2>
+        <div className={styles.card}>
           <div className={styles.settingRow}>
             <div className={styles.settingCopy}>
               <span className={styles.label}>{t("Keep running in background when closed")}</span>
@@ -210,24 +248,7 @@ export function AutoSyncAdvanced({
             />
           </div>
 
-          {autostart?.supported && (
-            <div className={styles.settingRow}>
-              <div className={styles.settingCopy}>
-                <span className={styles.label}>{t("Launch at login in background")}</span>
-                <span className={styles.desc}>
-                  {t("Starts ThreadTote silently in the menu bar or system tray when you sign in.")}
-                </span>
-              </div>
-              <Switch
-                size="xs"
-                aria-label={t("Launch at login in background")}
-                checked={autostart.enabled}
-                disabled={disabled}
-                onChange={event => onToggleAutostart(event.currentTarget.checked)}
-              />
-            </div>
-          )}
-
+          {quickSetup}
           {scheduler?.supported && (
             <div className={styles.settingRow}>
               <div className={styles.settingCopy}>
@@ -338,6 +359,7 @@ export function AutoSyncAdvanced({
           </div>
         </div>
       </div>
+      </>}
     </>
   );
 }

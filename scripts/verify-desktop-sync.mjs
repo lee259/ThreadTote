@@ -92,7 +92,7 @@ export async function verifyInstalledSync({ call, evaluate, waitFor }, root) {
 
   const remote = ["--git-dir=remote.git"];
   await click("Sync");
-  await waitForText("2 pending sync");
+  await waitForText("2 changes");
   await click("Sync now");
   await waitForText("Pushed: 2");
   await waitForText("No files pending sync.");
@@ -111,7 +111,8 @@ export async function verifyInstalledSync({ call, evaluate, waitFor }, root) {
   }
 
   await click("Refresh sync status");
-  await click("25 pending sync");
+  await waitForText("25 changes");
+  await click("View full list");
   const preview = `Preview ${relativeSession(20)}`;
   const before = await waitFor("the pending list to scroll to the session", () =>
     evaluate((label, dialog) => {
@@ -145,7 +146,7 @@ export async function verifyInstalledSync({ call, evaluate, waitFor }, root) {
   }
   await waitFor("the pending dialog to close and return focus to its opener", () =>
     evaluate(dialog => !document.querySelector(dialog)
-      && document.activeElement?.textContent.trim() === "25 pending sync", dialog));
+      && document.activeElement?.textContent.trim() === "View full list", dialog));
 
   await click("Sync now");
   await waitForText("Pushed: 25");

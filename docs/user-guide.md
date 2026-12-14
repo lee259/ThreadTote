@@ -49,15 +49,15 @@ brew install lee259/threadtote/threadtote
 threadtote --version
 ```
 
-Download the desktop app or the standalone CLI from the [v0.4.33 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.33). The desktop app and CLI use the same bundle format.
+Download the desktop app or the standalone CLI from the [v0.4.34 release](https://github.com/lee259/ThreadTote/releases/tag/v0.4.34). The desktop app and CLI use the same bundle format.
 
 | Download | Install |
 | --- | --- |
-| `ThreadTote-0.4.33-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
-| `ThreadTote-0.4.33-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
-| `threadtote-0.4.33-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
-| `threadtote-0.4.33-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
-| `threadtote-0.4.33-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `ThreadTote-0.4.34-macos-arm64.dmg` | Open the image and drag ThreadTote into Applications. |
+| `ThreadTote-0.4.34-windows-x64-setup.exe` | Run the installer on Windows x64. It installs for the current user. |
+| `threadtote-0.4.34-macos-arm64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
+| `threadtote-0.4.34-windows-x64.zip` | Extract `threadtote.exe` and add its folder to your `PATH`, then run `threadtote --version`. |
+| `threadtote-0.4.34-linux-x64.tar.gz` | Extract it and run `./threadtote --version`, or move the executable onto your `PATH`. |
 
 ThreadTote defaults to English and offers Simplified Chinese under **Settings → Language**.
 
@@ -249,7 +249,7 @@ Clear the search and confirm to recheck the list and remove the listed copies in
 
 Check the branch and file count before confirming. Compaction replaces that branch’s history with a single commit containing the identical file tree. Other branches, tags, local files and existing caches stay in place. A changed branch or failed backup check blocks publication. Previous cleanup undo points leave the branch. Before the next commit, reopen the same preview on this computer and choose **Restore original history** to undo. Later, inspect the bundle separately with `git clone --branch main "/path/to/backup.bundle" recovered`, substituting your branch and backup path. Resume sync once satisfied.
 
-Use **Local files** to browse workspaces or global files. A skill can contain multiple files. Expand a project in **Sync overview** to link or clone its repository. **Sync history** retains error details. The background switch in the sync footer leaves login settings alone. **Enable & start syncing** in Settings also attempts to enable launch at login and install Stop hooks.
+Use **Local files** to browse workspaces or global files. Count skills by directory and transfers by file. The local and export sidebars count sessions per agent. The export total counts a Git checkout once even if both agents use it. The size estimate still covers each agent’s payload. Expand a project in **Sync overview** to link or clone its repository. **Sync history** retains error details. The background switch in the sync footer leaves login settings alone. **Enable & start syncing** in Advanced settings also attempts to enable launch at login and install Stop hooks.
 
 **Push selected files** in Export sends the selected agent files. Open **Sync settings** in the export preview to edit the same destination as daily sync. If no destination is saved, choose **Save and push files** to send just the selection, or **Save settings** to configure it without uploading. Save a bundle to include Git history and working changes.
 
@@ -273,11 +273,13 @@ When a previously received file is missing locally, choose **Restore remote copy
 
 `threadtote auto-sync run` returns a JSON report and exits with code 3 when incoming items need attention, a previous local copy is missing, or a sync record could not be saved. Check `pull_issues`, `conflicts[].local_missing`, and `recording_error` alongside the counts of files already written. Use `auto-sync resolve --use-remote` or `--keep-local` with the device, agent, category, and path from the report.
 
+Ordinary success messages clear after four seconds. Open **Sync history** for previous results, backup paths and grouped automatic checks. Historical removal counts describe that run. Only the current review shows outstanding removals. **View full list** shows file sizes. Git can report upload and download rates while transferring packed objects.
+
 ### Workspace sync and recovery
 
 Open **Sync overview** and expand a project to see its sessions, associated memories, repository and pending changes. **Other sessions and files** includes items without a reliable project match. **Global environment** groups skills, shared settings, instructions and other unassociated resources. **View pending files** limits the file list to that group. **Sync now** always checks all enabled apps.
 
-The sync repository stores the environment and project references. Project code comes from each original repository. Project rows show **Linked**, **Unlinked**, **Local project** or **Needs review**. Expand a row to distinguish an address shared by this device from a checkout matched on this computer. Sharing an address does not mean another device has cloned the repository. Expand a local project to inspect its checkout. Recent discovery results are reused for 30 seconds. Changing the destination clears them.
+The sync repository stores the environment and project references. Project code comes from each original repository. Pin common projects from the overview. Changes and recent sessions come first after pins. Git worktrees are grouped under the main checkout when it is present. Search includes folded temporary workspaces. Refresh manually to reorder. See **Origin shared** on the source and **Repository matched** for a confirmed local match. Expand a row to distinguish an address shared by this device from a checkout matched on this computer. Sharing an address does not mean another device has cloned the repository. Expand a local project to inspect its checkout. Recent discovery results are reused for 30 seconds. Changing the destination clears them.
 
 1. **Source device.** Choose **Sync now**. Review **Settings → Auto-sync → Project associations** to change sharing. Private Git sync includes the workspace path, credential-stripped HTTP, HTTPS or SSH origin, branch and commit for linked sessions by default. Shared folders default to file-only sync. You can change this setting for either transport. For HTTP origins, update both devices and choose **Sync now** on the source once, even when sessions have not changed. Older readers can still read sessions without the HTTP address. Normal sync does not bundle project code.
 2. **Receiver.** Open **Sync overview** and expand a project. Choose **Unlinked projects** to review missing checkouts together. ThreadTote matches origins against mapped paths, local session repositories and common project folders. Choose a checkout if several match. **Find repositories in a folder** searches up to five levels beneath your chosen folder. Confirm the link to remember your choice. Linking leaves the current branch, index and edits intact.

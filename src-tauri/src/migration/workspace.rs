@@ -26,6 +26,36 @@ pub(super) struct WorkspaceSnapshots {
     pub(super) preview: Vec<Value>,
 }
 
+// A linked worktree uses a .git file. Ask Git which common repository
+// owns it. Never infer repository identity from a folder name or origin.
+pub(super) fn worktree_parents<'a>(
+    roots: impl Iterator<Item = &'a PathBuf>,
+) -> BTreeMap<String, String> {
+    roots
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|root| {
+            if !root.join(".git").is_file() {
+                return None;
+            }
+            let dir =
+                String::from_utf8(git(root, &["rev-parse", "--git-common-dir"]).ok()?).ok()?;
+            let common = root
+                .join(dir.trim_end_matches(['\n', '\r']))
+                .canonicalize()
+                .ok()?;
+            if common.file_name()? != ".git" || !common.join("worktrees").is_dir() {
+                return None;
+            }
+            let main = common.parent()?;
+            if main == root {
+                return None;
+            }
+            Some((path_name(root).ok()?, path_name(main).ok()?))
+        })
+        .collect()
+}
+
 pub(super) fn object_sizes<'a>(roots: impl Iterator<Item = &'a PathBuf>) -> BTreeMap<String, u64> {
     roots
         .collect::<BTreeSet<_>>()
@@ -507,6 +537,48 @@ fn restore_project(stage: &Path, project: Option<&Project>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::strip_windows_verbatim;
+
+    #[test]
+    fn links_only_git_verified_worktrees() {
+        use super::{git, git_path_name, worktree_parents};
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let main = base.join("primary");
+        let extra = base.join("secondary");
+        let other = base.join("other");
+        for dir in [&main, &other] {
+            std::fs::create_dir(dir).unwrap();
+            git(dir, &["init", "-q"]).unwrap();
+        }
+        git(
+            &main,
+            &[
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "base",
+            ],
+        )
+        .unwrap();
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                &git_path_name(&extra).unwrap(),
+            ],
+        )
+        .unwrap();
+        let result = worktree_parents([&main, &extra, &other].into_iter());
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[extra.to_str().unwrap()], main.to_str().unwrap());
+    }
 
     #[test]
     fn strips_windows_verbatim_prefixes_for_git() {

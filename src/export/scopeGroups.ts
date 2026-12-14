@@ -55,12 +55,15 @@ export function buildScopeGroups(scopes: AgentScopeSummary[]) {
           : category === "artifacts"
             ? inventory.artifact_sessions?.[path]
             : undefined;
+        const linkedRoots = new Set(linkedSessions?.map(session => inventory.session_locations?.[session])
+          .map(location => location && !location.within_codex_home ? location.git_root : null).filter(Boolean));
+        const inferred = linkedRoots.size === 1 ? [...linkedRoots][0] : undefined;
         const linkedRoot = category === "sessions"
           ? (!location?.within_codex_home ? location?.git_root : undefined)
           : category === "memories"
-            ? inventory.memory_workspaces?.[path]
+            ? inventory.memory_workspaces?.[path] ?? inferred
             : category === "artifacts"
-              ? inventory.artifact_workspaces?.[path]
+              ? inventory.artifact_workspaces?.[path] ?? inferred
               : undefined;
         const firstLinked = linkedSessions?.[0];
         const linkedSessionTitle = firstLinked
@@ -75,7 +78,7 @@ export function buildScopeGroups(scopes: AgentScopeSummary[]) {
             : undefined,
           title: category === "sessions" ? inventory.session_titles?.[path] ?? parseSessionPath(path).title : pathName(path),
           activityMs: category === "sessions" ? inventory.session_activity_ms?.[path] : undefined,
-          sizeBytes: category === "memories" ? inventory.memory_sizes?.[path] : undefined,
+          sizeBytes: category === "sessions" ? inventory.session_sizes?.[path] : category === "memories" ? inventory.memory_sizes?.[path] : undefined,
           selected: included.has(path),
           needsWorkspace: category === "sessions" && !location?.within_codex_home && (!linkedRoot || !chosen.has(linkedRoot)),
           project: linkedRoot ?? null,

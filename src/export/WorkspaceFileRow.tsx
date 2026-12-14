@@ -11,7 +11,7 @@ type FileStatus = AutoSyncItemStatus | "syncing";
 const fileStatus = {
   syncing: { label: "Syncing…", tone: "accent", icon: IconSync },
   synced: { label: "Synced", tone: "success", icon: IconCheck },
-  pending_chunked: { label: "Pending chunked sync", tone: "accent" },
+  pending_chunked: { label: "Pending upload", tone: "accent" },
   excluded_size: { label: "Exceeds 256 MiB sync limit", tone: "warning" },
   pending_removal: { label: "Pending remote removal", tone: "warning" },
   pending_update: { label: "Pending update", tone: "warning" },

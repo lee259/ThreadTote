@@ -1,7 +1,7 @@
 import { WorkspaceFileRow } from "../export/WorkspaceFileRow";
 import { useLanguage } from "../i18n/i18n";
 import { agentName } from "../shared/agents";
-import { pathName } from "../shared/format";
+import { formatSize, pathName } from "../shared/format";
 import type { AutoSyncStatusItem } from "../tauri/protocol";
 import { CATEGORIES } from "../export/selection";
 import type { PreviewItem } from "../export/ItemPreviewModal";
@@ -31,6 +31,7 @@ export function SyncPreviewFiles({ items, disabled, onPreview, mode = "removals"
             path={item.relative_path}
             metadata={<>
               <span>{agentName(item.agent)}</span>
+              {item.status !== "pending_removal" && <span className="tabular">{formatSize(item.bytes)}</span>}
               {description?.workspace && <span title={description.workspace}>{pathName(description.workspace)}</span>}
               <span className={`${styles.itemSubpath} mono`}>{item.relative_path}</span>
             </>}

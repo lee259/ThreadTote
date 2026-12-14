@@ -69,3 +69,12 @@ describe("project and environment overview", () => {
     expect(groups.projects[0]?.keys.size).toBe(0);
   });
 });
+
+it("counts a skill once in the inventory but keeps every transfer selectable", () => {
+  const files = ["SKILL.md", "assets/a.svg", "bin/tool"].map(name => item("skills", "review/" + name));
+  const result = groupProjects([scope], ["codex"], files);
+  expect(result.global.categories.get("skills")).toBe(1);
+  expect(result.global.outgoing).toBe(3);
+  expect(result.global.keys.size).toBe(3);
+  expect(result.projects[0]?.categories.get("sessions")).toBe(1);
+});
