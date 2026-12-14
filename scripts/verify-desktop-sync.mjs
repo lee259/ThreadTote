@@ -193,7 +193,7 @@ export async function verifyInstalledSync({ call, evaluate, waitFor }, root) {
   await waitFor("the incremental push to appear in history as manual", () =>
     evaluate(dialog => {
       const labels = [...document.querySelectorAll(`${dialog} span`)];
-      return labels.some(label => label.textContent === "Sent 24 new, 1 updated, 0 removed · Received 0 new, 0 updated"
+      return labels.some(label => label.textContent === "Uploaded 24 new · Updated 1 remote"
         && label.parentElement.innerText.includes("Manual sync"));
     }, 'section[aria-label="Sync history"]'));
   function measureSyncFrame(page) {
