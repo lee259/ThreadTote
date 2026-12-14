@@ -54,6 +54,7 @@ impl Fixture {
             .current_dir(&self.home)
             .env("HOME", &self.home)
             .env("USERPROFILE", &self.home)
+            .env("THREADTOTE_CLI_HOME", &self.home)
             .env("THREADTOTE_SYNC_CONFIG", self.home.join("sync.toml"))
             .env("THREADTOTE_HOOKS_CONFIG", self.home.join("hooks.toml"))
             .arg("--codex-home")
@@ -3210,7 +3211,7 @@ fn cli_conflict_protection_checks_reviewed_versions_and_batch_decisions() -> mig
 #[test]
 fn cli_maintenance_reuses_verified_history_and_preserves_cache_backups() -> migration::Result<()> {
     let f = Fixture::new()?;
-    let repo = f.home.join("remote.git");
+    let repo = f._temp.path().join("remote.git");
     assert!(Command::new("git")
         .args(["init", "--bare", "-q", "-b", "main"])
         .arg(&repo)
@@ -3288,7 +3289,7 @@ fn cli_legacy_cleanup_and_cas_upgrade_both_require_review_and_support_undo() -> 
         &repo,
         &[
             &["init", "-q", "-b", "main"],
-            &["add", "devices"],
+            &["-c", "core.autocrlf=false", "add", "devices"],
             &[
                 "-c",
                 "user.name=Fixture",
@@ -3301,7 +3302,7 @@ fn cli_legacy_cleanup_and_cas_upgrade_both_require_review_and_support_undo() -> 
             ],
         ],
     )?;
-    let bare = a.home.join("remote.git");
+    let bare = a._temp.path().join("remote.git");
     git_fixture(
         &repo,
         &[&["clone", "--bare", "-q", ".", bare.to_str().unwrap()]],
@@ -3372,6 +3373,7 @@ fn cli_configuration_and_overview_do_not_run_sync_or_hooks() -> migration::Resul
         Command::new(env!("CARGO_BIN_EXE_threadtote"))
             .env("HOME", &fixture.home)
             .env("USERPROFILE", &fixture.home)
+            .env("THREADTOTE_CLI_HOME", &fixture.home)
             .env("THREADTOTE_HOOKS_CONFIG", fixture.home.join("hooks.toml"))
             .args(["hooks", "save"])
             .arg(&hook_file)

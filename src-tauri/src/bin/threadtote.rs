@@ -419,6 +419,15 @@ impl From<Pick> for Selection {
 
 fn run(cli: Cli) -> migration::Result<Option<Value>> {
     let home_dir = || -> migration::Result<PathBuf> {
+        // Windows resolves the profile through Known Folders even when HOME
+        // and USERPROFILE are overridden by an isolated CLI caller.
+        if let Some(path) = std::env::var_os("THREADTOTE_CLI_HOME") {
+            let path = PathBuf::from(path);
+            if !path.is_absolute() {
+                return Err("THREADTOTE_CLI_HOME must be absolute.".into());
+            }
+            return Ok(path);
+        }
         dirs::home_dir().ok_or_else(|| "Could not locate the home directory".into())
     };
     let roots = || -> migration::Result<Roots> {
@@ -445,10 +454,20 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
     };
     match action {
         Action::Tui => unreachable!("The terminal action is handled before JSON commands"),
-        Action::PreviewItem { category, path, limit } => migration::preview_item_with_options(
-            roots()?, cli.agent, category, &path, migration::PreviewOptions { limit },
+        Action::PreviewItem {
+            category,
+            path,
+            limit,
+        } => migration::preview_item_with_options(
+            roots()?,
+            cli.agent,
+            category,
+            &path,
+            migration::PreviewOptions { limit },
         ),
-        Action::BundleEncrypted { bundle } => Ok(json!({ "encrypted": migration::bundle_encrypted(bundle)? })),
+        Action::BundleEncrypted { bundle } => {
+            Ok(json!({ "encrypted": migration::bundle_encrypted(bundle)? }))
+        }
         Action::RestoreReport { dest } => migration::load_restore_report(&dest),
         Action::Inventory => migration::inventory_for(roots()?, cli.agent),
         Action::Dependencies { projects } => {
@@ -615,211 +634,250 @@ fn run(cli: Cli) -> migration::Result<Option<Value>> {
                 }
             }
         }
-        Action::AutoSync { command } => {
-            let home = home_dir()?;
-            match command {
-                AutoSyncCommand::Configure { file } => {
-                    let config: AutoSyncConfig = serde_json::from_slice(&std::fs::read(file)?)?;
-                    auto_sync::save_config(&home, &config)?;
-                    Ok(json!({ "config_path": auto_sync::config_path(&home) }))
-                }
-                AutoSyncCommand::Overview => sync_actions::overview(&home, roots()?),
-                AutoSyncCommand::Cleanup { command } => Ok(auto_sync::dedup::execute_with_progress(
-                    &home, &auto_sync::load_config(&home)?, command, |_, _| {},
-                )?),
-                AutoSyncCommand::Compact { command } => Ok(serde_json::to_value(
-                    auto_sync::compact::execute(&home, &auto_sync::load_config(&home)?, command,
-                        &std::sync::atomic::AtomicBool::new(false), |_| {})?,
-                )?),
-                AutoSyncCommand::RepairCache { apply } => sync_actions::repair(&home, apply),
-                AutoSyncCommand::RestoreProjects { folder, apply } => {
-                    sync_actions::restore_projects(&home, roots()?, folder, apply)
-                }
-                AutoSyncCommand::ResolveAll { use_remote, apply, .. } => {
-                    sync_actions::resolve_all(&home, roots()?, use_remote, apply)
-                }
-                AutoSyncCommand::Workspace { command } => Ok(auto_sync::workspaces::execute(
-                    &home, &roots()?, &auto_sync::load_config(&home)?, command,
-                )?),
-                AutoSyncCommand::Status { files } => {
-                    let config = auto_sync::load_config(&home)?;
-                    let mut report = json!({
-                        "config_path": auto_sync::config_path(&home),
-                        "config": config,
-                    });
-                    if files {
-                        report["snapshot"] = serde_json::to_value(
-                            auto_sync::inspect_auto_sync_status(&home, roots()?, &config)?
-                        )?;
-                    }
-                    Ok(report)
-                }
-                AutoSyncCommand::PreviewRemovals => {
-                    let config = auto_sync::load_config(&home)?;
-                    let review = auto_sync::preview_sync_removals(roots()?, &config)?;
-                    Ok(serde_json::to_value(review)?)
-                }
-                AutoSyncCommand::PushSelection { selection } => {
-                    let config = auto_sync::load_config(&home)?;
-                    let selections: Vec<Selection> = serde_json::from_reader(std::fs::File::open(selection)?)?;
-                    let report = auto_sync::push_selection_with_controls(
-                        &home, roots()?, &config, &selections,
-                        &std::sync::atomic::AtomicBool::new(false), &mut |_| {},
-                    )?;
-                    Ok(serde_json::to_value(report)?)
-                }
-                AutoSyncCommand::Init {
-                    transport,
-                    repo,
-                    branch,
-                    folder,
-                    device,
-                    recipient,
-                    identity,
-                    interval_minutes,
-                    enabled,
-                    path_map,
-                } => {
-                    let transport = match transport.to_ascii_lowercase().as_str() {
-                        "git" => SyncTransport::Git {
-                            repo_url: repo.ok_or("--repo is required when --transport git")?,
-                            branch,
-                            local_clone: auto_sync::default_clone_dir(&home),
-                        },
-                        "folder" => SyncTransport::Folder {
-                            path: folder.ok_or("--folder is required when --transport folder")?,
-                        },
-                        other => return Err(format!("Unsupported transport '{other}'. Use 'git' or 'folder'.").into()),
-                    };
-                    let mut path_mappings = Vec::new();
-                    for raw in path_map {
-                        let Some((remote, local)) = raw.split_once('=') else {
-                            return Err(format!("Invalid --path-map '{raw}'. Use REMOTE_PREFIX=LOCAL_PREFIX.").into());
-                        };
-                        let remote_prefix = remote.trim().to_owned();
-                        let local_prefix = local.trim().to_owned();
-                        if remote_prefix.is_empty() || local_prefix.is_empty() {
-                            return Err(format!("Invalid --path-map '{raw}'. Both remote and local prefixes are required.").into());
-                        }
-                        path_mappings.push(PathMapping {
-                            remote_prefix,
-                            local_prefix,
-                        });
-                    }
-                    let config = AutoSyncConfig {
-                        enabled,
-                        transport,
-                        device_id: device.unwrap_or_else(auto_sync::default_device_id),
-                        agents: vec![migration::Agent::Codex, migration::Agent::ClaudeCode],
-                        recipient,
-                        identity,
-                        interval_minutes,
-                        schedule: Some(auto_sync::SyncSchedule::Interval {
-                            minutes: interval_minutes,
-                        }),
-                        auto_merge: true,
-                        path_mappings,
-                        share_workspaces: None,
-            keep_running_in_background: true,
-                    };
-                    auto_sync::save_config(&home, &config)?;
-                    Ok(json!({
-                        "config_path": auto_sync::config_path(&home),
-                        "config": config,
-                    }))
-                }
-                AutoSyncCommand::Run {
-                    push_only,
-                    pull_only,
-                    apply_removals,
-                } => {
-                    let config = auto_sync::load_config(&home)?;
-                    let direction = if push_only {
-                        SyncDirection::Push
-                    } else if pull_only {
-                        SyncDirection::Pull
-                    } else {
-                        SyncDirection::Both
-                    };
-                    let roots = roots()?;
-                    let report = if let Some(plan) = apply_removals {
-                        auto_sync::run_auto_sync_with_removal_plan(&home, roots, &config, direction, &plan)?
-                    } else {
-                        auto_sync::run_auto_sync(&home, roots, &config, direction)?
-                    };
-                    Ok(serde_json::to_value(report)?)
-                }
-                AutoSyncCommand::InstallClaudeHook {
-                    bin,
-                    event,
-                    command,
-                } => {
-                    let claude_home = roots()?.claude_home().to_path_buf();
-                    let settings = auto_sync::install_claude_stop_hook(
-                        &claude_home,
-                        &bin,
-                        Some(&event),
-                        command.as_deref(),
-                    )?;
-                    Ok(json!({ "settings_path": settings, "event": event, "installed": true }))
-                }
-                AutoSyncCommand::InstallCodexHook {
-                    bin,
-                    event,
-                    command,
-                } => {
-                    let codex_home = roots()?.codex_home().to_path_buf();
-                    let hooks_path = auto_sync::install_codex_stop_hook(
-                        &codex_home,
-                        &bin,
-                        Some(&event),
-                        command.as_deref(),
-                    )?;
-                    Ok(json!({ "settings_path": hooks_path, "event": event, "installed": true }))
-                }
-                AutoSyncCommand::Test => {
-                    let config = auto_sync::load_config(&home)?;
-                    let result = auto_sync::test_connection(&home, &config)?;
-                    Ok(serde_json::to_value(result)?)
-                }
-                AutoSyncCommand::History { limit } => {
-                    let history = auto_sync::load_history(&home, limit);
-                    let pending_conflicts = auto_sync::pending_conflicts(&home)?;
-                    Ok(json!({
-                        "history": history,
-                        "pending_conflicts": pending_conflicts,
-                    }))
-                }
-                AutoSyncCommand::Resolve {
-                    device, agent, category, path, keep_local, use_remote, preview, review_hash,
-                } => {
-                    if !preview && !keep_local && !use_remote {
-                        return Err("Specify --preview, --keep-local or --use-remote.".into());
-                    }
-                    let item = auto_sync::pending_conflict(&home, &device, agent, &category, &path)?;
-                    sync_actions::resolve(&home, roots()?, item, preview, use_remote, review_hash)
-                }
-                AutoSyncCommand::Scheduler { action } => match action.to_ascii_lowercase().as_str()
-                {
-                    "status" => Ok(serde_json::to_value(auto_sync::scheduler_status(&home))?),
-                    "install" => {
-                        let config = auto_sync::load_config(&home)?;
-                        let status = auto_sync::install_scheduler(&home, &config, None)?;
-                        Ok(serde_json::to_value(status)?)
-                    }
-                    "remove" | "uninstall" => {
-                        let status = auto_sync::uninstall_scheduler(&home)?;
-                        Ok(serde_json::to_value(status)?)
-                    }
-                    other => Err(
-                        format!("Unsupported scheduler action '{other}'. Use status, install, or remove.")
-                            .into(),
-                    ),
-                },
-            }
-        }
+        Action::AutoSync { command } => run_sync_command(command, home_dir()?, roots),
     }
     .map(Some)
+}
+
+fn run_sync_command(
+    command: AutoSyncCommand,
+    home: PathBuf,
+    roots: impl Fn() -> migration::Result<Roots>,
+) -> migration::Result<Value> {
+    match command {
+        AutoSyncCommand::Configure { file } => {
+            let config: AutoSyncConfig = serde_json::from_slice(&std::fs::read(file)?)?;
+            auto_sync::save_config(&home, &config)?;
+            Ok(json!({ "config_path": auto_sync::config_path(&home) }))
+        }
+        AutoSyncCommand::Overview => sync_actions::overview(&home, roots()?),
+        AutoSyncCommand::Cleanup { command } => Ok(auto_sync::dedup::execute_with_progress(
+            &home,
+            &auto_sync::load_config(&home)?,
+            command,
+            |_, _| {},
+        )?),
+        AutoSyncCommand::Compact { command } => {
+            Ok(serde_json::to_value(auto_sync::compact::execute(
+                &home,
+                &auto_sync::load_config(&home)?,
+                command,
+                &std::sync::atomic::AtomicBool::new(false),
+                |_| {},
+            )?)?)
+        }
+        AutoSyncCommand::RepairCache { apply } => sync_actions::repair(&home, apply),
+        AutoSyncCommand::RestoreProjects { folder, apply } => {
+            sync_actions::restore_projects(&home, roots()?, folder, apply)
+        }
+        AutoSyncCommand::ResolveAll {
+            use_remote, apply, ..
+        } => sync_actions::resolve_all(&home, roots()?, use_remote, apply),
+        AutoSyncCommand::Workspace { command } => Ok(auto_sync::workspaces::execute(
+            &home,
+            &roots()?,
+            &auto_sync::load_config(&home)?,
+            command,
+        )?),
+        AutoSyncCommand::Status { files } => {
+            let config = auto_sync::load_config(&home)?;
+            let mut report = json!({
+                "config_path": auto_sync::config_path(&home),
+                "config": config,
+            });
+            if files {
+                report["snapshot"] = serde_json::to_value(auto_sync::inspect_auto_sync_status(
+                    &home,
+                    roots()?,
+                    &config,
+                )?)?;
+            }
+            Ok(report)
+        }
+        AutoSyncCommand::PreviewRemovals => {
+            let config = auto_sync::load_config(&home)?;
+            let review = auto_sync::preview_sync_removals(roots()?, &config)?;
+            Ok(serde_json::to_value(review)?)
+        }
+        AutoSyncCommand::PushSelection { selection } => {
+            let config = auto_sync::load_config(&home)?;
+            let selections: Vec<Selection> =
+                serde_json::from_reader(std::fs::File::open(selection)?)?;
+            let report = auto_sync::push_selection_with_controls(
+                &home,
+                roots()?,
+                &config,
+                &selections,
+                &std::sync::atomic::AtomicBool::new(false),
+                &mut |_| {},
+            )?;
+            Ok(serde_json::to_value(report)?)
+        }
+        AutoSyncCommand::Init {
+            transport,
+            repo,
+            branch,
+            folder,
+            device,
+            recipient,
+            identity,
+            interval_minutes,
+            enabled,
+            path_map,
+        } => {
+            let transport = match transport.to_ascii_lowercase().as_str() {
+                "git" => SyncTransport::Git {
+                    repo_url: repo.ok_or("--repo is required when --transport git")?,
+                    branch,
+                    local_clone: auto_sync::default_clone_dir(&home),
+                },
+                "folder" => SyncTransport::Folder {
+                    path: folder.ok_or("--folder is required when --transport folder")?,
+                },
+                other => {
+                    return Err(
+                        format!("Unsupported transport '{other}'. Use 'git' or 'folder'.").into(),
+                    )
+                }
+            };
+            let mut path_mappings = Vec::new();
+            for raw in path_map {
+                let Some((remote, local)) = raw.split_once('=') else {
+                    return Err(format!(
+                        "Invalid --path-map '{raw}'. Use REMOTE_PREFIX=LOCAL_PREFIX."
+                    )
+                    .into());
+                };
+                let remote_prefix = remote.trim().to_owned();
+                let local_prefix = local.trim().to_owned();
+                if remote_prefix.is_empty() || local_prefix.is_empty() {
+                    return Err(format!(
+                        "Invalid --path-map '{raw}'. Both remote and local prefixes are required."
+                    )
+                    .into());
+                }
+                path_mappings.push(PathMapping {
+                    remote_prefix,
+                    local_prefix,
+                });
+            }
+            let config = AutoSyncConfig {
+                enabled,
+                transport,
+                device_id: device.unwrap_or_else(auto_sync::default_device_id),
+                agents: vec![migration::Agent::Codex, migration::Agent::ClaudeCode],
+                recipient,
+                identity,
+                interval_minutes,
+                schedule: Some(auto_sync::SyncSchedule::Interval {
+                    minutes: interval_minutes,
+                }),
+                auto_merge: true,
+                path_mappings,
+                share_workspaces: None,
+                keep_running_in_background: true,
+            };
+            auto_sync::save_config(&home, &config)?;
+            Ok(json!({
+                "config_path": auto_sync::config_path(&home),
+                "config": config,
+            }))
+        }
+        AutoSyncCommand::Run {
+            push_only,
+            pull_only,
+            apply_removals,
+        } => {
+            let config = auto_sync::load_config(&home)?;
+            let direction = if push_only {
+                SyncDirection::Push
+            } else if pull_only {
+                SyncDirection::Pull
+            } else {
+                SyncDirection::Both
+            };
+            let roots = roots()?;
+            let report = if let Some(plan) = apply_removals {
+                auto_sync::run_auto_sync_with_removal_plan(&home, roots, &config, direction, &plan)?
+            } else {
+                auto_sync::run_auto_sync(&home, roots, &config, direction)?
+            };
+            Ok(serde_json::to_value(report)?)
+        }
+        AutoSyncCommand::InstallClaudeHook {
+            bin,
+            event,
+            command,
+        } => {
+            let claude_home = roots()?.claude_home().to_path_buf();
+            let settings = auto_sync::install_claude_stop_hook(
+                &claude_home,
+                &bin,
+                Some(&event),
+                command.as_deref(),
+            )?;
+            Ok(json!({ "settings_path": settings, "event": event, "installed": true }))
+        }
+        AutoSyncCommand::InstallCodexHook {
+            bin,
+            event,
+            command,
+        } => {
+            let codex_home = roots()?.codex_home().to_path_buf();
+            let hooks_path = auto_sync::install_codex_stop_hook(
+                &codex_home,
+                &bin,
+                Some(&event),
+                command.as_deref(),
+            )?;
+            Ok(json!({ "settings_path": hooks_path, "event": event, "installed": true }))
+        }
+        AutoSyncCommand::Test => {
+            let config = auto_sync::load_config(&home)?;
+            let result = auto_sync::test_connection(&home, &config)?;
+            Ok(serde_json::to_value(result)?)
+        }
+        AutoSyncCommand::History { limit } => {
+            let history = auto_sync::load_history(&home, limit);
+            let pending_conflicts = auto_sync::pending_conflicts(&home)?;
+            Ok(json!({
+                "history": history,
+                "pending_conflicts": pending_conflicts,
+            }))
+        }
+        AutoSyncCommand::Resolve {
+            device,
+            agent,
+            category,
+            path,
+            keep_local,
+            use_remote,
+            preview,
+            review_hash,
+        } => {
+            if !preview && !keep_local && !use_remote {
+                return Err("Specify --preview, --keep-local or --use-remote.".into());
+            }
+            let item = auto_sync::pending_conflict(&home, &device, agent, &category, &path)?;
+            sync_actions::resolve(&home, roots()?, item, preview, use_remote, review_hash)
+        }
+        AutoSyncCommand::Scheduler { action } => match action.to_ascii_lowercase().as_str() {
+            "status" => Ok(serde_json::to_value(auto_sync::scheduler_status(&home))?),
+            "install" => {
+                let config = auto_sync::load_config(&home)?;
+                let status = auto_sync::install_scheduler(&home, &config, None)?;
+                Ok(serde_json::to_value(status)?)
+            }
+            "remove" | "uninstall" => {
+                let status = auto_sync::uninstall_scheduler(&home)?;
+                Ok(serde_json::to_value(status)?)
+            }
+            other => Err(format!(
+                "Unsupported scheduler action '{other}'. Use status, install, or remove."
+            )
+            .into()),
+        },
+    }
 }
 
 fn main() -> ExitCode {
