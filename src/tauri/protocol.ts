@@ -621,10 +621,10 @@ export interface Desktop {
   pick(kind: Pick): Promise<string | null>;
   previewItem(category: "skills" | "sessions" | "artifacts" | "guidance" | "memories" | "configuration", name: string, agent?: Agent, limit?: number): Promise<ItemPreview>;
   previewExport(selection: Selection, recipient?: string, onProgress?: (progress: ExportPreviewProgress) => void): Promise<ExportPreview>;
-  saveExport(selection: Selection, approvedPlan: string, recipient?: string): Promise<SavedBundle | null>;
+  saveExport(selection: Selection, approvedPlan: string, recipient?: string, onProgress?: (progress: ExportPreviewProgress) => void): Promise<SavedBundle | null>;
   previewExportSet(selections: Selection[], recipient?: string, onProgress?: (progress: ExportPreviewProgress) => void): Promise<ExportPreview>;
   cancelExportPreview(): Promise<void>;
-  saveExportSet(selections: Selection[], approvedPlan: string, recipient?: string): Promise<SavedBundle | null>;
+  saveExportSet(selections: Selection[], approvedPlan: string, recipient?: string, onProgress?: (progress: ExportPreviewProgress) => void): Promise<SavedBundle | null>;
   generateKey(): Promise<{ identity: string; recipient: string } | null>;
   bundleEncrypted(bundle: string): Promise<boolean>;
   restore(bundle: string, identity: string | undefined, dest: string, approvedPlan?: string, relinks?: Record<string, string>, existingProject?: string, onProgress?: (progress: RestoreProgress) => void): Promise<RestoreReport>;

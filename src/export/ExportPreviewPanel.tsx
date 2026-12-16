@@ -186,12 +186,13 @@ export function ExportPreviewPanel({
             </div>
           </header>
 
+          {task}
           <div className={previewStyles.reviewBody}>
             <WorkbenchRoute
               source={{ label: t("Source"), value: t("Local agent files") }}
               destination={{ label: t("Destination"), value: t("Choose when saving") }}
             />
-            {task ?? (staleReason
+            {!task && (staleReason
               ? <WorkbenchTask label={t("Export preview needs refresh")} tone="warning" meta={errorText(staleReason)} />
               : changedPaths?.length
                 ? <WorkbenchTask label={t("Export preview refreshed")}

@@ -180,21 +180,6 @@ pub(super) fn workspace_prefix(index: usize) -> String {
     }
 }
 
-pub(super) fn snapshot_projects(
-    selected: &mut Selected,
-    cache: &TempDir,
-    include_bundle: bool,
-) -> Result<WorkspaceSnapshots> {
-    let mut noop = |_| {};
-    snapshot_projects_cancellable(
-        selected,
-        cache,
-        include_bundle,
-        &std::sync::atomic::AtomicBool::new(false),
-        &mut noop,
-    )
-}
-
 pub(super) fn snapshot_projects_cancellable(
     selected: &mut Selected,
     cache: &TempDir,
@@ -265,8 +250,8 @@ pub(super) fn snapshot_projects_cancellable(
                         if let Ok(mut guard) = results.lock() {
                             guard[index] = Some(item);
                         }
-                        let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
                         if let Ok(mut cb) = progress_lock.lock() {
+                            let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
                             (*cb)(super::ExportPreviewProgress {
                                 provider_index: 0,
                                 provider_total: 1,
@@ -314,10 +299,12 @@ pub(super) fn snapshot_projects_cancellable(
                 .into_iter()
                 .map(|(name, path)| (format!("{prefix}{name}"), path)),
         );
-        plan.push(json!({
-            "source": project.cwd, "head": project.head, "branch": project.branch,
-            "tracked_files": tracked, "changes": changes.lines().collect::<Vec<_>>(),
-        }));
+        if !include_bundle {
+            plan.push(json!({
+                "source": project.cwd, "head": project.head, "branch": project.branch,
+                "tracked_files": tracked, "changes": changes.lines().collect::<Vec<_>>(),
+            }));
+        }
         if index == 0 {
             primary = Some(project);
         } else {

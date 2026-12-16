@@ -1,5 +1,4 @@
-import { ExportPreviewProgress } from "./ExportPreviewProgress";
-import { WorkbenchTask } from "../shared/WorkbenchTask";
+import { ExportTask } from "./ExportPreviewProgress";
 import * as scopeStyles from "./WorkspaceScope.css";
 import type { ExportViewProps } from "./ExportView.types";
 import { SavedBundlePanel } from "./ExportOverview";
@@ -37,7 +36,7 @@ export function ExportView({
   scanning,
   preparingPreview,
   previewProviders,
-  previewProgress,
+  exportProgress,
   saving,
   onToggleFile,
   onBatchToggleFiles,
@@ -159,8 +158,9 @@ export function ExportView({
     </div>
   );
 
-  const task = preparingPreview ? <ExportPreviewProgress providers={previewProviders} progress={previewProgress} />
-    : saving ? <WorkbenchTask label={t("Exporting the bundle…")} running /> : undefined;
+  const task = preparingPreview || saving
+    ? <ExportTask previewProviders={previewProviders} exportProgress={exportProgress} saving={saving} />
+    : undefined;
 
   if (savedPath) {
     return (

@@ -56,13 +56,15 @@ const nativeDesktop: Desktop = {
     return invoke<ExportPreview>("preview_export_set", { selections, recipient, progress });
   },
   cancelExportPreview: () => invoke<void>("cancel_export_preview"),
-  async saveExport(selection, approvedPlan, recipient) {
+  async saveExport(selection, approvedPlan, recipient, onProgress) {
     const output = await pickExportPath(recipient);
-    return output ? invoke<SavedBundle>("save_export", { selection, approvedPlan, recipient, output }) : null;
+    const progress = output && onProgress ? new Channel(onProgress) : undefined;
+    return output ? invoke<SavedBundle>("save_export", { selection, approvedPlan, recipient, output, progress }) : null;
   },
-  async saveExportSet(selections, approvedPlan, recipient) {
+  async saveExportSet(selections, approvedPlan, recipient, onProgress) {
     const output = await pickExportPath(recipient);
-    return output ? invoke<SavedBundle>("save_export_set", { selections, approvedPlan, recipient, output }) : null;
+    const progress = output && onProgress ? new Channel(onProgress) : undefined;
+    return output ? invoke<SavedBundle>("save_export_set", { selections, approvedPlan, recipient, output, progress }) : null;
   },
   bundleEncrypted: (bundle) => invoke<boolean>("bundle_encrypted", { bundle }),
   async generateKey() {

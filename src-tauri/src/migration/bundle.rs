@@ -1,8 +1,8 @@
 //! Migration bundle codecs, integrity checks, and publication.
 use super::{
-    claude, configuration, hash_copy, hash_copy_with_buffer, is_rollout, memory, parent, parts,
-    references, report_bytes, split_absolute, validate_names, workspace::Project, Agent, Result,
-    ARTIFACT_ROOTS, CODEX_ARCHIVE_ONLY_FORMAT, SESSION_ROOTS,
+    claude, configuration, hash_copy_with_buffer, is_rollout, memory, parent, parts, references,
+    report_bytes, split_absolute, validate_names, workspace::Project, Agent, ExportCallback,
+    ExportPreviewProgress, Result, ARTIFACT_ROOTS, CODEX_ARCHIVE_ONLY_FORMAT, SESSION_ROOTS,
 };
 use age::{secrecy::ExposeSecret, x25519};
 use serde::{Deserialize, Serialize};
@@ -90,21 +90,29 @@ pub(super) fn export_entry(
     member: String,
     output: &mut impl Write,
     metadata: Option<&mut Vec<u8>>,
+    mut report: impl FnMut(u64),
 ) -> Result<Entry> {
     let mut source = fs::File::open(file)?;
     let before = source.metadata()?;
+    let mut buffer = vec![0; 128 * 1024];
     let (sha256, bytes) = if let Some(metadata) = metadata {
         let mut reader = BufReader::new(&mut source);
         reader
             .by_ref()
             .take(4 * 1024 * 1024)
             .read_until(b'\n', metadata)?;
-        hash_copy(&mut metadata.as_slice().chain(reader), output)?
+        hash_copy_with_buffer(
+            &mut metadata.as_slice().chain(reader),
+            output,
+            &mut buffer,
+            &mut report,
+        )?
     } else {
-        hash_copy(&mut source, output)?
+        hash_copy_with_buffer(&mut source, output, &mut buffer, &mut report)?
     };
     source.rewind()?;
-    let (current, current_size) = hash_copy(&mut source, &mut io::sink())?;
+    let (current, current_size) =
+        hash_copy_with_buffer(&mut source, &mut io::sink(), &mut buffer, report)?;
     let after = source.metadata()?;
     if before.len() != bytes
         || sha256 != current
@@ -125,45 +133,79 @@ pub(super) fn export_entry(
 pub(super) fn write(
     files: &BTreeMap<String, PathBuf>,
     mut manifest: Manifest,
-    output: &Path,
-    recipient: Option<&x25519::Recipient>,
-    approve: impl FnOnce(&Manifest) -> Result<()>,
-) -> Result<Manifest> {
+    progress: &mut ExportCallback<'_>,
+) -> Result<(fs::File, Manifest)> {
+    // Both the archive write and the source stability check read every byte.
+    let total = files.values().try_fold(0u64, |sum, path| {
+        fs::metadata(path).map(|m| sum.saturating_add(m.len().saturating_mul(2)))
+    })?;
+    let mut report = report_bytes(total, |percent| {
+        progress(ExportPreviewProgress::stage("packing", percent.into(), 100))
+    });
+    report(0);
     let mut archive = ZipWriter::new(tempfile()?);
     let options = SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
         .large_file(true);
     for (index, (name, file)) in files.iter().enumerate() {
         let member = format!("objects/{index}");
-        archive.start_file(&member, options)?;
+        archive.start_file(
+            &member,
+            if name.ends_with("git/project.bundle") {
+                options.compression_method(zip::CompressionMethod::Stored)
+            } else {
+                options
+            },
+        )?;
         manifest.files.insert(
             name.clone(),
-            export_entry(file, name, member, &mut archive, None)?,
+            export_entry(file, name, member, &mut archive, None, &mut report)?,
         );
     }
-    approve(&manifest)?;
     archive.start_file("manifest.json", options)?;
     serde_json::to_writer(&mut archive, &manifest)?;
-    publish(archive.finish()?, output, recipient)?;
-    Ok(manifest)
+    Ok((archive.finish()?, manifest))
+}
+
+pub(super) fn copy_archive(
+    mut file: fs::File,
+    output: &mut impl Write,
+    phase: &str,
+    progress: &mut ExportCallback<'_>,
+) -> Result<()> {
+    file.rewind()?;
+    let mut report = report_bytes(file.metadata()?.len(), |percent| {
+        progress(ExportPreviewProgress::stage(phase, percent.into(), 100))
+    });
+    report(0);
+    let mut buffer = vec![0; 256 * 1024];
+    loop {
+        let len = file.read(&mut buffer)?;
+        if len == 0 {
+            return Ok(());
+        }
+        output.write_all(&buffer[..len])?;
+        report(len as u64);
+    }
 }
 
 pub(super) fn publish(
-    mut plaintext: fs::File,
+    plaintext: fs::File,
     output: &Path,
     recipient: Option<&x25519::Recipient>,
+    progress: &mut ExportCallback<'_>,
 ) -> Result<()> {
-    plaintext.rewind()?;
     let mut bundle = NamedTempFile::new_in(parent(output))?;
     if let Some(recipient) = recipient {
         let encryptor =
             age::Encryptor::with_recipients(iter::once(recipient as &dyn age::Recipient))?;
         let mut writer = encryptor.wrap_output(&mut bundle)?;
-        io::copy(&mut plaintext, &mut writer)?;
+        copy_archive(plaintext, &mut writer, "encrypting", progress)?;
         writer.finish()?;
     } else {
-        io::copy(&mut plaintext, &mut bundle)?;
+        copy_archive(plaintext, &mut bundle, "writing", progress)?;
     }
+    progress(ExportPreviewProgress::stage("finishing", 0, 0));
     bundle.as_file().sync_all()?;
     bundle.persist_noclobber(output)?;
     Ok(())

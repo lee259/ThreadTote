@@ -1,17 +1,17 @@
 use super::{
-    bundle, export, load_restore_report, parent, plan_id, preview_export_cancellable,
-    publish_restore, restore_member, verify_provider,
+    bundle, load_restore_report, pack_provider, parent, plan_id, preview_export_cancellable,
+    publish_restore, restore_member, verify_provider, ExportCallback, ExportPreviewProgress,
 };
 use super::{Agent, RestoreProgress, Result, Roots, Selection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    fs::{self, File},
+    fs,
     io::{self, Seek},
     path::{Path, PathBuf},
 };
-use tempfile::{tempdir, tempdir_in, tempfile};
+use tempfile::{tempdir_in, tempfile};
 use zip::{write::SimpleFileOptions, ZipWriter};
 
 const HEADER: &str = "threadtote-providers.json";
@@ -35,19 +35,8 @@ fn member(agent: Agent) -> String {
     format!("{}.zip", slug(agent))
 }
 
-fn prepared(
-    roots: &Roots,
-    selections: &[Selection],
-    recipient: Option<&str>,
-) -> Result<(String, Vec<Value>)> {
-    let mut noop = |_| {};
-    prepared_cancellable(
-        roots,
-        selections,
-        recipient,
-        &std::sync::atomic::AtomicBool::new(false),
-        &mut noop,
-    )
+fn combined_id(recipient: Option<&str>, providers: &[&str], ids: &[&str]) -> Result<String> {
+    plan_id(json!(["export-provider-set-v1", recipient, providers, ids]))
 }
 
 fn prepared_cancellable(
@@ -85,15 +74,18 @@ fn prepared_cancellable(
     }
     let ids = previews
         .iter()
-        .map(|preview| &preview["plan_id"])
-        .collect::<Vec<_>>();
+        .map(|preview| {
+            preview["plan_id"]
+                .as_str()
+                .ok_or("Provider export plan is missing")
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok((
-        plan_id(json!([
-            "export-provider-set-v1",
+        combined_id(
             recipient,
-            providers.keys().collect::<Vec<_>>(),
-            ids
-        ]))?,
+            &providers.keys().copied().collect::<Vec<_>>(),
+            &ids,
+        )?,
         previews,
     ))
 }
@@ -142,51 +134,80 @@ pub fn preview_export_set_cancellable(
 
 pub fn export_set(
     roots: Roots,
-    mut selections: Vec<Selection>,
+    selections: Vec<Selection>,
     recipient: Option<&str>,
     output: PathBuf,
     approval: &str,
 ) -> Result<Value> {
+    export_set_with_progress(roots, selections, recipient, output, approval, &mut |_| {})
+}
+
+pub fn export_set_with_progress(
+    roots: Roots,
+    mut selections: Vec<Selection>,
+    recipient: Option<&str>,
+    output: PathBuf,
+    approval: &str,
+    progress: &mut ExportCallback<'_>,
+) -> Result<Value> {
+    let key = bundle::export_recipient(recipient)?;
+    let stale = "The export inputs changed. Refresh the preview.";
     if selections.len() == 1 {
-        return export(roots, selections.remove(0), recipient, output, approval);
+        let (file, manifest, id) =
+            pack_provider(roots, selections.remove(0), key.as_ref(), progress)?;
+        if id != approval {
+            return Err(stale.into());
+        }
+        bundle::publish(file, &output, key.as_ref(), progress)?;
+        return Ok(json!({
+            "agent": manifest.agent, "bundle": output, "files": manifest.files.keys().collect::<Vec<_>>(),
+            "memory_files": super::memory_files(&manifest.files),
+            "bundle_bytes": fs::metadata(&output).ok().map(|metadata| metadata.len()),
+        }));
     }
     if selections.is_empty() {
         return Err("Choose at least one provider to export.".into());
     }
     selections.sort_by_key(|selection| slug(selection.agent));
-    let (id, previews) = prepared(&roots, &selections, recipient)?;
-    if id != approval {
-        return Err("The export inputs changed. Refresh the preview.".into());
+    let providers: Vec<_> = selections.iter().map(|s| slug(s.agent)).collect();
+    if providers.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err("Choose each provider once.".into());
     }
-    let scratch = tempdir()?;
     let mut archive = ZipWriter::new(tempfile()?);
-    let options = SimpleFileOptions::default().large_file(true);
+    // Each member is already a ZIP. Deflating it again wastes CPU on Git packs.
+    let options = SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored)
+        .large_file(true);
     archive.start_file(HEADER, options)?;
-    let providers = selections.iter().map(|selection| selection.agent).collect();
     serde_json::to_writer(
         &mut archive,
         &ProviderManifest {
             version: VERSION,
-            providers,
+            providers: selections.iter().map(|s| s.agent).collect(),
         },
     )?;
     let mut results = Vec::new();
-    for (selection, preview) in selections.into_iter().zip(previews) {
-        let name = member(selection.agent);
-        let path = scratch.path().join(&name);
-        let id = preview["plan_id"]
-            .as_str()
-            .ok_or("Provider export plan is missing")?;
-        let result = export(roots.clone(), selection, None, path.clone(), id)?;
-        results.push(json!({"agent": result["agent"], "files": result["files"]}));
-        archive.start_file(name, options)?;
-        io::copy(&mut File::open(path)?, &mut archive)?;
+    let mut ids = Vec::new();
+    for (index, selection) in selections.into_iter().enumerate() {
+        let mut scoped = |mut event: ExportPreviewProgress| {
+            event.provider_index = index;
+            event.provider_total = providers.len();
+            progress(event);
+        };
+        let (file, manifest, id) = pack_provider(roots.clone(), selection, None, &mut scoped)?;
+        ids.push(id);
+        results.push(
+            json!({"agent": manifest.agent, "files": manifest.files.keys().collect::<Vec<_>>()}),
+        );
+        archive.start_file(member(manifest.agent), options)?;
+        bundle::copy_archive(file, &mut archive, "combining", &mut scoped)?;
     }
-    bundle::publish(
-        archive.finish()?,
-        &output,
-        bundle::export_recipient(recipient)?.as_ref(),
-    )?;
+    // Verify the actual archived inputs against the original preview before publication.
+    let ids = ids.iter().map(String::as_str).collect::<Vec<_>>();
+    if combined_id(recipient, &providers, &ids)? != approval {
+        return Err(stale.into());
+    }
+    bundle::publish(archive.finish()?, &output, key.as_ref(), progress)?;
     Ok(json!({
         "bundle": output,
         "providers": results,

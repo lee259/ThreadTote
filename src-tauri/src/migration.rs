@@ -36,7 +36,9 @@ mod workspace;
 
 pub use bundle::{bundle_encrypted, generate_key};
 use bundle::{export_entry, export_recipient, Entry, Manifest, VerifiedBundle};
-pub use bundle_set::{export_set, preview_export_set, preview_export_set_cancellable};
+pub use bundle_set::{
+    export_set, export_set_with_progress, preview_export_set, preview_export_set_cancellable,
+};
 pub use configuration::{manage as manage_configuration, ConfigurationAction};
 pub use continuation::restored_project_directory;
 pub use history::{restore_history, rollback_sync};
@@ -47,9 +49,7 @@ pub use memory::verify_restored_memories;
 pub use reconnect::{check_reconnection, dependency_inventory, dependency_inventory_for};
 pub use session_sync::{sync_sessions, sync_with_options, SyncOptions};
 pub use session_verification::verify_restored_sessions;
-use workspace::{
-    git, restore_workspaces, snapshot_projects, workspace_prefix, Project, WorkspaceSnapshots,
-};
+use workspace::{git, restore_workspaces, workspace_prefix, Project, WorkspaceSnapshots};
 
 const CODEX_ARCHIVE_ONLY_FORMAT: u32 = 7;
 
@@ -810,6 +810,7 @@ pub fn preview_export_cancellable(
                                 relative
                                     .filter(|r| !r.ends_with(".jsonl.zst"))
                                     .map(|_| &mut metadata),
+                                |_| {},
                             ) {
                                 Ok(entry) => break entry,
                                 Err(err)
@@ -1010,14 +1011,51 @@ pub fn export(
     output: PathBuf,
     approved_plan: &str,
 ) -> Result<Value> {
-    let recipient = export_recipient(recipient)?;
+    export_set(roots, vec![chosen], recipient, output, approved_plan)
+}
+
+type ExportCallback<'a> = dyn FnMut(ExportPreviewProgress) + Send + 'a;
+
+impl ExportPreviewProgress {
+    fn stage(phase: &str, completed: usize, total: usize) -> Self {
+        Self {
+            provider_index: 0,
+            provider_total: 1,
+            phase: phase.into(),
+            completed,
+            total,
+            detail: None,
+        }
+    }
+}
+
+fn pack_provider(
+    roots: Roots,
+    chosen: Selection,
+    recipient: Option<&x25519::Recipient>,
+    progress: &mut ExportCallback<'_>,
+) -> Result<(fs::File, Manifest, String)> {
+    progress(ExportPreviewProgress::stage("preparing", 0, 0));
     let cache = tempfile::tempdir()?;
     let mut selected = select(roots, chosen, &cache)?;
+    if !selected.projects.is_empty() {
+        progress(ExportPreviewProgress::stage(
+            "workspaces",
+            0,
+            selected.projects.len(),
+        ));
+    }
     let WorkspaceSnapshots {
         primary: project,
         additional: workspaces,
         ..
-    } = snapshot_projects(&mut selected, &cache, true)?;
+    } = workspace::snapshot_projects_cancellable(
+        &mut selected,
+        &cache,
+        true,
+        &std::sync::atomic::AtomicBool::new(false),
+        progress,
+    )?;
     let contains_claude_library =
         |name: &String| parts(name).is_ok_and(|path| claude_profile::bundle_library_file(&path));
     let format = match selected.agent {
@@ -1048,30 +1086,15 @@ pub fn export(
         knowledge: selected.knowledge.clone(),
         files: BTreeMap::new(),
     };
-    let manifest = bundle::write(
-        &selected.files,
-        manifest,
-        &output,
-        recipient.as_ref(),
-        |manifest| {
-            if export_plan_id(
-                &selected,
-                &manifest.project,
-                &manifest.workspaces,
-                &manifest.files,
-                recipient.as_ref(),
-            )? != approved_plan
-            {
-                return Err("The export inputs changed. Refresh the preview.".into());
-            }
-            Ok(())
-        },
+    let (file, manifest) = bundle::write(&selected.files, manifest, progress)?;
+    let id = export_plan_id(
+        &selected,
+        &manifest.project,
+        &manifest.workspaces,
+        &manifest.files,
+        recipient,
     )?;
-    Ok(json!({
-        "agent": manifest.agent, "bundle": output, "files": manifest.files.keys().collect::<Vec<_>>(),
-        "memory_files": memory_files(&manifest.files),
-        "bundle_bytes": fs::metadata(&output).ok().map(|metadata| metadata.len()),
-    }))
+    Ok((file, manifest, id))
 }
 
 fn is_memory_file(name: &str) -> bool {
@@ -1913,13 +1936,36 @@ mod tests {
         assert!(!output.exists());
         let refreshed = preview_export_set(roots.clone(), selections.clone(), None)?;
         assert_ne!(preview["plan_id"], refreshed["plan_id"]);
-        export_set(
+        let mut events = Vec::new();
+        export_set_with_progress(
             roots,
             selections,
             None,
             output.clone(),
             refreshed["plan_id"].as_str().unwrap(),
+            &mut |event| events.push(event),
         )?;
+        for index in 0..2 {
+            for phase in ["packing", "combining"] {
+                let steps = events
+                    .iter()
+                    .filter(|e| {
+                        e.phase == phase && e.provider_index == index && e.provider_total == 2
+                    })
+                    .map(|e| e.completed)
+                    .collect::<Vec<_>>();
+                assert_eq!(steps.first(), Some(&0));
+                assert_eq!(steps.last(), Some(&100));
+                assert!(steps.windows(2).all(|w| w[0] <= w[1]));
+            }
+        }
+        assert!(events
+            .iter()
+            .any(|e| e.phase == "workspaces" && e.completed == 1));
+        assert!(events
+            .iter()
+            .any(|e| e.phase == "writing" && e.completed == 100));
+        assert_eq!(events.last().unwrap().phase, "finishing");
         assert!(output.is_file());
         Ok(())
     }

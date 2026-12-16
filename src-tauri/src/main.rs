@@ -158,17 +158,18 @@ async fn save_export(
     recipient: Option<String>,
     output: PathBuf,
     approved_plan: String,
+    progress: Option<tauri::ipc::JavaScriptChannelId>,
+    webview: tauri::Webview,
 ) -> Result<Value, String> {
-    let roots = roots(&app)?;
-    work(move || {
-        migration::export(
-            roots,
-            selection,
-            recipient.as_deref(),
-            output,
-            &approved_plan,
-        )
-    })
+    save_export_set(
+        app,
+        vec![selection],
+        recipient,
+        output,
+        approved_plan,
+        progress,
+        webview,
+    )
     .await
 }
 
@@ -213,15 +214,23 @@ async fn save_export_set(
     recipient: Option<String>,
     output: PathBuf,
     approved_plan: String,
+    progress: Option<tauri::ipc::JavaScriptChannelId>,
+    webview: tauri::Webview,
 ) -> Result<Value, String> {
     let roots = roots(&app)?;
+    let progress = progress.map(|id| id.channel_on(webview));
     work(move || {
-        migration::export_set(
+        migration::export_set_with_progress(
             roots,
             selections,
             recipient.as_deref(),
             output,
             &approved_plan,
+            &mut |event| {
+                if let Some(channel) = &progress {
+                    let _ = channel.send(event);
+                }
+            },
         )
     })
     .await

@@ -1,3 +1,4 @@
+import { createExportProgress } from "./exportProgress";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useLanguage } from "../i18n/i18n";
 import type { Work } from "../shared/migrationFlow";
@@ -114,7 +115,7 @@ export function useExportFlow({
   const [saving, setSaving] = useState(false);
   const [preparingPreview, setPreparingPreview] = useState(false);
   const [previewProviders, setPreviewProviders] = useState<Agent[]>([]);
-  const [previewProgress, setPreviewProgress] = useState<ExportPreviewProgress>();
+  const [exportProgress] = useState(createExportProgress);
   const [remoteConfig, setRemoteConfig] = useState<AutoSyncConfig | null>(null);
   const [lastRemoteSyncReport, setLastRemoteSyncReport] = useState<AutoSyncReport>();
   const [syncingRemote, setSyncingRemote] = useState(false);
@@ -234,11 +235,11 @@ export function useExportFlow({
       .sort();
     setPreparingPreview(true);
     setPreviewProviders(activeProviders);
-    setPreviewProgress(undefined);
+    exportProgress.update(undefined);
     void work(t("Preparing the export preview…"), async () => {
       try {
         const preview = await prepare(nextDrafts, p => {
-          if (previewSeq.current === seq) setPreviewProgress(p);
+          if (previewSeq.current === seq) exportProgress.update(p);
         });
         if (previewSeq.current === seq) setPhase({ kind: "preview", preview });
       } catch (error) {
@@ -249,7 +250,7 @@ export function useExportFlow({
       } finally {
         if (previewSeq.current === seq) {
           setPreparingPreview(false);
-          setPreviewProgress(undefined);
+          exportProgress.update(undefined);
         }
       }
     }, {
@@ -257,7 +258,7 @@ export function useExportFlow({
       onCancel: () => {
         previewSeq.current += 1;
         setPreparingPreview(false);
-        setPreviewProgress(undefined);
+        exportProgress.update(undefined);
         void desktop.cancelExportPreview?.().catch(() => {});
       },
     });
@@ -378,11 +379,16 @@ export function useExportFlow({
   }
 
   async function save(plan: ExportPlan) {
+    const seq = ++previewSeq.current;
+    exportProgress.update(undefined);
     setSaving(true);
+    const onProgress = (event: ExportPreviewProgress) => {
+      if (previewSeq.current === seq) exportProgress.update(event);
+    };
     try {
       const result = plan.selections.length === 1
-        ? await desktop.saveExport(plan.selections[0]!, plan.plan.plan_id, plan.recipient)
-        : await desktop.saveExportSet(plan.selections, plan.plan.plan_id, plan.recipient);
+        ? await desktop.saveExport(plan.selections[0]!, plan.plan.plan_id, plan.recipient, onProgress)
+        : await desktop.saveExportSet(plan.selections, plan.plan.plan_id, plan.recipient, onProgress);
       if (result) setPhase({ kind: "saved", path: result.bundle, bytes: result.bundle_bytes ?? undefined });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -393,6 +399,10 @@ export function useExportFlow({
       }
       throw error;
     } finally {
+      if (previewSeq.current === seq) {
+        previewSeq.current++;
+        exportProgress.update(undefined);
+      }
       setSaving(false);
     }
   }
@@ -502,7 +512,7 @@ export function useExportFlow({
     preparingPreview,
     saving,
     previewProviders,
-    previewProgress,
+    exportProgress,
     onToggleFile: toggleFile,
     onBatchToggleFiles: batchToggleFiles,
     onClearAgents: agents => {
@@ -596,11 +606,11 @@ export function useExportFlow({
         .sort();
       setPreparingPreview(true);
       setPreviewProviders(activeProviders);
-      setPreviewProgress(undefined);
+      exportProgress.update(undefined);
       void work(t("Preparing the export preview…"), async () => {
         try {
           const onProgress = (progress: ExportPreviewProgress) => {
-            if (previewSeq.current === seq) setPreviewProgress(progress);
+            if (previewSeq.current === seq) exportProgress.update(progress);
           };
           const preview = stale
             ? await previewSelection(stale.selections, stale.recipient, onProgress)
@@ -612,7 +622,7 @@ export function useExportFlow({
         } finally {
           if (previewSeq.current === seq) {
             setPreparingPreview(false);
-            setPreviewProgress(undefined);
+            exportProgress.update(undefined);
           }
         }
       }, {
@@ -620,7 +630,7 @@ export function useExportFlow({
         onCancel: () => {
           previewSeq.current += 1;
           setPreparingPreview(false);
-          setPreviewProgress(undefined);
+          exportProgress.update(undefined);
           void desktop.cancelExportPreview?.().catch(() => {});
         },
       });

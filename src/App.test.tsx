@@ -215,7 +215,10 @@ describe("桌面迁移", () => {
         { ...fields, plan_id: "claude", agent: "claude-code", files: ["claude/CLAUDE.md"] },
       ],
     });
-    api.saveExportSet.mockResolvedValue({ bundle: "/tmp/both.zip" });
+    let finishSave!: () => void;
+    api.saveExportSet.mockImplementationOnce(() => new Promise(resolve => {
+      finishSave = () => resolve({ bundle: "/tmp/both.zip" });
+    }));
     api.pick.mockResolvedValueOnce("/tmp/both.zip").mockResolvedValueOnce("/tmp/received");
     api.bundleEncrypted.mockResolvedValue(false);
     const codexRestore = { agent: "codex" as const, destination: "/tmp/received/codex", plan_id: "restore",
@@ -257,12 +260,22 @@ describe("桌面迁移", () => {
     await screen.findByRole("heading", { name: "迁移包预览" });
     expect(screen.getByText("claude/CLAUDE.md")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "保存迁移包" }));
+    const reportSave = api.saveExportSet.mock.calls[0]![3]!;
+    expect(reportSave).toBeTypeOf("function");
+    await act(async () => reportSave({ phase: "packing", provider_index: 0, provider_total: 2, completed: 25, total: 100 }));
+    expect(screen.getByRole("progressbar", { name: "正在打包文件" }).getAttribute("aria-valuenow")).toBe("25");
+    expect(screen.getByText("Claude Code · 25%")).toBeTruthy();
+    await act(async () => reportSave({ phase: "workspaces", provider_index: 1, provider_total: 2, completed: 3, total: 27 }));
+    expect(screen.getByText("Codex · 3 / 27")).toBeTruthy();
+    await act(async () => reportSave({ phase: "writing", provider_index: 0, provider_total: 1, completed: 90, total: 100 }));
+    expect(screen.getByRole("progressbar", { name: "正在写入迁移包" }).getAttribute("aria-valuenow")).toBe("90");
+    await act(async () => finishSave());
     await screen.findByText("/tmp/both.zip");
     expect(api.saveExportSet).toHaveBeenCalledTimes(1);
     expect(api.saveExportSet).toHaveBeenCalledWith([
       expect.objectContaining({ sessions: ["sessions/a.jsonl"] }),
       expect.objectContaining({ agent: "claude-code", guidance: true }),
-    ], "combined", undefined);
+    ], "combined", undefined, expect.any(Function));
 
     await user.click(screen.getByRole("button", { name: "导入" }));
     await user.click(await screen.findByRole("button", { name: "选择文件" }));
@@ -863,7 +876,7 @@ describe("桌面迁移", () => {
     await user.click(await screen.findByRole("button", { name: "保存迁移包" }));
     await waitFor(() => expect(api.saveExport).toHaveBeenCalledWith(expect.objectContaining({
       sessions: ["sessions/a.jsonl"], skills: ["keep-skill"], project: "/work/example-project",
-    }), "export-plan", undefined));
+    }), "export-plan", undefined, expect.any(Function)));
     expect(screen.getByRole("heading", { name: "迁移包预览" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "迁移包已准备好" })).toBeNull();
 
@@ -879,7 +892,7 @@ describe("桌面迁移", () => {
     await screen.findByRole("heading", { name: "迁移包已准备好" });
     expect(api.saveExport).toHaveBeenLastCalledWith(expect.objectContaining({
       sessions: ["sessions/a.jsonl"], skills: ["keep-skill"], project: undefined,
-    }), "export-plan", "age1test");
+    }), "export-plan", "age1test", expect.any(Function));
     expect(screen.getByText("/tmp/selected.age")).toBeTruthy();
   });
 
@@ -996,7 +1009,7 @@ describe("桌面迁移", () => {
 
     expect(api.inventory).toHaveBeenCalledTimes(2);
     expect(api.previewExport).toHaveBeenCalledTimes(1);
-    expect(api.saveExport).toHaveBeenCalledWith(api.previewExport.mock.calls[0]![0], "export-plan", undefined);
+    expect(api.saveExport).toHaveBeenCalledWith(api.previewExport.mock.calls[0]![0], "export-plan", undefined, expect.any(Function));
     await screen.findByRole("heading", { name: "迁移包已准备好" });
   });
 
