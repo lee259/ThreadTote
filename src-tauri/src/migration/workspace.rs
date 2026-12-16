@@ -165,7 +165,7 @@ fn tracked(project: &Path) -> Result<Vec<String>> {
     Ok(list.split_terminator('\0').map(str::to_owned).collect())
 }
 
-fn changes(project: &Path) -> Result<String> {
+pub(super) fn changes(project: &Path) -> Result<String> {
     Ok(String::from_utf8(git(
         project,
         &["status", "--porcelain=v1", "--untracked-files=no"],

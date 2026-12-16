@@ -637,7 +637,12 @@ fn preview_cache_key(selected: &Selected, recipient: Option<&str>) -> Option<Str
                     let state = (|| -> Option<Vec<u8>> {
                         let head = git(repo, &["rev-parse", "HEAD"]).ok()?;
                         let branch = git(repo, &["rev-parse", "--abbrev-ref", "HEAD"]).ok()?;
-                        let status = git(repo, &["status", "--porcelain=v1", "-z"]).ok()?;
+                        // Repeated edits can leave the same porcelain status but change
+                        // the staged or unstaged patch covered by the approved plan.
+                        // Explicitly selected untracked files are fingerprinted above.
+                        if !workspace::changes(repo).ok()?.is_empty() {
+                            return None;
+                        }
                         let mut buf = Vec::new();
                         buf.extend_from_slice(repo.to_string_lossy().as_bytes());
                         buf.push(0);
@@ -645,7 +650,6 @@ fn preview_cache_key(selected: &Selected, recipient: Option<&str>) -> Option<Str
                         buf.push(0);
                         buf.extend_from_slice(&branch);
                         buf.push(0);
-                        buf.extend_from_slice(&status);
                         Some(buf)
                     })();
                     if let Ok(mut guard) = digests.lock() {
@@ -1849,11 +1853,7 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn restores_git_index_worktree_and_session() -> Result<()> {
-        let temp = tempdir()?;
-        let root = temp.path().canonicalize()?;
-        let roots = fixtures(&root)?;
+    fn tracked_project(root: &Path) -> Result<(PathBuf, PathBuf)> {
         let project = root.join("source/project");
         fs::create_dir(&project)?;
         git(&project, &["init", "-b", "topic"])?;
@@ -1872,6 +1872,64 @@ mod tests {
                 "base",
             ],
         )?;
+        Ok((project, tracked))
+    }
+
+    #[test]
+    fn refresh_export_after_dirty_file_changes_again() -> Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let roots = fixtures(&root)?;
+        let (project, tracked) = tracked_project(&root)?;
+        fs::create_dir_all(&roots.claude)?;
+        fs::write(roots.claude.join("CLAUDE.md"), "guidance")?;
+        let selections = vec![
+            Selection {
+                project: Some(project),
+                ..Selection::default()
+            },
+            Selection {
+                agent: Agent::ClaudeCode,
+                guidance: true,
+                ..Selection::default()
+            },
+        ];
+        fs::write(&tracked, "first edit\n")?;
+        let preview = preview_export_set(roots.clone(), selections.clone(), None)?;
+        fs::write(&tracked, "second edit\n")?;
+        let output = root.join("move.zip");
+        assert_eq!(
+            export_set(
+                roots.clone(),
+                selections.clone(),
+                None,
+                output.clone(),
+                preview["plan_id"].as_str().unwrap()
+            )
+            .unwrap_err()
+            .to_string(),
+            "The export inputs changed. Refresh the preview."
+        );
+        assert!(!output.exists());
+        let refreshed = preview_export_set(roots.clone(), selections.clone(), None)?;
+        assert_ne!(preview["plan_id"], refreshed["plan_id"]);
+        export_set(
+            roots,
+            selections,
+            None,
+            output.clone(),
+            refreshed["plan_id"].as_str().unwrap(),
+        )?;
+        assert!(output.is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn restores_git_index_worktree_and_session() -> Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let roots = fixtures(&root)?;
+        let (project, tracked) = tracked_project(&root)?;
         fs::write(&tracked, "staged\n")?;
         git(&project, &["add", "tracked.txt"])?;
         fs::write(&tracked, "working\n")?;
